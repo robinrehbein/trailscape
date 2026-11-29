@@ -58,6 +58,12 @@ data class WorldState(
     val paused: Boolean = false,
     val pacer: PacerWorldActor? = null,
     val packRiders: List<PacerWorldActor> = emptyList(),
+    val powerW: Int? = null,
+    val hrBpm: Int? = null,
+    val ftpW: Double = 200.0,
+    val draftSavingsPct: Int = 0,
+    val surface: String = "ASPHALT",
+    val gradePct: Double = 0.0,
 )
 
 /** Kameraeinstellung. */
