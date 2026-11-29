@@ -13,6 +13,7 @@ import de.trailscape.core.indoor.world.WorldState
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -112,6 +113,29 @@ internal object GodotWorldBridge {
                 put("type", "WEATHER")
                 put("rain", rain)
                 put("gravel", gravel)
+            }.toString(),
+        )
+    }
+
+    fun enqueueAvatar(zoneColorsSrgb: Map<String, Int>) {
+        commands.add(
+            buildJsonObject {
+                put("type", "AVATAR")
+                put(
+                    "colors",
+                    buildJsonObject {
+                        for ((matName, srgb) in zoneColorsSrgb) {
+                            put(
+                                matName,
+                                buildJsonArray {
+                                    add(((srgb shr 16) and 0xFF) / 255.0)
+                                    add(((srgb shr 8) and 0xFF) / 255.0)
+                                    add((srgb and 0xFF) / 255.0)
+                                },
+                            )
+                        }
+                    },
+                )
             }.toString(),
         )
     }
