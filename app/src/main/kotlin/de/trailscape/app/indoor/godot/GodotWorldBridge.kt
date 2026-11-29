@@ -3,6 +3,8 @@ package de.trailscape.app.indoor.godot
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.RiderLook
 import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.RenderDeviceInfo
 import de.trailscape.core.indoor.world.RenderFailure
@@ -134,6 +136,27 @@ internal object GodotWorldBridge {
                 put("particles", particlesEnabled)
             }.toString(),
         )
+    }
+
+    fun enqueueGarageMode(
+        enabled: Boolean,
+        orbitDeg: Float = 28f,
+        darkTheme: Boolean = false,
+    ) {
+        val safeOrbitDeg = if (orbitDeg.isFinite()) orbitDeg else 28f
+        commands.add(
+            buildJsonObject {
+                put("type", "GARAGE_MODE")
+                put("enabled", enabled)
+                put("orbitDeg", safeOrbitDeg)
+                put("darkTheme", darkTheme)
+            }.toString(),
+        )
+    }
+
+    fun enqueueAvatar(avatar: RiderAvatar) {
+        val map = RiderLook.zoneColors(avatar).entries.associate { (zone, srgb) -> zone.materialName to srgb }
+        enqueueAvatar(map)
     }
 
     fun enqueueAvatar(zoneColorsSrgb: Map<String, Int>) {

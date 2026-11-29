@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.fragment.app.FragmentActivity
 import de.trailscape.app.MainActivity
 
 /**
@@ -28,7 +27,7 @@ internal fun GodotWorldSurface(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val mainActivity = remember(context) { context.findFragmentActivity() as? MainActivity }
+    val mainActivity = remember(context) { context.findMainActivity() }
 
     if (mainActivity == null) {
         Box(modifier = modifier.fillMaxSize().background(Color(0xFF0E1726)))
@@ -47,11 +46,11 @@ internal fun GodotWorldSurface(
     Box(modifier = modifier.fillMaxSize())
 }
 
-private fun Context.findFragmentActivity(): FragmentActivity? {
+internal fun Context.findMainActivity(): MainActivity? {
     var cur: Context? = this
-    while (cur is ContextWrapper) {
-        if (cur is FragmentActivity) return cur
-        cur = cur.baseContext
+    while (cur != null) {
+        if (cur is MainActivity) return cur
+        cur = (cur as? ContextWrapper)?.baseContext
     }
     return null
 }
