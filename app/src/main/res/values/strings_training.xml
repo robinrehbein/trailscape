@@ -240,4 +240,35 @@
     <string name="training_recap_time">Fahrzeit</string>
     <string name="training_recap_rides">Fahrten</string>
     <string name="training_recap_split">%1$d draußen · %2$d drinnen · %3$d aktive Tage</string>
+
+    <!-- TrainingLoadFormCard.kt -->
+    <string name="training_load_form_title">Trainingslast &amp; Form</string>
+    <string name="training_load_form_state_fresh">Frisch</string>
+    <string name="training_load_form_state_productive">Produktiv</string>
+    <string name="training_load_form_state_high">Hohe Last</string>
+    <string name="training_load_form_state_building">Aufbau</string>
+    <string name="training_load_form_state_fresh_hint">Leichtere Woche als gewohnt — gute Frische für gezielte Reize.</string>
+    <string name="training_load_form_state_productive_hint">Akute und gewohnte Belastung sind im produktiven Gleichgewicht.</string>
+    <string name="training_load_form_state_high_hint">Deutlich mehr Last als im 4-Wochen-Schnitt — Erholung einplanen.</string>
+    <string name="training_load_form_state_building_hint">Grundlage entsteht — nach zwei Wochen Historie greift der Formvergleich.</string>
+    <string name="training_load_form_acute_label">7 Tage</string>
+    <string name="training_load_form_chronic_label">ø 28 Tage</string>
+    <string name="training_load_form_ratio_label">Verhältnis</string>
+    <string name="training_load_form_split_title">Drinnen &amp; Draußen · 28 Tage</string>
+    <string name="training_load_form_split_outdoor">Draußen</string>
+    <string name="training_load_form_split_indoor">Drinnen</string>
+    <string name="training_load_form_split_value">%1$s km · %2$s</string>
+    <string name="training_load_form_duration_hm">%1$d:%2$s h</string>
+    <string name="training_load_form_split_none">Noch keine Touren in den letzten 28 Tagen.</string>
+    <string name="training_eftp_title">Geschätzte FTP (eFTP)</string>
+    <string name="training_eftp_watts">%1$d W</string>
+    <string name="training_eftp_delta_plus">+%1$d W</string>
+    <string name="training_eftp_delta_minus">−%1$d W</string>
+    <plurals name="training_eftp_source_count">
+        <item quantity="one">Aus %1$d Tour (90 Tage) · %2$s</item>
+        <item quantity="other">Aus %1$d Touren (90 Tage) · %2$s</item>
+    </plurals>
+    <string name="training_eftp_apply_action">eFTP übernehmen</string>
+    <string name="training_eftp_applied_status">FTP im Profil auf %1$d W aktualisiert.</string>
+    <string name="training_eftp_in_sync">Entspricht deiner Profil-FTP</string>
 </resources>

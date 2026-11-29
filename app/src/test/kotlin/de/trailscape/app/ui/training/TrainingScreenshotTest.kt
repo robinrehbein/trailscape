@@ -8,12 +8,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
@@ -29,6 +33,7 @@ import de.trailscape.core.Goal
 import de.trailscape.core.Ride
 import de.trailscape.core.RideStats
 import de.trailscape.core.TrackPoint
+import de.trailscape.core.TrainingProfile
 import de.trailscape.core.assessFitness
 import de.trailscape.core.generatePlan
 import de.trailscape.core.i18n.AppLanguage
@@ -227,6 +232,8 @@ class TrainingScreenshotTest {
         AppServices.rideStorage.saveRides(sampleRides())
         start()
         openTraining()
+        compose.onAllNodes(hasScrollToNodeAction())[0]
+            .performScrollToNode(hasText(string(R.string.training_vitals_resting_hr_label)))
         val tile = compose.onAllNodesWithText(string(R.string.training_vitals_resting_hr_label))[0]
         tile.performScrollTo()
         settle()
@@ -248,6 +255,31 @@ class TrainingScreenshotTest {
         openPlan()
         assertVisible(R.string.training_goal_current_label)
         shot("training-gross-en")
+    }
+
+    /** Kombinierte Indoor+Outdoor-Last & automatische eFTP-Erkennung mit 1-Tap-Uebernahme (EN). */
+    @Test
+    @Config(qualifiers = "${TestLocales.EN}-w411dp-h2400dp-xxhdpi")
+    fun loadFormAndEftpEnglisch() {
+        TestLocales.assertTestLocale(AppLanguage.EN)
+        val profile = TrainingProfile(ageYears = 38, weightKg = 74.0, eftpOverrideW = 240.0)
+        AppServices.keyValueStore.setString(PROFILE_STORAGE_KEY, profile.toJson().toString())
+        AppServices.keyValueStore.setString(PROFILE_CONFIRMED_STORAGE_KEY, "1")
+        AppServices.rideStorage.saveRides(sampleRides() + sampleIndoorPowerRide())
+        try {
+            start()
+            openTraining()
+            compose.onAllNodes(hasScrollToNodeAction())[0].performScrollToKey("load-form")
+            settle()
+            assertVisible(R.string.training_load_form_title)
+            assertVisible(R.string.training_eftp_title)
+            assertVisible(R.string.training_eftp_apply_action)
+            shot("training-load-eftp-en")
+            click(R.string.training_eftp_apply_action)
+            assertVisible(R.string.training_eftp_in_sync)
+        } finally {
+            AppServices.rideStorage.deleteRide(SAMPLE_INDOOR_POWER_ID)
+        }
     }
 
     private fun goal(distanceKm: Double) = Goal(
@@ -344,9 +376,44 @@ class TrainingScreenshotTest {
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
 private const val WEEK_MS = 7 * DAY_MS
+private const val SAMPLE_INDOOR_POWER_ID = "sample-indoor-power"
 
 /** Relativ zur echten Uhr, wie in `ScreenshotTest` (dort steht, warum). */
 private val NOW = System.currentTimeMillis()
+
+private fun sampleIndoorPowerRide(): Ride {
+    val start = NOW - DAY_MS
+    val durationS = 30 * 60
+    val stepDeg = 8.0 * 5.0 / 111_320.0
+    val points = (0..(durationS / 5)).map { i ->
+        TrackPoint(
+            lat = 48.40 + i * stepDeg,
+            lon = 9.05,
+            ele = 500.0,
+            time = start + i * 5_000L,
+            hr = 152,
+            power = 280,
+        )
+    }
+    return Ride(
+        id = SAMPLE_INDOOR_POWER_ID,
+        name = "Indoor Sweet Spot",
+        createdAt = start,
+        stats = RideStats(
+            distanceKm = 14.4,
+            ascentM = 120.0,
+            descentM = 120.0,
+            durationS = durationS,
+            movingTimeS = durationS,
+            avgSpeedKmh = 28.8,
+            avgHrBpm = 152,
+            maxHrBpm = 166,
+        ),
+        points = points,
+        indoor = true,
+        powerMeasured = true,
+    )
+}
 
 /** Sechs gefahrene Touren der letzten Wochen mit Puls und Hoehenprofil. */
 private fun sampleRides(): List<Ride> {

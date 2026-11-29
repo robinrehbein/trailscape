@@ -2,6 +2,9 @@ package de.trailscape.app.ui
 
 import de.trailscape.app.R
 import de.trailscape.app.i18n.UiText
+import de.trailscape.app.ui.training.TrainingLoadSummary
+import de.trailscape.app.ui.training.computeTrainingLoadSummaryFromInfos
+import de.trailscape.app.ui.training.estimateEftpFromFacts
 import de.trailscape.core.Confidence
 import de.trailscape.core.DailyRecommendation
 import de.trailscape.core.DailyValue
@@ -60,6 +63,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Rechenteil der Zustandsschicht — Port von `_computeInsights()` aus
@@ -239,6 +243,16 @@ data class TrainingInsights(
      * `null`, solange keine Tageswerte vorliegen.
      */
     val fourWeekMeanWeeklyLoad: Double?,
+    /**
+     * Automatische eFTP-Schaetzung aus Fahrten mit gemessener Leistung der
+     * letzten 90 Tage; `null`, wenn keine qualifizierenden Leistungsdaten vorliegen.
+     */
+    val autoEftp: de.trailscape.app.ui.training.EftpEstimate? = null,
+    /**
+     * Kombinierte Indoor- und Outdoor-Last (7d akut, 28d Basis, Formzustand
+     * sowie Drinnen/Draussen-Verteilung).
+     */
+    val loadSummary: TrainingLoadSummary = TrainingLoadSummary.EMPTY,
 ) {
     /** Aktuellster Punkt der Fitness-Kurve. */
     val latest: FitnessPoint? get() = fitness.latest
@@ -610,6 +624,20 @@ fun computeInsights(
         )
     }
 
+    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val autoEftp = estimateEftpFromFacts(
+        ordered = ordered,
+        factsById = factsById,
+        currentFtpW = profile.eftpOverrideW?.roundToInt(),
+        nowMs = nowMs,
+    )
+    val loadSummary = computeTrainingLoadSummaryFromInfos(
+        rides = ordered,
+        rideLoads = rideLoads.mapValues { it.value.load },
+        nowMs = nowMs,
+        zoneId = ZoneId.systemDefault(),
+    )
+
     return TrainingInsights(
         profile = effective,
         rideLoads = rideLoads,
@@ -628,6 +656,8 @@ fun computeInsights(
         vo2max = estimateVo2max(ordered, factsById, effective, vitals, texts),
         weeklyLoad = weeklyLoad,
         fourWeekMeanWeeklyLoad = fourWeekMean,
+        autoEftp = autoEftp,
+        loadSummary = loadSummary,
     )
 }
 
