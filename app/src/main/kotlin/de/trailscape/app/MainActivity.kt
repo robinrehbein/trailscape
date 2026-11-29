@@ -188,6 +188,14 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
      * `setIntent` ist noetig, damit spaetere Zugriffe auf [getIntent] den
      * neuen Intent sehen und nicht den vom Kaltstart.
      */
+    override fun onResume() {
+        super.onResume()
+        if (isGodotVisible) {
+            godotHostContainer?.visibility = android.view.View.VISIBLE
+            godotHostContainer?.requestLayout()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
