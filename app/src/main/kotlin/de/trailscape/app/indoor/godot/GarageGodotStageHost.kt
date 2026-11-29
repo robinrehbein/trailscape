@@ -83,7 +83,7 @@ import kotlinx.coroutines.isActive
 private const val DEFAULT_STUDIO_ORBIT_DEG = 28f
 private const val DRAG_DEG_PER_DP = 0.65f
 private const val AUTO_ROTATE_DEG_PER_SEC = 8f
-private const val STUDIO_READY_TIMEOUT_MS = 6_000L
+private const val STUDIO_READY_TIMEOUT_MS = 15_000L
 private const val ORBIT_COMMAND_INTERVAL_MS = 24L
 
 /**
@@ -130,6 +130,7 @@ internal fun GarageGodotStageHost(
                 object : WorldRendererListener {
                     override fun onReady(info: RenderDeviceInfo) {
                         studioReady = true
+                        studioFailed = false
                     }
 
                     override fun onLoading(loadedTiles: Int, neededTiles: Int) = Unit
