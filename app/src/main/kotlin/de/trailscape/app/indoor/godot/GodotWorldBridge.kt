@@ -225,6 +225,8 @@ internal object GodotWorldBridge {
         put("gradePct", state.gradePct)
         put("workoutTargetW", state.workoutTargetW.coerceAtLeast(0))
         put("workoutRemainingSec", state.workoutRemainingSec.coerceAtLeast(0))
+        put("ghostActive", state.ghostActive)
+        put("ghostDeltaSec", state.ghostDeltaSec)
         put(
             "rider",
             buildJsonObject {

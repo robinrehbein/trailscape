@@ -50,6 +50,7 @@ var pending_avatar_colors: Dictionary = {}
 
 var cockpit_root: Node3D = null
 var cockpit_label: Label3D = null
+var cockpit_line3_label: Label3D = null
 var cockpit_zone_mat: StandardMaterial3D = null
 var route_arches: Array = [] # Array of { "dist": float, "label": String }
 var animated_flags: Array = [] # Array of { "node": Node3D, "phase": float }
@@ -93,6 +94,7 @@ var terrain_shader: Shader = null
 var water_shader: Shader = null
 var building_shader: Shader = null
 var grass_shader: Shader = null
+var ghost_shader: Shader = null
 var grass_tuft_mesh: ArrayMesh = null
 var grass_material: ShaderMaterial = null
 var vegetation_quality: int = 0 # 0 = STANDARD (disabled), 1 = HIGH (~60%), 2 = ULTRA (100%)
@@ -113,6 +115,7 @@ func _ready() -> void:
 	_load_water_shader()
 	_load_building_shader()
 	grass_shader = load("res://shaders/grass_wind.gdshader") as Shader
+	ghost_shader = load("res://shaders/ghost_hologram.gdshader") as Shader
 	_load_terrain_assets()
 	_load_tree_library()
 	_build_grass_tuft_mesh()
@@ -145,7 +148,7 @@ func _ready() -> void:
 	player_rig.add_child(player_label)
 	pacer_label = _make_label3d("RoboPacer", Color(1.0, 0.84, 0.25), 2.22)
 	pacer_rig.add_child(pacer_label)
-	ghost_label = _make_label3d("Ghost", Color(0.55, 0.90, 1.0), 2.02)
+	ghost_label = _make_label3d("Ghost", Color(0.45, 0.94, 1.0), 2.02)
 	ghost_rig.add_child(ghost_label)
 
 	var pack_kits := [
@@ -191,7 +194,7 @@ func _ready() -> void:
 	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null, " terrainTex=", terrain_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null and ghost_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -1015,8 +1018,33 @@ func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit
 					_apply_avatar_colors(actor, kit_colors)
 				return actor
 
-	_build_fallback_rider(parent, Color(0.98, 0.42, 0.08), translucent)
+	var fallback_color := Color(0.24, 0.90, 1.0) if translucent else Color(0.98, 0.42, 0.08)
+	_build_fallback_rider(parent, fallback_color, translucent)
 	return actor
+
+func _make_ghost_hologram_material() -> Material:
+	if ghost_shader != null:
+		var sh := ShaderMaterial.new()
+		sh.shader = ghost_shader
+		sh.set_shader_parameter("core_color", Color(0.40, 0.86, 0.98))
+		sh.set_shader_parameter("rim_color", Color(0.16, 0.95, 1.0))
+		sh.set_shader_parameter("base_alpha", 0.32)
+		sh.set_shader_parameter("rim_alpha_boost", 0.50)
+		sh.set_shader_parameter("rim_power", 2.5)
+		sh.set_shader_parameter("base_emit", 0.22)
+		sh.set_shader_parameter("rim_emit", 1.25)
+		return sh
+	var sm := StandardMaterial3D.new()
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_color = Color(0.42, 0.90, 1.0, 0.42)
+	sm.roughness = 0.28
+	sm.rim_enabled = true
+	sm.rim = 0.90
+	sm.rim_tint = 0.95
+	sm.emission_enabled = true
+	sm.emission = Color(0.18, 0.88, 1.0)
+	sm.emission_energy_multiplier = 0.72
+	return sm
 
 func _prepare_rider_materials(node: Node, mats: Dictionary, translucent: bool) -> void:
 	if node is MeshInstance3D:
@@ -1027,15 +1055,12 @@ func _prepare_rider_materials(node: Node, mats: Dictionary, translucent: bool) -
 			for s in range(mesh.get_surface_count()):
 				var orig := mesh.surface_get_material(s)
 				if orig is StandardMaterial3D:
-					var sm := (orig as StandardMaterial3D).duplicate() as StandardMaterial3D
 					var mname: String = orig.resource_name
+					var override_mat: Material
 					if translucent:
-						sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-						sm.albedo_color.a = 0.42
-						sm.emission_enabled = true
-						sm.emission = Color(0.35, 0.80, 1.0)
-						sm.emission_energy_multiplier = 0.45
+						override_mat = _make_ghost_hologram_material()
 					else:
+						var sm := (orig as StandardMaterial3D).duplicate() as StandardMaterial3D
 						match mname:
 							"x_mat_frame", "x_mat_frame_accent", "x_mat_bike":
 								sm.metallic = 0.42
@@ -1055,10 +1080,11 @@ func _prepare_rider_materials(node: Node, mats: Dictionary, translucent: bool) -
 								sm.roughness = 0.68
 							_:
 								sm.roughness = 0.78
-					mi.set_surface_override_material(s, sm)
+						override_mat = sm
+					mi.set_surface_override_material(s, override_mat)
 					if not mats.has(mname):
 						mats[mname] = []
-					mats[mname].append(sm)
+					mats[mname].append(override_mat)
 	for c in node.get_children():
 		_prepare_rider_materials(c, mats, translucent)
 
@@ -1072,8 +1098,9 @@ func _apply_avatar_colors(actor: Dictionary, colors: Dictionary) -> void:
 		var rgb = colors[mname]
 		if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
 			var col := Color(float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0)
-			for sm in mats[mname]:
-				(sm as StandardMaterial3D).albedo_color = col
+			for m in mats[mname]:
+				if m is StandardMaterial3D:
+					(m as StandardMaterial3D).albedo_color = col
 
 func _animate_actor(actor: Dictionary, delta: float, speed_mps: float, cadence_rpm: float) -> void:
 	if not actor.get("is_glb", false):
@@ -1210,9 +1237,20 @@ func _build_cockpit(parent: Node3D) -> void:
 	cockpit_label.font_size = 40
 	cockpit_label.outline_size = 6
 	cockpit_label.pixel_size = 0.00019
-	cockpit_label.position = Vector3(0.0, 0.009, -0.005)
+	cockpit_label.position = Vector3(0.0, 0.009, -0.002)
 	cockpit_label.rotation_degrees = Vector3(-90.0, 180.0, 0.0)
 	comp_mount.add_child(cockpit_label)
+
+	cockpit_line3_label = Label3D.new()
+	cockpit_line3_label.text = ""
+	cockpit_line3_label.visible = false
+	cockpit_line3_label.modulate = Color(0.88, 0.97, 1.0)
+	cockpit_line3_label.font_size = 40
+	cockpit_line3_label.outline_size = 6
+	cockpit_line3_label.pixel_size = 0.00019
+	cockpit_line3_label.position = Vector3(0.0, 0.009, -0.015)
+	cockpit_line3_label.rotation_degrees = Vector3(-90.0, 180.0, 0.0)
+	comp_mount.add_child(cockpit_line3_label)
 
 func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
 	var has_power: bool = s.has("powerW") and s["powerW"] != null
@@ -1221,6 +1259,9 @@ func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
 	var hr_bpm: int = int(s.get("hrBpm", 0)) if (s.has("hrBpm") and s["hrBpm"] != null) else 0
 	var workout_target_w: int = int(s.get("workoutTargetW", 0)) if (s.has("workoutTargetW") and s["workoutTargetW"] != null) else 0
 	var workout_rem_sec: int = maxi(int(s.get("workoutRemainingSec", 0)) if (s.has("workoutRemainingSec") and s["workoutRemainingSec"] != null) else 0, 0)
+	var ghost_active: bool = bool(s.get("ghostActive", false))
+	# Sign convention: positive = rider ahead of ghost, negative = rider behind ghost
+	var ghost_delta_sec: int = int(s.get("ghostDeltaSec", 0)) if (s.has("ghostDeltaSec") and s["ghostDeltaSec"] != null) else 0
 
 	if cockpit_zone_mat != null and is_instance_valid(cockpit_zone_mat):
 		var zcol := _workout_zone_color(power_w, workout_target_w, has_power) if workout_target_w > 0 else _coggan_zone_color(power_w, ftp_w, has_power)
@@ -1234,17 +1275,42 @@ func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
 		if hr_bpm > 0:
 			line2 += "  ♥%d" % hr_bpm
 		var line3 := ""
+		var line3_color := Color(0.88, 0.97, 1.0)
 		if workout_target_w > 0:
 			var mm: int = int(float(workout_rem_sec) / 60.0)
 			var ss: int = workout_rem_sec % 60
 			line3 = "ERG %dW  %02d:%02d" % [workout_target_w, mm, ss]
+		elif ghost_active:
+			var abs_sec: int = absi(ghost_delta_sec)
+			var gm: int = int(float(abs_sec) / 60.0)
+			var gs: int = abs_sec % 60
+			if ghost_delta_sec > 0:
+				line3 = "GHOST -%d:%02d" % [gm, gs]
+				line3_color = Color(0.24, 0.92, 0.48)
+			elif ghost_delta_sec < 0:
+				line3 = "GHOST +%d:%02d" % [gm, gs]
+				line3_color = Color(1.0, 0.64, 0.18)
+			else:
+				line3 = "GHOST 0:00"
+				line3_color = Color(0.55, 0.94, 1.0)
 		else:
 			line3 = _next_arch_text(rider_dist)
 			if line3.is_empty():
 				var draft_pct: int = int(s.get("draftSavingsPct", s.get("draftPct", 0)))
 				if draft_pct >= 5:
 					line3 = "%d%% DRAFT" % draft_pct
-		cockpit_label.text = ("%s\n%s\n%s" % [line1, line2, line3]) if not line3.is_empty() else ("%s\n%s" % [line1, line2])
+		cockpit_label.text = "%s\n%s" % [line1, line2]
+		if cockpit_line3_label != null and is_instance_valid(cockpit_line3_label):
+			if not line3.is_empty():
+				cockpit_label.position.z = 0.011
+				cockpit_line3_label.text = line3
+				cockpit_line3_label.modulate = line3_color
+				cockpit_line3_label.visible = true
+			else:
+				cockpit_label.position.z = -0.002
+				cockpit_line3_label.visible = false
+		elif not line3.is_empty():
+			cockpit_label.text = "%s\n%s\n%s" % [line1, line2, line3]
 
 func _workout_zone_color(power_w: float, target_w: int, has_power: bool) -> Color:
 	if not has_power or target_w <= 0:
@@ -2771,15 +2837,32 @@ func _update_flags() -> void:
 			fn.rotation.z = cos(anim_time * 2.9 + phase) * 0.08
 
 func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: bool) -> void:
+	if translucent:
+		var gmat := _make_ghost_hologram_material()
+		var frame := MeshInstance3D.new()
+		var fm := BoxMesh.new()
+		fm.size = Vector3(0.12, 0.55, 1.15)
+		frame.mesh = fm
+		frame.material_override = gmat
+		frame.position = Vector3(0.0, 0.55, 0.0)
+		frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(frame)
+		var torso := MeshInstance3D.new()
+		var bm := CapsuleMesh.new()
+		bm.radius = 0.17
+		bm.height = 0.60
+		torso.mesh = bm
+		torso.material_override = gmat
+		torso.position = Vector3(0.0, 1.22, -0.05)
+		torso.rotation_degrees = Vector3(38.0, 0.0, 0.0)
+		torso.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(torso)
+		return
 	var mat_kit := StandardMaterial3D.new()
 	mat_kit.albedo_color = jersey_color
 	mat_kit.roughness = 0.65
-	if translucent:
-		mat_kit.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var mat_dark := StandardMaterial3D.new()
-	mat_dark.albedo_color = Color(0.10, 0.11, 0.13, 0.55 if translucent else 1.0)
-	if translucent:
-		mat_dark.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_dark.albedo_color = Color(0.10, 0.11, 0.13, 1.0)
 	var frame := MeshInstance3D.new()
 	var fm := BoxMesh.new()
 	fm.size = Vector3(0.12, 0.55, 1.15)

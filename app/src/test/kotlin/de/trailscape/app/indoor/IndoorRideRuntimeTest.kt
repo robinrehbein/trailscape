@@ -9,6 +9,9 @@ import de.trailscape.app.indoor.testing.FakeWorldRenderer
 import de.trailscape.app.indoor.testing.testIndoorRoute
 import de.trailscape.app.ui.indoor.IndoorNotice
 import de.trailscape.app.ui.indoor.IndoorRenderUi
+import de.trailscape.core.TrackPoint
+import de.trailscape.core.indoor.GhostSpec
+import de.trailscape.core.indoor.GhostState
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.IndoorPhase
 import de.trailscape.core.indoor.IndoorSession
@@ -20,6 +23,7 @@ import de.trailscape.core.indoor.TrainerCapabilities
 import de.trailscape.core.indoor.TrainerCommand
 import de.trailscape.core.indoor.TrainerConnection
 import de.trailscape.core.indoor.TrainerListener
+import de.trailscape.core.indoor.createIndoorSession
 import de.trailscape.core.indoor.world.IndoorQuality
 import de.trailscape.core.indoor.world.RenderFailure
 import java.io.File
@@ -27,6 +31,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -410,5 +415,97 @@ class IndoorRideRuntimeTest {
         val simWorldState = simRenderer.states.last()
         assertEquals(0, simWorldState.workoutTargetW)
         assertEquals(0, simWorldState.workoutRemainingSec)
+    }
+
+    @Test
+    fun `ghostActive und signiertes ghostDeltaSec spiegeln den Ghost-Abstand im WorldState`() {
+        // Ohne Geist: ghostActive = false, ghostDeltaSec = 0.
+        val noGhostRenderer = FakeWorldRenderer()
+        val noGhostRt = runtime(session(IndoorMode.SIM), FakeDemoTrainer(), noGhostRenderer)
+        noGhostRt.start()
+        noGhostRenderer.setListener(noGhostRt.rendererListener)
+        noGhostRenderer.loadWorld(dir, manifest)
+        noGhostRt.ticks(15)
+        val noGhostState = noGhostRenderer.states.last()
+        assertFalse(noGhostState.ghostActive)
+        assertEquals(0, noGhostState.ghostDeltaSec)
+
+        // Echte IndoorSession mit PastRide-Geist: schneller Fahrer -> positives ghostDeltaSec (vor dem Geist).
+        val pastPoints = route.points.mapIndexed { idx, p ->
+            TrackPoint(
+                lat = p.lat,
+                lon = p.lon,
+                ele = p.eleM,
+                // Gemaechliches Outdoor-Tempo (~3.3 m/s)
+                time = 1_750_000_000_000L + idx * 3_000L,
+            )
+        }
+        val riderSetup = RiderSetup(riderMassKg = 75.0, bikeMassKg = 10.0, cdaM2 = 0.4, profileCrr = 0.008, ftpW = 200.0)
+        val aheadTrainer = FakeDemoTrainer(readyAfterMs = 0L).apply { riderPowerW = 280 }
+        val aheadSession = createIndoorSession(
+            IndoorSessionConfig(
+                route = route,
+                mode = IndoorMode.SIM,
+                rider = riderSetup,
+                ghost = GhostSpec.PastRide("Aussenfahrt", pastPoints),
+                startedAtEpochMs = 1_760_000_000_000L,
+            ),
+        )
+        val aheadRenderer = FakeWorldRenderer()
+        val aheadRt = IndoorRideRuntime(
+            session = aheadSession,
+            trainer = aheadTrainer,
+            shifter = null,
+            renderer = aheadRenderer,
+            dispatcher = Dispatchers.Unconfined,
+            clock = clock,
+            autoLoop = false,
+        )
+        aheadRt.start()
+        aheadRenderer.setListener(aheadRt.rendererListener)
+        aheadRenderer.loadWorld(dir, manifest)
+        aheadRt.ticks(300)
+
+        val aheadWorldState = aheadRenderer.states.last()
+        assertTrue(aheadWorldState.ghostActive)
+        assertTrue(aheadWorldState.ghostDeltaSec > 0, "Schnellerer Fahrer muss positives ghostDeltaSec liefern, war ${aheadWorldState.ghostDeltaSec}")
+
+        // Echte IndoorSession mit schnellerem ConstantPower-Geist -> negatives ghostDeltaSec (hinter dem Geist).
+        val behindTrainer = FakeDemoTrainer(readyAfterMs = 0L).apply { riderPowerW = 120 }
+        val behindSession = createIndoorSession(
+            IndoorSessionConfig(
+                route = route,
+                mode = IndoorMode.SIM,
+                rider = riderSetup,
+                ghost = GhostSpec.ConstantPower(280.0),
+                startedAtEpochMs = 1_760_000_000_000L,
+            ),
+        )
+        val behindRenderer = FakeWorldRenderer()
+        val behindRt = IndoorRideRuntime(
+            session = behindSession,
+            trainer = behindTrainer,
+            shifter = null,
+            renderer = behindRenderer,
+            dispatcher = Dispatchers.Unconfined,
+            clock = clock,
+            autoLoop = false,
+        )
+        behindRt.start()
+        behindRenderer.setListener(behindRt.rendererListener)
+        behindRenderer.loadWorld(dir, manifest)
+        behindRt.ticks(150)
+
+        val behindWorldState = behindRenderer.states.last()
+        assertTrue(behindWorldState.ghostActive)
+        assertTrue(behindWorldState.ghostDeltaSec < 0, "Langsamerer Fahrer muss negatives ghostDeltaSec liefern, war ${behindWorldState.ghostDeltaSec}")
+
+        // Direkte Umrechnung: gapS wird negiert & gerundet, bei gapS == null greift der Distanz/Tempo-Rueckfall.
+        assertEquals(4, IndoorRideRuntime.ghostDeltaSecondsOf(9.0, GhostState(distM = 100.0, speedMps = 8.0, gapM = -32.0, gapS = -4.2)))
+        assertEquals(-2, IndoorRideRuntime.ghostDeltaSecondsOf(8.0, GhostState(distM = 140.0, speedMps = 9.0, gapM = 18.0, gapS = 2.3)))
+        assertEquals(0, IndoorRideRuntime.ghostDeltaSecondsOf(8.0, GhostState(distM = 100.0, speedMps = 8.0, gapM = 0.0, gapS = 0.0)))
+        assertEquals(3, IndoorRideRuntime.ghostDeltaSecondsOf(10.0, GhostState(distM = 70.0, speedMps = 8.0, gapM = -30.0, gapS = null)))
+        assertEquals(-5, IndoorRideRuntime.ghostDeltaSecondsOf(0.0, GhostState(distM = 140.0, speedMps = 8.0, gapM = 40.0, gapS = null)))
+        assertEquals(0, IndoorRideRuntime.ghostDeltaSecondsOf(0.0, GhostState(distM = 0.0, speedMps = 0.0, gapM = 10.0, gapS = null)))
     }
 }

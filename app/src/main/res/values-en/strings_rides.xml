@@ -134,6 +134,7 @@
     <string name="rides_detail_date_line_planned_health_connect">%1$s · %2$s · planned route · from Health Connect</string>
     <string name="rides_detail_planned_notice">This is a saved planned route, not a ride you’ve done. It doesn’t count towards weekly progress, fitness or form.</string>
     <string name="rides_detail_ride_again_action">Ride again</string>
+    <string name="rides_detail_indoor_ghost_action">Ride indoors (with 3D Ghost)</string>
     <string name="rides_detail_show_map_action">Show on the map</string>
     <string name="rides_detail_rename_action">Rename</string>
     <string name="rides_detail_share_cd">Share ride</string>

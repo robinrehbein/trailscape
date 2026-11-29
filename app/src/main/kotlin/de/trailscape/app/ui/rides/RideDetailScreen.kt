@@ -474,6 +474,24 @@ internal fun RideDetailScreen(
 
                 RideStatsRow(ride = ride)
 
+                val showIndoorGhostEntry = remember(ride.id, ride.updatedAt, ride.indoor, ride.planned, ride.points.size, onRideIndoor != null) {
+                    canRideIndoorsAsGhost(ride, indoorAvailable = onRideIndoor != null)
+                }
+                if (showIndoorGhostEntry) {
+                    TrailscapeSecondaryButton(
+                        onClick = { onRideIndoor?.invoke() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            Icons.Filled.PedalBike,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize),
+                        )
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        Text(stringResource(R.string.rides_detail_indoor_ghost_action))
+                    }
+                }
+
                 // Eine gespeicherte Planung hat weder Last noch Plantreffer —
                 // statt eines Satzes zur Haerte steht hier, was das fuer die
                 // Auswertung bedeutet (siehe `:core`: `Ride.planned`).
