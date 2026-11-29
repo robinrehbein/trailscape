@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,13 +50,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
+import de.trailscape.app.indoor.godot.GarageGodotStageHost
+import de.trailscape.app.indoor.godot.GodotWorldRenderer
 import de.trailscape.app.indoor.render.GarageRider3DPreview
+import de.trailscape.app.indoor.render.LocalGarage3DPreviewEnabled
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
 import de.trailscape.app.ui.components.ScreenHeader
@@ -95,8 +102,24 @@ fun GarageScreen(
     progress: GarageProgress? = null,
     safeMode: Boolean = false,
 ) {
+    val context = LocalContext.current
     val twoPane = useTwoPaneLayout(LocalWindowLayoutClass.current)
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val godotEnabled = remember(context) { GodotWorldRenderer.isEnabled(context) }
+    val showGodotStudioButton = LocalGarage3DPreviewEnabled.current && godotEnabled
+    var godotStudioOpen by rememberSaveable { mutableStateOf(false) }
+    val compactScrollState = rememberScrollState()
+    val twoPaneScrollState = rememberScrollState()
+
+    if (godotStudioOpen) {
+        GarageGodotStageHost(
+            avatar = avatar,
+            darkTheme = darkTheme,
+            onClose = { godotStudioOpen = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
 
     if (twoPane) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -124,6 +147,8 @@ fun GarageScreen(
                             avatar = avatar,
                             safeMode = safeMode,
                             darkTheme = darkTheme,
+                            showGodotStudioButton = showGodotStudioButton,
+                            onOpenGodotStudio = { godotStudioOpen = true },
                             modifier = Modifier.fillMaxWidth().weight(1f),
                             previewModifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 300.dp),
                         )
@@ -133,7 +158,7 @@ fun GarageScreen(
                         modifier = Modifier
                             .weight(0.54f)
                             .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(twoPaneScrollState),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         GarageOptionsContent(
@@ -147,11 +172,17 @@ fun GarageScreen(
             }
         }
     } else {
-        IndoorPage(title = stringResource(R.string.garage_title), onBack = onBack) {
+        IndoorPage(
+            title = stringResource(R.string.garage_title),
+            onBack = onBack,
+            scrollState = compactScrollState,
+        ) {
             GaragePreviewCard(
                 avatar = avatar,
                 safeMode = safeMode,
                 darkTheme = darkTheme,
+                showGodotStudioButton = showGodotStudioButton,
+                onOpenGodotStudio = { godotStudioOpen = true },
                 modifier = Modifier.fillMaxWidth(),
                 previewModifier = Modifier.fillMaxWidth().height(240.dp),
             )
@@ -170,6 +201,8 @@ private fun GaragePreviewCard(
     avatar: RiderAvatar,
     safeMode: Boolean,
     darkTheme: Boolean,
+    showGodotStudioButton: Boolean,
+    onOpenGodotStudio: () -> Unit,
     modifier: Modifier = Modifier,
     previewModifier: Modifier = Modifier,
 ) {
@@ -197,6 +230,20 @@ private fun GaragePreviewCard(
                     if (usingFallback) R.string.garage_preview_fallback_hint else R.string.garage_preview_hint,
                 ),
             )
+            if (showGodotStudioButton) {
+                TrailscapeSecondaryButton(
+                    onClick = onOpenGodotStudio,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        Icons.Outlined.ViewInAr,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.indoor_app_garage_studio_action))
+                }
+            }
         }
     }
 }

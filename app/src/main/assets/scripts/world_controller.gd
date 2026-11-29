@@ -105,6 +105,23 @@ var terrain_textures: Dictionary = {} # key -> ImageTexture
 var fallback_white_tex: ImageTexture = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
 
+var garage_mode: bool = false
+var garage_orbit_deg: float = 28.0
+var garage_target_orbit_deg: float = 28.0
+var garage_dark_theme: bool = false
+var garage_snapped: bool = true
+var garage_frames_rendered: int = 0
+var garage_ready_notified: bool = false
+var garage_saved_tron: bool = false
+var garage_saved_state: Dictionary = {}
+var garage_studio_root: Node3D = null
+var garage_pedestal_mat: StandardMaterial3D = null
+var garage_rim_mat: StandardMaterial3D = null
+var garage_base_mat: StandardMaterial3D = null
+var garage_key_light: DirectionalLight3D = null
+var garage_fill_light: DirectionalLight3D = null
+var garage_rim_light: DirectionalLight3D = null
+
 func _ready() -> void:
 	if Engine.has_singleton("TrailscapeBridge"):
 		bridge = Engine.get_singleton("TrailscapeBridge")
@@ -202,14 +219,17 @@ func _process(delta: float) -> void:
 	anim_time += delta
 	frame_count += 1
 	_poll_commands()
-	_poll_state(delta)
-	_update_flags()
+	if garage_mode:
+		_update_garage_mode(delta)
+	else:
+		_poll_state(delta)
+		_update_flags()
 	_update_stats()
 
 func _poll_commands() -> void:
 	if bridge == null:
 		return
-	for _i in range(12):
+	for _i in range(24):
 		var raw: String = str(bridge.call("pollCommandJson"))
 		if raw.is_empty():
 			return
@@ -225,12 +245,26 @@ func _poll_commands() -> void:
 				_load_test_scene()
 			"UNLOAD_WORLD":
 				_unload_world()
+			"GARAGE_MODE":
+				var enabled := bool(parsed.get("enabled", false))
+				var orbit_deg := float(parsed.get("orbitDeg", 28.0))
+				var dark_theme := bool(parsed.get("darkTheme", false))
+				if enabled:
+					garage_target_orbit_deg = orbit_deg
+					if not garage_mode:
+						garage_dark_theme = dark_theme
+						_enter_garage_mode()
+					elif garage_dark_theme != dark_theme:
+						garage_dark_theme = dark_theme
+						_apply_garage_studio_theme(dark_theme)
+				else:
+					_exit_garage_mode()
 			"AVATAR":
 				var cols = parsed.get("colors", {})
 				if typeof(cols) == TYPE_DICTIONARY:
 					pending_avatar_colors = cols
 					_apply_avatar_colors(player_actor, cols)
-					if tron_enabled:
+					if tron_enabled and not garage_mode:
 						_apply_tron_visual(true)
 			"CAMERA":
 				camera_mode = str(parsed.get("mode", "CHASE"))
@@ -440,6 +474,8 @@ func _poll_state(delta: float) -> void:
 # ==============================================================================
 
 func _load_world(dir_path: String) -> void:
+	if garage_mode:
+		_exit_garage_mode()
 	world_dir = dir_path
 	_clear_tiles()
 	var manifest_path := dir_path.path_join("manifest.json")
@@ -481,6 +517,8 @@ func _load_world(dir_path: String) -> void:
 		bridge.call("notifyWorldReady")
 
 func _load_test_scene() -> void:
+	if garage_mode:
+		_exit_garage_mode()
 	_clear_tiles()
 	track_length_m = 3000.0
 	track_step_m = 25.0
@@ -3074,6 +3112,315 @@ func _setup_particles() -> void:
 	dust.material = gravel_mat
 	gravel_particles.draw_pass_1 = dust
 	add_child(gravel_particles)
+
+# ==============================================================================
+# Garage Studio Mode (Turntable Showcase with 3-Point Studio Lighting)
+# ==============================================================================
+
+func _ensure_garage_studio_scene() -> void:
+	if garage_studio_root != null and is_instance_valid(garage_studio_root):
+		return
+	garage_studio_root = Node3D.new()
+	garage_studio_root.name = "GarageStudioRoot"
+	garage_studio_root.visible = false
+	add_child(garage_studio_root)
+
+	garage_pedestal_mat = StandardMaterial3D.new()
+	garage_pedestal_mat.roughness = 0.62
+	garage_pedestal_mat.metallic = 0.14
+
+	garage_rim_mat = StandardMaterial3D.new()
+	garage_rim_mat.roughness = 0.36
+	garage_rim_mat.metallic = 0.62
+
+	garage_base_mat = StandardMaterial3D.new()
+	garage_base_mat.roughness = 0.78
+	garage_base_mat.metallic = 0.10
+
+	# Top platter (surface flush at y = -0.001 so rider tires rest cleanly on y = 0.0)
+	var platter := MeshInstance3D.new()
+	var platter_mesh := CylinderMesh.new()
+	platter_mesh.top_radius = 1.24
+	platter_mesh.bottom_radius = 1.26
+	platter_mesh.height = 0.044
+	platter_mesh.radial_segments = 48
+	platter.mesh = platter_mesh
+	platter.material_override = garage_pedestal_mat
+	platter.position = Vector3(0.0, -0.023, 0.0)
+	platter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	garage_studio_root.add_child(platter)
+
+	# Precision metallic outer bezel ring
+	var rim := MeshInstance3D.new()
+	var rim_mesh := CylinderMesh.new()
+	rim_mesh.top_radius = 1.28
+	rim_mesh.bottom_radius = 1.30
+	rim_mesh.height = 0.042
+	rim_mesh.radial_segments = 48
+	rim.mesh = rim_mesh
+	rim.material_override = garage_rim_mat
+	rim.position = Vector3(0.0, -0.024, 0.0)
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	garage_studio_root.add_child(rim)
+
+	# Recessed lower plinth tier
+	var base := MeshInstance3D.new()
+	var base_mesh := CylinderMesh.new()
+	base_mesh.top_radius = 1.08
+	base_mesh.bottom_radius = 1.00
+	base_mesh.height = 0.038
+	base_mesh.radial_segments = 48
+	base.mesh = base_mesh
+	base.material_override = garage_base_mat
+	base.position = Vector3(0.0, -0.062, 0.0)
+	base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	garage_studio_root.add_child(base)
+
+	# Soft 3-point studio lighting: Key (with focused ortho shadow), cool Fill, crisp Rim
+	garage_key_light = DirectionalLight3D.new()
+	garage_key_light.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
+	garage_key_light.light_color = Color(1.0, 0.97, 0.93)
+	garage_key_light.light_energy = 1.30
+	garage_key_light.shadow_enabled = true
+	garage_key_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	garage_key_light.directional_shadow_max_distance = 8.0
+	garage_key_light.shadow_bias = 0.015
+	garage_key_light.shadow_normal_bias = 0.4
+	garage_key_light.shadow_blur = 1.5
+	garage_studio_root.add_child(garage_key_light)
+
+	garage_fill_light = DirectionalLight3D.new()
+	garage_fill_light.rotation_degrees = Vector3(-24.0, 128.0, 0.0)
+	garage_fill_light.light_color = Color(0.84, 0.91, 1.0)
+	garage_fill_light.light_energy = 0.50
+	garage_fill_light.shadow_enabled = false
+	garage_studio_root.add_child(garage_fill_light)
+
+	garage_rim_light = DirectionalLight3D.new()
+	garage_rim_light.rotation_degrees = Vector3(-28.0, 175.0, 0.0)
+	garage_rim_light.light_color = Color(0.92, 0.96, 1.0)
+	garage_rim_light.light_energy = 0.68
+	garage_rim_light.shadow_enabled = false
+	garage_studio_root.add_child(garage_rim_light)
+
+func _apply_garage_studio_theme(dark: bool) -> void:
+	if world_env != null and world_env.environment != null:
+		var env := world_env.environment
+		env.background_mode = Environment.BG_COLOR
+		env.fog_enabled = false
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		if dark:
+			env.background_color = Color(0.067, 0.082, 0.114)
+			env.ambient_light_color = Color(0.72, 0.78, 0.90)
+			env.ambient_light_energy = 0.44
+		else:
+			env.background_color = Color(0.89, 0.87, 0.83)
+			env.ambient_light_color = Color(0.92, 0.90, 0.87)
+			env.ambient_light_energy = 0.56
+
+	if garage_pedestal_mat != null:
+		garage_pedestal_mat.albedo_color = Color(0.14, 0.17, 0.22) if dark else Color(0.80, 0.77, 0.72)
+	if garage_rim_mat != null:
+		garage_rim_mat.albedo_color = Color(0.32, 0.37, 0.46) if dark else Color(0.60, 0.57, 0.52)
+	if garage_base_mat != null:
+		garage_base_mat.albedo_color = Color(0.09, 0.11, 0.15) if dark else Color(0.68, 0.65, 0.60)
+	if garage_key_light != null:
+		garage_key_light.light_energy = 1.36 if dark else 1.24
+	if garage_fill_light != null:
+		garage_fill_light.light_energy = 0.46 if dark else 0.56
+	if garage_rim_light != null:
+		garage_rim_light.light_energy = 0.72 if dark else 0.44
+
+func _enter_garage_mode() -> void:
+	if garage_mode:
+		_apply_garage_studio_theme(garage_dark_theme)
+		return
+
+	_ensure_garage_studio_scene()
+	garage_saved_tron = tron_enabled
+	garage_saved_state = {
+		"sun_visible": sun_light.visible if sun_light != null else true,
+		"player_visible": player_rig.visible if player_rig != null else true,
+		"player_pos": player_rig.position if player_rig != null else Vector3.ZERO,
+		"player_basis": player_rig.basis if player_rig != null else Basis.IDENTITY,
+		"cam_fov": camera.fov if camera != null else 55.0,
+		"cam_near": camera.near if camera != null else 0.15,
+		"cam_far": camera.far if camera != null else 1800.0,
+		"vp_scale": get_viewport().scaling_3d_scale if get_viewport() != null else 1.0,
+	}
+	if world_env != null and world_env.environment != null:
+		var env := world_env.environment
+		garage_saved_state["env_bg_mode"] = env.background_mode
+		garage_saved_state["env_bg_color"] = env.background_color
+		garage_saved_state["env_amb_src"] = env.ambient_light_source
+		garage_saved_state["env_amb_col"] = env.ambient_light_color
+		garage_saved_state["env_amb_energy"] = env.ambient_light_energy
+		garage_saved_state["env_amb_sky"] = env.ambient_light_sky_contribution
+		garage_saved_state["env_fog_enabled"] = env.fog_enabled
+		garage_saved_state["env_fog_density"] = env.fog_density
+
+	garage_mode = true
+	garage_snapped = true
+	garage_frames_rendered = 0
+	garage_ready_notified = false
+	garage_orbit_deg = garage_target_orbit_deg
+
+	if get_viewport() != null:
+		get_viewport().scaling_3d_scale = 1.0
+
+	if world_root != null:
+		world_root.visible = false
+	if arch_root != null:
+		arch_root.visible = false
+	if ghost_rig != null:
+		ghost_rig.visible = false
+	if pacer_rig != null:
+		pacer_rig.visible = false
+	if pack_root != null:
+		pack_root.visible = false
+	if bird_root != null:
+		bird_root.visible = false
+	if cockpit_root != null:
+		cockpit_root.visible = false
+	if player_label != null:
+		player_label.visible = false
+	if sun_light != null:
+		sun_light.visible = false
+
+	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
+		if p != null and is_instance_valid(p):
+			(p as GPUParticles3D).emitting = false
+			(p as GPUParticles3D).visible = false
+	for ln in bike_light_nodes:
+		if is_instance_valid(ln):
+			(ln as Node3D).visible = false
+
+	if garage_studio_root != null:
+		garage_studio_root.visible = true
+
+	if player_rig != null:
+		player_rig.visible = true
+		player_rig.position = Vector3.ZERO
+		player_rig.basis = Basis.IDENTITY
+	if player_actor.has("model") and player_actor["model"] is Node3D:
+		var mnode: Node3D = player_actor["model"]
+		mnode.visible = true
+		mnode.position = Vector3.ZERO
+		mnode.rotation = Vector3.ZERO
+
+	if garage_saved_tron:
+		_apply_tron_visual(false)
+	if not pending_avatar_colors.is_empty():
+		_apply_avatar_colors(player_actor, pending_avatar_colors)
+
+	_apply_garage_studio_theme(garage_dark_theme)
+	_update_garage_camera(0.0, true)
+
+func _update_garage_mode(delta: float) -> void:
+	if player_rig != null:
+		player_rig.position = Vector3.ZERO
+		player_rig.basis = Basis.IDENTITY
+	_animate_actor(player_actor, delta, 1.8, 26.0)
+	_update_garage_camera(delta, garage_snapped)
+	garage_snapped = false
+
+	garage_frames_rendered += 1
+	if garage_frames_rendered >= 2 and not garage_ready_notified:
+		garage_ready_notified = true
+		if bridge != null:
+			bridge.call("notifyWorldReady")
+
+func _update_garage_camera(delta: float, snap: bool) -> void:
+	if camera == null:
+		return
+	if snap:
+		garage_orbit_deg = garage_target_orbit_deg
+	else:
+		var diff := wrapf(garage_target_orbit_deg - garage_orbit_deg, -180.0, 180.0)
+		garage_orbit_deg += diff * clampf(1.0 - exp(-delta / 0.07), 0.0, 1.0)
+
+	var aspect := 1.0
+	if get_viewport() != null:
+		var vp_size := get_viewport().get_visible_rect().size
+		if vp_size.x > 0.0 and vp_size.y > 0.0:
+			aspect = clampf(vp_size.x / vp_size.y, 0.35, 2.5)
+
+	var fov_deg := 42.0
+	var half_tan_v := tan(deg_to_rad(fov_deg * 0.5))
+	var dist_v := (1.85 * 0.5) / half_tan_v * 1.28
+	var dist_h := (2.30 * 0.5) / (half_tan_v * aspect) * 1.12
+	var dist := clampf(maxf(dist_v, dist_h), 3.0, 7.2)
+
+	var yaw_rad := deg_to_rad(garage_orbit_deg)
+	var pitch_rad := deg_to_rad(14.0)
+	var horiz := dist * cos(pitch_rad)
+	var target := Vector3(0.0, 0.82, 0.02)
+	var eye := target + Vector3(-horiz * cos(yaw_rad), dist * sin(pitch_rad), horiz * sin(yaw_rad))
+
+	camera.fov = fov_deg
+	camera.near = 0.1
+	camera.far = 60.0
+	camera.position = eye
+	camera.look_at(target, Vector3.UP)
+
+func _exit_garage_mode() -> void:
+	if not garage_mode:
+		return
+	garage_mode = false
+	garage_frames_rendered = 0
+	garage_ready_notified = false
+
+	if garage_studio_root != null:
+		garage_studio_root.visible = false
+
+	if world_root != null:
+		world_root.visible = true
+	if arch_root != null:
+		arch_root.visible = true
+	if pack_root != null:
+		pack_root.visible = true
+	if bird_root != null:
+		bird_root.visible = graphics_particles_enabled
+
+	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
+		if p != null and is_instance_valid(p):
+			(p as GPUParticles3D).emitting = false
+			(p as GPUParticles3D).visible = true
+
+	if sun_light != null and garage_saved_state.has("sun_visible"):
+		sun_light.visible = bool(garage_saved_state["sun_visible"])
+	if camera != null and garage_saved_state.has("cam_fov"):
+		camera.fov = float(garage_saved_state["cam_fov"])
+		camera.near = float(garage_saved_state["cam_near"])
+		camera.far = float(garage_saved_state["cam_far"])
+	if get_viewport() != null and garage_saved_state.has("vp_scale"):
+		get_viewport().scaling_3d_scale = float(garage_saved_state["vp_scale"])
+	if world_env != null and world_env.environment != null and garage_saved_state.has("env_bg_mode"):
+		var env := world_env.environment
+		env.background_mode = int(garage_saved_state["env_bg_mode"])
+		env.background_color = garage_saved_state["env_bg_color"]
+		env.ambient_light_source = int(garage_saved_state["env_amb_src"])
+		env.ambient_light_color = garage_saved_state["env_amb_col"]
+		env.ambient_light_energy = float(garage_saved_state["env_amb_energy"])
+		env.ambient_light_sky_contribution = float(garage_saved_state["env_amb_sky"])
+		env.fog_enabled = bool(garage_saved_state["env_fog_enabled"])
+		env.fog_density = float(garage_saved_state["env_fog_density"])
+	if player_rig != null and garage_saved_state.has("player_visible"):
+		player_rig.visible = bool(garage_saved_state["player_visible"])
+		player_rig.position = garage_saved_state["player_pos"]
+		player_rig.basis = garage_saved_state["player_basis"]
+	if player_actor.has("model") and player_actor["model"] is Node3D:
+		var mnode: Node3D = player_actor["model"]
+		mnode.visible = (camera_mode != "HANDLEBAR")
+		mnode.position = Vector3.ZERO
+		mnode.rotation = Vector3.ZERO
+
+	garage_saved_state.clear()
+	tron_enabled = garage_saved_tron
+	if tron_enabled:
+		_apply_tron_visual(true)
+	_apply_atmosphere()
+	cam_snapped = true
 
 func _update_stats() -> void:
 	var now := Time.get_ticks_msec()

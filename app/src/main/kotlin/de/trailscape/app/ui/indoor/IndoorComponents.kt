@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -94,6 +95,7 @@ internal fun IndoorPage(
     bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     headerExtra: (@Composable () -> Unit)? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Mindestens der System-Rand — auch dort, wo keine Huelle die
@@ -122,7 +124,7 @@ internal fun IndoorPage(
                     modifier = Modifier
                         .widthIn(max = ContentMaxWidth)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .padding(start = horizontalPad, top = horizontalPad, end = horizontalPad),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

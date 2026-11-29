@@ -605,4 +605,13 @@
     <string name="indoor_app_loot_xp_gain">+%1$d XP</string>
     <string name="indoor_app_loot_drops_gain">+%1$d Drops</string>
     <string name="indoor_app_loot_breakdown">Distanz +%1$d XP · Anstieg +%2$d XP · Neue Gebiete +%3$d XP</string>
+    <!-- Godot 3D-Studio in der Garage (GarageGodotStageHost.kt, GarageScreen.kt) -->
+    <string name="indoor_app_garage_studio_action">3D-Studio-Ansicht</string>
+    <string name="indoor_app_garage_studio_title">3D-Studio</string>
+    <string name="indoor_app_garage_studio_hint">Zum Drehen wischen · Doppeltippen setzt die Ansicht zurück.</string>
+    <string name="indoor_app_garage_studio_loading">3D-Studio wird geladen …</string>
+    <string name="indoor_app_garage_studio_reset_cd">Kamera zurücksetzen</string>
+    <string name="indoor_app_garage_studio_theme_cd">Studio-Licht wechseln</string>
+    <string name="indoor_app_garage_studio_cd">Interaktive 3D-Studio-Ansicht deines Fahrers</string>
+    <string name="indoor_app_garage_studio_failed">3D-Studio auf diesem Gerät nicht verfügbar.</string>
 </resources>
