@@ -37,8 +37,12 @@ internal class GodotWorldRenderer(
     private var lastState: WorldState? = null
     private var destroyed = false
 
+    init {
+        GodotWorldBridge.claimOwner(this)
+    }
+
     override fun setListener(listener: WorldRendererListener?) {
-        GodotWorldBridge.setListener(listener)
+        GodotWorldBridge.setListener(listener, owner = this)
     }
 
     override fun loadWorld(worldDir: File, manifest: WorldManifest) {
@@ -89,8 +93,7 @@ internal class GodotWorldRenderer(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
-        GodotWorldBridge.setListener(null)
-        GodotWorldBridge.clear()
+        GodotWorldBridge.releaseOwner(this)
     }
 
     fun triggerConfetti() {

@@ -13,6 +13,7 @@ config/features=PackedStringArray("4.4", "GL Compatibility")
 
 window/stretch/mode="disabled"
 window/vsync/vsync_mode=1
+window/handheld/orientation=4
 
 [rendering]
 
