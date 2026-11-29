@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,7 +21,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.AppFormats
 import de.trailscape.app.i18n.LocalAppFormats
@@ -72,7 +77,10 @@ internal fun HistorySummarySheet(
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.rides_summary_close_cd))
                 }
             }
-            Row(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 // Die Einheiten unter den Zahlen sind Plurals: „1 Tour", „1 Kachel".
                 SummaryValue(
                     "$rideCount",
@@ -124,7 +132,21 @@ internal fun formatTileCount(count: Int): UiText = UiText.Plural(R.plurals.rides
 @Composable
 private fun SummaryValue(value: String, label: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleLarge.tabular(), textAlign = TextAlign.Center)
+        BasicText(
+            text = value,
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = 13.sp,
+                maxFontSize = 22.sp,
+                stepSize = 1.sp,
+            ),
+            style = MaterialTheme.typography.titleLarge.tabular().copy(
+                lineHeight = TextUnit.Unspecified,
+                color = LocalContentColor.current,
+                textAlign = TextAlign.Center,
+            ),
+        )
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,

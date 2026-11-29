@@ -58,6 +58,7 @@ object RecordingRepository {
     private val _lastPoint = MutableStateFlow<TrackPoint?>(null)
     private val _pointCount = MutableStateFlow(0)
     private val _speedKmh = MutableStateFlow<Double?>(null)
+    private val _gpsSilentMinutes = MutableStateFlow<Int?>(null)
     private val _lastError = MutableStateFlow<String?>(null)
     private val _lastFinishedRideId = MutableStateFlow<String?>(null)
     private val _heartRateBpm = MutableStateFlow<Int?>(null)
@@ -126,6 +127,12 @@ object RecordingRepository {
 
     /** Aktuelle Geschwindigkeit in km/h, `null` wenn unbekannt. */
     val speedKmh: StateFlow<Double?> = _speedKmh.asStateFlow()
+
+    /**
+     * Dauer anhaltender GPS-Stille waehrend laufender (nicht manuell pausierter)
+     * Aufzeichnung in ganzen Minuten, `null` solange GPS aktiv ist oder pausiert wurde.
+     */
+    val gpsSilentMinutes: StateFlow<Int?> = _gpsSilentMinutes.asStateFlow()
 
     /**
      * Letzte Fehlermeldung in deutscher Sprache (fehlende Berechtigung,
@@ -288,6 +295,7 @@ object RecordingRepository {
         _points.value = points
         _lastPoint.value = points.lastOrNull()
         _pointCount.value = points.size
+        _gpsSilentMinutes.value = null
         _lastError.value = null
     }
 
@@ -327,11 +335,13 @@ object RecordingRepository {
         _pointCount.value = _points.value.size
         _distanceKm.value = distanceKm
         _speedKmh.value = speedKmh
+        _gpsSilentMinutes.value = null
     }
 
-    internal fun publishTick(elapsedMs: Long, speedKmh: Double?) {
+    internal fun publishTick(elapsedMs: Long, speedKmh: Double?, gpsSilentMinutes: Int? = null) {
         _elapsedMs.value = elapsedMs
         _speedKmh.value = speedKmh
+        _gpsSilentMinutes.value = gpsSilentMinutes
     }
 
     internal fun publishStopped(finishedRideId: String?) {
@@ -348,6 +358,7 @@ object RecordingRepository {
         _lastPoint.value = null
         _pointCount.value = 0
         _speedKmh.value = null
+        _gpsSilentMinutes.value = null
         if (finishedRideId != null) {
             _lastFinishedRideId.value = finishedRideId
             _finishedRides.tryEmit(finishedRideId)

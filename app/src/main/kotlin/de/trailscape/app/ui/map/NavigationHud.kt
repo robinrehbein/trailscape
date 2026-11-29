@@ -7,10 +7,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -38,7 +41,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
@@ -239,27 +244,46 @@ private fun TurnRow(richtung: TurnRichtung?, abstandM: Double?) {
                 modifier = Modifier.size(52.dp),
             )
             Spacer(Modifier.width(16.dp))
-            Column {
-                Text(
+            Column(modifier = Modifier.weight(1f)) {
+                val primaryStyle = MaterialTheme.typography.headlineMedium.tabular()
+                val secondaryStyle = MaterialTheme.typography.titleMedium
+                val onPrimary = MaterialTheme.colorScheme.onPrimary
+                BasicText(
                     text = if (richtung != null && abstandM != null) {
                         kurveAbstandKurzText(abstandM).asString()
                     } else {
                         stringResource(R.string.map_nav_straight_label)
                     },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.headlineMedium.tabular(),
-                    fontWeight = FontWeight.Bold,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 18.sp,
+                        maxFontSize = 28.sp,
+                        stepSize = 2.sp,
+                    ),
+                    style = primaryStyle.copy(
+                        lineHeight = TextUnit.Unspecified,
+                        fontWeight = FontWeight.Bold,
+                        color = onPrimary,
+                    ),
                 )
-                Text(
+                BasicText(
                     text = if (richtung != null) {
                         kurveAnzeigeWort(richtung).asString()
                     } else {
                         stringResource(R.string.map_nav_follow_label)
                     },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 12.sp,
+                        maxFontSize = 16.sp,
+                        stepSize = 1.sp,
+                    ),
+                    style = secondaryStyle.copy(
+                        lineHeight = TextUnit.Unspecified,
+                        color = onPrimary,
+                    ),
                 )
             }
         }
@@ -303,19 +327,20 @@ internal fun NavKompassKnopf(
 ) {
     Surface(
         onClick = onToggle,
-        modifier = modifier.size(44.dp),
+        modifier = modifier.size(MapCircleButtonSize),
         shape = CircleShape,
         color = if (courseUp) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerHighest
         },
         contentColor = if (courseUp) {
             MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.primary
         },
-        shadowElevation = 2.dp,
+        border = if (courseUp) null else BorderStroke(1.dp, LocalAtlasColors.current.cardBorder),
+        shadowElevation = MapCircleButtonElevation,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -342,7 +367,7 @@ internal fun NavKompassKnopf(
 internal fun RezentrierenChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.heightIn(min = 48.dp),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -360,6 +385,8 @@ internal fun RezentrierenChip(onClick: () -> Unit, modifier: Modifier = Modifier
             Spacer(Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.map_nav_recenter_action),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall,
             )
         }

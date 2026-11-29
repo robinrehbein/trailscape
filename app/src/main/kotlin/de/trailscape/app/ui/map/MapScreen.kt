@@ -439,6 +439,7 @@ fun MapScreen(appViewModel: AppViewModel) {
     val liveZiel = rememberLiveZielZeile(recordedKm)
     val livePoints by RecordingRepository.points.collectAsStateWithLifecycle()
     val speedKmh by RecordingRepository.speedKmh.collectAsStateWithLifecycle()
+    val gpsSilentMinutes by RecordingRepository.gpsSilentMinutes.collectAsStateWithLifecycle()
     val recordingError by RecordingRepository.lastError.collectAsStateWithLifecycle()
     var outdoorGameLoop by remember { mutableStateOf(de.trailscape.core.OutdoorGameLoop()) }
     var outdoorGameState by remember { mutableStateOf(de.trailscape.core.OutdoorGameState()) }
@@ -3469,17 +3470,16 @@ fun MapScreen(appViewModel: AppViewModel) {
                         total = downloadState.totalTiles,
                     )
                 }
-                }
-            }
 
-            // Live Outdoor-RPG-Overlay (Fog-of-War-Kacheln, XP & Boss-Anstieg) waehrend Aufzeichnung
-            if (isRecording) {
-                OutdoorGameOverlay(
-                    state = outdoorGameState,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = overlayTopInset + 12.dp),
-                )
+                // Live Outdoor-RPG-Overlay (Fog-of-War-Kacheln, XP & Boss-Anstieg)
+                // im selben oberen Stapel wie HUD und Hinweise, damit nichts ueberlappt.
+                if (isRecording) {
+                    OutdoorGameOverlay(
+                        state = outdoorGameState,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                }
+                }
             }
 
             // ----------------------------------------------------------- unten
@@ -3534,6 +3534,8 @@ fun MapScreen(appViewModel: AppViewModel) {
                         onTogglePause = { RecordingRepository.togglePause() },
                         onStop = { RecordingRepository.stop() },
                         onShowData = { rideModeSeite = RideModeSeite.DATEN },
+                        pointCount = livePoints.size,
+                        gpsSilentMinutes = gpsSilentMinutes,
                     )
                 }
             } else if (isExpanded) {
@@ -3643,6 +3645,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                                 onStop = { RecordingRepository.stop() },
                                 onOpenRideMode = { rideModeSeite = RideModeSeite.DATEN },
                                 zielZeile = liveZiel,
+                                gpsSilentMinutes = gpsSilentMinutes,
                             )
 
                             else -> Unit
@@ -3739,6 +3742,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                                 onStop = { RecordingRepository.stop() },
                                 onOpenRideMode = { rideModeSeite = RideModeSeite.DATEN },
                                 zielZeile = liveZiel,
+                                gpsSilentMinutes = gpsSilentMinutes,
                             )
 
                             else -> Unit
@@ -3924,6 +3928,8 @@ fun MapScreen(appViewModel: AppViewModel) {
             zielZeile = liveZiel,
             useDialog = !isExpanded,
             mapContent = if (isExpanded) mapPane else null,
+            pointCount = livePoints.size,
+            gpsSilentMinutes = gpsSilentMinutes,
         )
     }
 

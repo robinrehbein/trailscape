@@ -26,6 +26,8 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
@@ -61,6 +63,7 @@ import androidx.compose.ui.window.DialogProperties
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalCoreTexts
+import de.trailscape.app.i18n.UiText
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.components.CockpitMetricTile
 import de.trailscape.app.ui.components.HoldToEndButton
@@ -222,6 +225,8 @@ internal fun RideModeScreen(
     zielZeile: ZielZeile? = null,
     useDialog: Boolean = true,
     mapContent: (@Composable (Modifier) -> Unit)? = null,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
 ) {
     val currentLayoutClass = LocalWindowLayoutClass.current
     val configWidthDp = LocalConfiguration.current.screenWidthDp
@@ -261,6 +266,8 @@ internal fun RideModeScreen(
                         onStop = onStop,
                         onShowMap = onShowMap,
                         mapContent = mapContent,
+                        pointCount = pointCount,
+                        gpsSilentMinutes = gpsSilentMinutes,
                     )
                 }
             } else {
@@ -281,6 +288,8 @@ internal fun RideModeScreen(
                     onStop = onStop,
                     onShowMap = onShowMap,
                     mapContent = mapContent,
+                    pointCount = pointCount,
+                    gpsSilentMinutes = gpsSilentMinutes,
                 )
             }
         }
@@ -303,6 +312,8 @@ private fun RideModeContent(
     onStop: () -> Unit,
     onShowMap: () -> Unit,
     mapContent: (@Composable (Modifier) -> Unit)?,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
 ) {
     val cockpit = LocalCockpitColors.current
     Surface(
@@ -325,6 +336,8 @@ private fun RideModeContent(
                 onStop = onStop,
                 onShowMap = onShowMap,
                 mapContent = mapContent,
+                pointCount = pointCount,
+                gpsSilentMinutes = gpsSilentMinutes,
             )
 
             WindowLayoutClass.Medium -> Box(
@@ -351,6 +364,8 @@ private fun RideModeContent(
                     modifier = Modifier
                         .widthIn(max = ContentMaxWidth)
                         .fillMaxSize(),
+                    pointCount = pointCount,
+                    gpsSilentMinutes = gpsSilentMinutes,
                 )
             }
 
@@ -372,6 +387,8 @@ private fun RideModeContent(
                     .fillMaxSize()
                     .safeDrawingPadding()
                     .padding(ScreenPadding),
+                pointCount = pointCount,
+                gpsSilentMinutes = gpsSilentMinutes,
             )
         }
     }
@@ -393,8 +410,11 @@ private fun RideModeSingleColumnContent(
     onStop: () -> Unit,
     onShowMap: () -> Unit,
     modifier: Modifier = Modifier,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
 ) {
-    val dense = compact && LocalDensity.current.fontScale > 1.15f
+    val shortHeight = LocalConfiguration.current.screenHeightDp < 480
+    val dense = (compact && LocalDensity.current.fontScale > 1.15f) || shortHeight
     val gap = when {
         dense -> 6.dp
         compact -> CompactCardGap
@@ -403,7 +423,13 @@ private fun RideModeSingleColumnContent(
     Column(
         modifier = modifier.swipeToMap(onShowMap),
     ) {
-        RideModeHeader(paused = paused, autoPaused = autoPaused, onShowMap = onShowMap)
+        RideModeHeader(
+            paused = paused,
+            autoPaused = autoPaused,
+            pointCount = pointCount,
+            gpsSilentMinutes = gpsSilentMinutes,
+            onShowMap = onShowMap,
+        )
 
         if (navigation != null) {
             Spacer(Modifier.height(gap))
@@ -463,6 +489,8 @@ private fun RideModeExpandedContent(
     onStop: () -> Unit,
     onShowMap: () -> Unit,
     mapContent: (@Composable (Modifier) -> Unit)?,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
 ) {
     val cockpit = LocalCockpitColors.current
     Box(
@@ -481,7 +509,13 @@ private fun RideModeExpandedContent(
                         .fillMaxSize()
                         .swipeToMap(onShowMap),
                 ) {
-                    RideModeHeader(paused = paused, autoPaused = autoPaused, onShowMap = onShowMap)
+                    RideModeHeader(
+                        paused = paused,
+                        autoPaused = autoPaused,
+                        pointCount = pointCount,
+                        gpsSilentMinutes = gpsSilentMinutes,
+                        onShowMap = onShowMap,
+                    )
 
                     Spacer(Modifier.height(TabletCardGap))
 
@@ -544,6 +578,8 @@ private fun RideModeExpandedContent(
                             paused = paused,
                             autoPaused = autoPaused,
                             zielZeile = zielZeile,
+                            pointCount = pointCount,
+                            gpsSilentMinutes = gpsSilentMinutes,
                             onShowMap = onShowMap,
                         )
                     }
@@ -571,10 +607,13 @@ private fun RideModeRightPaneFallback(
     paused: Boolean,
     autoPaused: Boolean,
     zielZeile: ZielZeile?,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
     onShowMap: () -> Unit,
 ) {
     val cockpit = LocalCockpitColors.current
     val formats = LocalAppFormats.current
+    val gpsIssue = (gpsSilentMinutes != null && (!paused || autoPaused)) || (!paused && pointCount == 0)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -606,27 +645,26 @@ private fun RideModeRightPaneFallback(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = if (navigation != null) {
-                                Icons.Filled.Navigation
-                            } else if (paused) {
-                                Icons.Filled.Pause
-                            } else {
-                                Icons.Filled.FiberManualRecord
+                            imageVector = when {
+                                navigation != null -> Icons.Filled.Navigation
+                                gpsSilentMinutes != null && (!paused || autoPaused) -> Icons.Filled.GpsOff
+                                !paused && pointCount == 0 -> Icons.Filled.GpsNotFixed
+                                paused -> Icons.Filled.Pause
+                                else -> Icons.Filled.FiberManualRecord
                             },
                             contentDescription = null,
                             tint = when {
                                 navigation?.offRoute == true -> cockpit.danger
-                                paused -> cockpit.caution
+                                paused || gpsIssue -> cockpit.caution
                                 else -> cockpit.good
                             },
-                            modifier = Modifier.size(if (navigation != null || paused) 22.dp else 14.dp),
+                            modifier = Modifier.size(if (navigation != null || paused || gpsIssue) 22.dp else 14.dp),
                         )
                         Text(
-                            text = when {
-                                navigation != null -> stringResource(R.string.map_ride_card_navigating_label)
-                                paused && autoPaused -> stringResource(R.string.map_live_status_auto_paused)
-                                paused -> stringResource(R.string.map_live_status_paused)
-                                else -> stringResource(R.string.map_live_status_recording)
+                            text = if (navigation != null) {
+                                stringResource(R.string.map_ride_card_navigating_label)
+                            } else {
+                                liveRecordingStatusText(paused, autoPaused, pointCount, gpsSilentMinutes).asString()
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = cockpit.inkMuted,
@@ -661,14 +699,10 @@ private fun RideModeRightPaneFallback(
                         }
                     } else {
                         Text(
-                            text = when {
-                                paused && autoPaused -> stringResource(R.string.map_ride_status_auto_paused)
-                                paused -> stringResource(R.string.map_ride_status_paused)
-                                else -> stringResource(R.string.map_ride_status_recording)
-                            },
+                            text = rideModeStatusUiText(paused, autoPaused, pointCount, gpsSilentMinutes).asString(),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = cockpit.ink,
+                            color = if (gpsIssue) cockpit.caution else cockpit.ink,
                         )
                     }
 
@@ -732,23 +766,27 @@ internal data class RideModeNavigation(
 )
 
 /**
- * Kopfzeile: links der Zustand der Aufzeichnung, rechts der Wechsel zur
- * Kartenseite.
+ * Kopfzeile: links der Zustand der Aufzeichnung (inkl. GPS-Warte-/Ausfallhinweis),
+ * rechts der Wechsel zur Kartenseite.
  */
 @Composable
-private fun RideModeHeader(paused: Boolean, autoPaused: Boolean, onShowMap: () -> Unit) {
+private fun RideModeHeader(
+    paused: Boolean,
+    autoPaused: Boolean,
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
+    onShowMap: () -> Unit,
+) {
     val cockpit = LocalCockpitColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val statusColor = if (paused) cockpit.caution else cockpit.ink
-        val statusText = when {
-            paused && autoPaused -> stringResource(R.string.map_ride_status_auto_paused)
-            paused -> stringResource(R.string.map_ride_status_paused)
-            else -> stringResource(R.string.map_ride_status_recording)
-        }
+        val gpsIssue = (gpsSilentMinutes != null && (!paused || autoPaused)) || (!paused && pointCount == 0)
+        val cautionState = paused || gpsIssue
+        val statusColor = if (cautionState) cockpit.caution else cockpit.ink
+        val statusText = rideModeStatusUiText(paused, autoPaused, pointCount, gpsSilentMinutes).asString()
         Surface(
             modifier = Modifier
                 .weight(1f, fill = false)
@@ -757,17 +795,22 @@ private fun RideModeHeader(paused: Boolean, autoPaused: Boolean, onShowMap: () -
             shape = MaterialTheme.shapes.small,
             color = cockpit.panel,
             contentColor = statusColor,
-            border = BorderStroke(1.dp, if (paused) cockpit.caution else cockpit.border),
+            border = BorderStroke(1.dp, if (cautionState) cockpit.caution else cockpit.border),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = if (paused) Icons.Filled.Pause else Icons.Filled.FiberManualRecord,
+                    imageVector = when {
+                        gpsSilentMinutes != null && (!paused || autoPaused) -> Icons.Filled.GpsOff
+                        !paused && pointCount == 0 -> Icons.Filled.GpsNotFixed
+                        paused -> Icons.Filled.Pause
+                        else -> Icons.Filled.FiberManualRecord
+                    },
                     contentDescription = null,
-                    tint = if (paused) cockpit.caution else cockpit.good,
-                    modifier = Modifier.size(if (paused) 24.dp else 14.dp),
+                    tint = if (cautionState) cockpit.caution else cockpit.good,
+                    modifier = Modifier.size(if (cautionState) 22.dp else 14.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 BasicText(
@@ -1443,6 +1486,21 @@ private fun Context.findActivity(): Activity? {
         current = current.baseContext
     }
     return null
+}
+
+/** Statuszeile des Fahrmodus inkl. GPS-Warte-/Ausfallhinweis (getestet ohne Compose). */
+internal fun rideModeStatusUiText(
+    paused: Boolean,
+    autoPaused: Boolean,
+    pointCount: Int,
+    gpsSilentMinutes: Int?,
+): UiText = when {
+    gpsSilentMinutes != null && (!paused || autoPaused) ->
+        UiText.Res(R.string.map_ride_status_no_gps, listOf(gpsSilentMinutes))
+    paused && autoPaused -> UiText.Res(R.string.map_ride_status_auto_paused)
+    paused -> UiText.Res(R.string.map_ride_status_paused)
+    pointCount == 0 -> UiText.Res(R.string.map_ride_status_waiting_gps)
+    else -> UiText.Res(R.string.map_ride_status_recording)
 }
 
 private val DenseCompactHeroSpeedSize = 56.sp
