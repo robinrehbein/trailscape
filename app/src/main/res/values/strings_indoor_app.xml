@@ -179,6 +179,7 @@
     <string name="indoor_app_atmosphere_golden">Abendlicht</string>
     <string name="indoor_app_atmosphere_night">Nacht</string>
     <string name="indoor_app_atmosphere_rain">Regen</string>
+    <string name="indoor_app_atmosphere_dynamic">Dynamisch</string>
     <string name="indoor_app_phase_paused">Pausiert</string>
     <string name="indoor_app_phase_auto_paused">Pausiert, tritt wieder in die Pedale</string>
     <string name="indoor_app_phase_ready">Bereit, tritt los</string>
@@ -576,6 +577,11 @@
     <string name="indoor_app_workouts_builder_blocks">Abschnitte</string>
     <string name="indoor_app_workouts_builder_add_block">Block hinzufügen</string>
     <string name="indoor_app_draft_badge">Windschatten −%1$d %%</string>
+    <string name="indoor_app_draft_watts_pill">Windschatten · −%1$d W</string>
+    <string name="indoor_app_segment_climb">Anstieg</string>
+    <string name="indoor_app_segment_sprint">Sprint</string>
+    <string name="indoor_app_segment_climb_banner">Anstieg · %1$s · %2$s %% · %3$s</string>
+    <string name="indoor_app_segment_sprint_banner">Sprint · %1$s · %2$s</string>
     <string name="indoor_app_nearby_title">In deiner Nähe</string>
     <string name="indoor_app_erg_skip_cd">Abschnitt überspringen</string>
     <string name="indoor_app_pacer_none">Allein</string>

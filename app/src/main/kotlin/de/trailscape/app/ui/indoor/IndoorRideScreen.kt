@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import de.trailscape.app.R
+import de.trailscape.app.indoor.draftingDisplaySavingsW
 import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.components.OneUiDialog
@@ -343,6 +345,11 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                     }
                 }
             }
+            if (ui.start == null) {
+                ui.activeSegment?.let { seg ->
+                    SegmentProgressPill(segment = seg)
+                }
+            }
             if (ui.rideOnActive) {
                 Surface(color = Color(0xFF0EA5E9), shape = RoundedCornerShape(999.dp)) {
                     Text(
@@ -352,8 +359,10 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                     )
                 }
             }
-            if (ui.draftSavingsPct >= 5) {
-                DraftingHudBadge(savingsPct = ui.draftSavingsPct)
+            if (ui.start == null) {
+                draftingDisplaySavingsW(ui)?.let { savingsW ->
+                    DraftingHudBadge(savingsW = savingsW)
+                }
             }
         }
 
@@ -1190,6 +1199,7 @@ private fun atmosphereIcon(atmosphere: IndoorAtmosphere): ImageVector = when (at
     IndoorAtmosphere.GOLDEN -> Icons.Filled.WbTwilight
     IndoorAtmosphere.NIGHT -> Icons.Filled.NightsStay
     IndoorAtmosphere.RAIN -> Icons.Filled.WaterDrop
+    IndoorAtmosphere.DYNAMIC -> Icons.Filled.Schedule
 }
 
 private const val DEMO_POWER_MAX_W = 600

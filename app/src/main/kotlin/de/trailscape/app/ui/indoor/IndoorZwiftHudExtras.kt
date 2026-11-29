@@ -2,12 +2,14 @@ package de.trailscape.app.ui.indoor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -42,8 +47,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
+import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
+import de.trailscape.app.indoor.IndoorActiveSegment
+import de.trailscape.app.indoor.draftingDisplaySavingsW
 import de.trailscape.app.ui.theme.LocalCockpitColors
+import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.indoor.ErgState
 import de.trailscape.core.indoor.ErgWorkout
@@ -55,7 +64,8 @@ import kotlin.math.roundToInt
 /**
  * # Zwift-Extras fuer das Indoor-Fahr-HUD
  *
- *  * [DraftingHudBadge] — leuchtende Windschatten-Anzeige („Windschatten -22 %“)
+ *  * [DraftingHudBadge] — leuchtende Windschatten-Anzeige („Windschatten · −24 W“)
+ *  * [SegmentProgressPill] — kompaktes Anstieg-/Sprint-Fortschrittsbanner oben mittig
  *  * [NearbyRidersHudPanel] — Fahrerliste rechts mit W/kg und Abstand
  *  * [IndoorRouteMinimap] — kompakte 2D-Streckenkarte mit Fahrer-, Geist- und Pacer-Punkt
  *  * [ErgWorkoutHudBar] — farbiges Intervall-Balkenprofil mit Spielkopf & Ueberspringen-Knopf
@@ -64,14 +74,15 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun DraftingHudBadge(
-    savingsPct: Int,
+    savingsW: Int,
     modifier: Modifier = Modifier,
 ) {
-    if (savingsPct < 5) return
+    val shownW = draftingDisplaySavingsW(savingsW) ?: return
+    val cockpit = LocalCockpitColors.current
     Surface(
-        color = Color(0xFF0EA5E9).copy(alpha = 0.88f),
+        color = cockpit.hudBar.copy(alpha = 0.90f),
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.72f)),
         modifier = modifier,
     ) {
         Row(
@@ -82,14 +93,90 @@ internal fun DraftingHudBadge(
             Icon(
                 imageVector = Icons.Filled.Air,
                 contentDescription = null,
-                tint = Color.White,
+                tint = Color(0xFF38BDF8),
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = stringResource(R.string.indoor_app_draft_badge, savingsPct),
-                style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), Color.White),
+                text = stringResource(R.string.indoor_app_draft_watts_pill, shownW),
+                style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), cockpit.ink).tabular(),
                 maxLines = 1,
+                softWrap = false,
             )
+        }
+    }
+}
+
+@Composable
+internal fun SegmentProgressPill(
+    segment: IndoorActiveSegment,
+    modifier: Modifier = Modifier,
+) {
+    val cockpit = LocalCockpitColors.current
+    val formats = LocalAppFormats.current
+    val accent = if (segment.isClimb) Color(0xFFF97316) else Color(0xFF10B981)
+    val distText = if (segment.remainingM >= 995.0) {
+        stringResource(R.string.indoor_app_value_km, formats.decimal(segment.remainingM / 1000.0, 1))
+    } else {
+        "${segment.remainingM.roundToInt().coerceAtLeast(0)} m"
+    }
+    val clockText = formatIndoorClock(segment.elapsedSec)
+    val bannerText = if (segment.isClimb) {
+        stringResource(
+            R.string.indoor_app_segment_climb_banner,
+            distText,
+            formats.decimal(segment.avgGradePct, 1),
+            clockText,
+        )
+    } else {
+        stringResource(
+            R.string.indoor_app_segment_sprint_banner,
+            distText,
+            clockText,
+        )
+    }
+    Surface(
+        color = cockpit.hudBar.copy(alpha = 0.90f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.68f)),
+        modifier = modifier.widthIn(min = 200.dp, max = 330.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (segment.isClimb) Icons.Filled.Terrain else Icons.Filled.Flag,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = bannerText,
+                    style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), cockpit.ink).tabular(),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(segment.progress.coerceIn(0.02f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent),
+                )
+            }
         }
     }
 }

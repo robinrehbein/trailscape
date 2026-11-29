@@ -49,6 +49,7 @@ internal class GodotWorldRenderer(
     @Volatile private var lastState: WorldState? = null
     @Volatile private var lastCamera: CameraMode? = null
     @Volatile private var lastSky: SkySetting? = null
+    @Volatile private var lastSkyMode: String? = null
     @Volatile private var lastRain: Boolean = false
     @Volatile private var lastGravel: Boolean = false
     @Volatile private var lastSettings: RenderSettings? = null
@@ -119,7 +120,12 @@ internal class GodotWorldRenderer(
 
     private fun replayVisualState() {
         lastCamera?.let { GodotWorldBridge.enqueueCamera(it) }
-        lastSky?.let { GodotWorldBridge.enqueueSky(it) }
+        if (lastSkyMode == "DYNAMIC") {
+            GodotWorldBridge.enqueueSkyMode("DYNAMIC")
+        } else {
+            lastSky?.let { GodotWorldBridge.enqueueSky(it) }
+            lastSkyMode?.let { GodotWorldBridge.enqueueSkyMode(it) }
+        }
         lastSettings?.let { enqueueGraphics(it) }
         if (lastRain || lastGravel) {
             GodotWorldBridge.enqueueWeather(lastRain, lastGravel)
@@ -200,6 +206,12 @@ internal class GodotWorldRenderer(
         lastRain = rain
         lastGravel = gravel
         GodotWorldBridge.enqueueWeather(rain, gravel)
+    }
+
+    fun setSkyMode(mode: String) {
+        if (destroyed) return
+        lastSkyMode = mode
+        GodotWorldBridge.enqueueSkyMode(mode)
     }
 
     companion object {

@@ -441,7 +441,7 @@ data class IndoorStartUi(
 )
 
 /** Waehlbare Atmosphaere- und Wetter-Voreinstellungen waehrend der Fahrt. */
-enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN }
+enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN, DYNAMIC }
 
 /**
  * Alles, was das HUD zeigt.
@@ -483,6 +483,10 @@ data class IndoorRideUi(
     val ergWorkout: de.trailscape.core.indoor.ErgWorkout? = null,
     /** Aktuelle Windschatten-Ersparnis in Prozent (`0..30`). */
     val draftSavingsPct: Int = 0,
+    /** Aktuelle Windschatten-Ersparnis in Watt (`>= 0`). */
+    val draftSavingsW: Int = 0,
+    /** Aktives Anstieg- oder Sprint-Segment fuer das kompakte Fortschrittsbanner. */
+    val activeSegment: de.trailscape.app.indoor.IndoorActiveSegment? = null,
     /** Nahe Fahrer (Tempomacher, Peloton, Geist) fuer die Zwift-artige Fahrerliste. */
     val nearbyRiders: List<de.trailscape.core.indoor.NearbyRiderInfo> = emptyList(),
     /** Normierte 2D-Streckenpunkte `(x, y)` in `[0..1]` fuer die Minimap im HUD. */
