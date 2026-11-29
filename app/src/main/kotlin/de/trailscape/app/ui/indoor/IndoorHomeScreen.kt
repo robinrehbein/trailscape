@@ -394,15 +394,6 @@ fun IndoorHomeScreen(
         },
     ) {
         TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
-        if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
-            ZwiftHomeHubCard(
-                progression = riderProgression,
-                selectedPacer = selectedPacer,
-                selectedWorkoutTitle = selectedWorkoutTitle,
-                onSelectPacer = onSelectPacer,
-                onOpenWorkouts = onOpenWorkoutLibrary,
-            )
-        }
 
         // Training des Tages: eine passende Strecke ohne weitere Auswahl.
         day?.let {
@@ -435,6 +426,15 @@ fun IndoorHomeScreen(
                 catalog = catalog,
                 onLoadPreview = onLoadPreview,
                 onSelect = { onSelect(option) },
+            )
+        }
+        if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
+            ZwiftHomeHubCard(
+                progression = riderProgression,
+                selectedPacer = selectedPacer,
+                selectedWorkoutTitle = selectedWorkoutTitle,
+                onSelectPacer = onSelectPacer,
+                onOpenWorkouts = onOpenWorkoutLibrary,
             )
         }
         if (route.loadingOptions) {
