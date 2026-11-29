@@ -204,11 +204,11 @@ internal fun GarageGodotStageHost(
                 orbitDeg = orbitDeg,
                 darkTheme = studioDarkTheme,
             )
-            mainActivity.showGodotWorld(garageMode = true)
+            mainActivity.showGodotWorld(garageMode = true, surfaceOwner = ownerToken)
             onDispose {
                 GodotWorldBridge.releaseOwner(ownerToken)
                 GodotWorldBridge.enqueueGarageMode(enabled = false)
-                mainActivity.hideGodotWorld()
+                mainActivity.hideGodotWorld(surfaceOwner = ownerToken)
             }
         }
 

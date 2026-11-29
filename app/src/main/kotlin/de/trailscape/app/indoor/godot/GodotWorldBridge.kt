@@ -15,10 +15,16 @@ import de.trailscape.core.indoor.world.WorldRendererListener
 import de.trailscape.core.indoor.world.WorldState
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -29,23 +35,45 @@ import kotlinx.serialization.json.put
  * im 60-Hz-`_process`-Takt — dadurch gibt es keinerlei JNI-Thread-Konflikte.
  */
 internal object GodotWorldBridge {
+    private val queueLock = Any()
     private val commands = ConcurrentLinkedQueue<String>()
     private val latestStateJson = AtomicReference("")
     private val listenerRef = AtomicReference<WorldRendererListener?>(null)
     private val ownerRef = AtomicReference<Any?>(null)
     private val gpuAdapter = AtomicReference("Godot 4 GLES3")
+    private val garageModeRequested = AtomicBoolean(false)
     private val mainHandler: Handler? by lazy {
         runCatching { Looper.getMainLooper()?.let(::Handler) }.getOrNull()
     }
 
     fun claimOwner(owner: Any) {
-        ownerRef.set(owner)
+        val prev = ownerRef.getAndSet(owner)
+        if (prev === owner) return
+        if (prev != null) {
+            listenerRef.set(null)
+            latestStateJson.set("")
+            synchronized(queueLock) {
+                val preservedExit = drainRetainingLatestGarageExit()
+                if (preservedExit != null) {
+                    commands.add(preservedExit)
+                    garageModeRequested.set(false)
+                } else if (garageModeRequested.getAndSet(false)) {
+                    commands.add(encodeGarageMode(enabled = false, orbitDeg = 28f, darkTheme = false))
+                }
+            }
+        }
     }
 
     fun releaseOwner(owner: Any) {
         if (ownerRef.compareAndSet(owner, null)) {
             listenerRef.set(null)
-            commands.clear()
+            synchronized(queueLock) {
+                val preservedExit = drainRetainingLatestGarageExit()
+                if (preservedExit != null) {
+                    commands.add(preservedExit)
+                    garageModeRequested.set(false)
+                }
+            }
             latestStateJson.set("")
         }
     }
@@ -56,12 +84,38 @@ internal object GodotWorldBridge {
     }
 
     fun clear() {
-        commands.clear()
+        synchronized(queueLock) {
+            commands.clear()
+            garageModeRequested.set(false)
+        }
         latestStateJson.set("")
     }
 
+    private fun drainRetainingLatestGarageExit(): String? {
+        var latestExit: String? = null
+        while (true) {
+            val cmd = commands.poll() ?: break
+            if (isGarageExitCommand(cmd)) {
+                latestExit = cmd
+            }
+        }
+        return latestExit
+    }
+
+    private fun isGarageExitCommand(json: String): Boolean = runCatching {
+        val obj = Json.parseToJsonElement(json).jsonObject
+        obj["type"]?.jsonPrimitive?.contentOrNull == "GARAGE_MODE" &&
+            obj["enabled"]?.jsonPrimitive?.booleanOrNull == false
+    }.getOrDefault(false)
+
+    private fun enqueueCommand(json: String) {
+        synchronized(queueLock) {
+            commands.add(json)
+        }
+    }
+
     fun enqueueLoadWorld(worldDir: File) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "LOAD_WORLD")
                 put("dir", worldDir.absolutePath)
@@ -70,11 +124,11 @@ internal object GodotWorldBridge {
     }
 
     fun enqueueLoadTestScene() {
-        commands.add(buildJsonObject { put("type", "LOAD_TEST_SCENE") }.toString())
+        enqueueCommand(buildJsonObject { put("type", "LOAD_TEST_SCENE") }.toString())
     }
 
     fun enqueueCamera(mode: CameraMode) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "CAMERA")
                 put("mode", mode.name)
@@ -83,7 +137,7 @@ internal object GodotWorldBridge {
     }
 
     fun enqueueSky(sky: SkySetting, mode: String? = null) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "SKY")
                 put("hour", sky.hourOfDay)
@@ -94,7 +148,7 @@ internal object GodotWorldBridge {
     }
 
     fun enqueueSkyMode(mode: String) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "SKY_MODE")
                 put("mode", mode)
@@ -103,15 +157,15 @@ internal object GodotWorldBridge {
     }
 
     fun enqueueConfetti() {
-        commands.add(buildJsonObject { put("type", "CONFETTI") }.toString())
+        enqueueCommand(buildJsonObject { put("type", "CONFETTI") }.toString())
     }
 
     fun enqueueRideOn() {
-        commands.add(buildJsonObject { put("type", "RIDE_ON") }.toString())
+        enqueueCommand(buildJsonObject { put("type", "RIDE_ON") }.toString())
     }
 
     fun enqueueTronMode(enabled: Boolean, accentHex: Long = 0xFF00F0FFL) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "TRON")
                 put("enabled", enabled)
@@ -121,7 +175,7 @@ internal object GodotWorldBridge {
     }
 
     fun enqueueWeather(rain: Boolean, gravel: Boolean) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "WEATHER")
                 put("rain", rain)
@@ -137,7 +191,7 @@ internal object GodotWorldBridge {
         resolutionScale: Double,
         particlesEnabled: Boolean,
     ) {
-        commands.add(
+        enqueueCommand(
             buildJsonObject {
                 put("type", "GRAPHICS")
                 put("shadows", shadowEnabled)
@@ -149,29 +203,34 @@ internal object GodotWorldBridge {
         )
     }
 
+    private fun encodeGarageMode(enabled: Boolean, orbitDeg: Float, darkTheme: Boolean): String {
+        val safeOrbitDeg = if (orbitDeg.isFinite()) orbitDeg else 28f
+        return buildJsonObject {
+            put("type", "GARAGE_MODE")
+            put("enabled", enabled)
+            put("orbitDeg", safeOrbitDeg)
+            put("darkTheme", darkTheme)
+        }.toString()
+    }
+
     fun enqueueGarageMode(
         enabled: Boolean,
         orbitDeg: Float = 28f,
         darkTheme: Boolean = false,
     ) {
-        val safeOrbitDeg = if (orbitDeg.isFinite()) orbitDeg else 28f
-        commands.add(
-            buildJsonObject {
-                put("type", "GARAGE_MODE")
-                put("enabled", enabled)
-                put("orbitDeg", safeOrbitDeg)
-                put("darkTheme", darkTheme)
-            }.toString(),
-        )
+        synchronized(queueLock) {
+            garageModeRequested.set(enabled)
+            commands.add(encodeGarageMode(enabled, orbitDeg, darkTheme))
+        }
     }
 
     fun enqueueAvatar(avatar: RiderAvatar) {
         val map = RiderLook.zoneColors(avatar).entries.associate { (zone, srgb) -> zone.materialName to srgb }
-        commands.add(encodeAvatarCommand(map, avatar))
+        enqueueCommand(encodeAvatarCommand(map, avatar))
     }
 
     fun enqueueAvatar(zoneColorsSrgb: Map<String, Int>) {
-        commands.add(encodeAvatarCommand(zoneColorsSrgb, avatar = null))
+        enqueueCommand(encodeAvatarCommand(zoneColorsSrgb, avatar = null))
     }
 
     private fun encodeAvatarCommand(zoneColorsSrgb: Map<String, Int>, avatar: RiderAvatar?): String = buildJsonObject {
@@ -218,7 +277,7 @@ internal object GodotWorldBridge {
         latestStateJson.set(encodeWorldState(state))
     }
 
-    fun pollCommandJson(): String = commands.poll() ?: ""
+    fun pollCommandJson(): String = synchronized(queueLock) { commands.poll() ?: "" }
 
     fun pollStateJson(): String = latestStateJson.get()
 

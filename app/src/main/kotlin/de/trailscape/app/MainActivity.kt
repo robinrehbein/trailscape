@@ -28,6 +28,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     private var godotInstance: org.godotengine.godot.Godot? = null
     private var godotHostContainer: android.widget.FrameLayout? = null
     private var godotFragmentRef: org.godotengine.godot.GodotFragment? = null
+    private var godotSurfaceOwner: Any? = null
     private var isGodotGarageMode: Boolean = false
     internal var isGodotVisible by androidx.compose.runtime.mutableStateOf(false)
         private set
@@ -51,21 +52,37 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
             ?: (supportFragmentManager.findFragmentByTag(GODOT_FRAGMENT_TAG) as? org.godotengine.godot.GodotFragment)
                 ?.also { godotFragmentRef = it }
 
+    private fun resumeAttachedGodot(frag: org.godotengine.godot.GodotFragment) {
+        val godot = frag.godot
+        attachGodot(godot)
+        if (godot != null && godot.isInitialized()) {
+            runCatching { godot.onStart(frag) }
+            runCatching { godot.onResume(frag) }
+        }
+    }
+
+    private fun pauseAttachedGodot(frag: org.godotengine.godot.GodotFragment) {
+        val godot = frag.godot
+        if (godot != null && godot.isInitialized()) {
+            runCatching { godot.onPause(frag) }
+        }
+    }
+
     /**
      * Zeigt die dauerhaft im Fenster eingehaengte Godot-4-Ebene hinter dem
      * Compose-HUD. Da die `GLSurfaceView` nie aus dem Fenster entfernt wird,
      * startet sie bei Fahrt #2, #3 ... sofort wieder ohne schwarzes Bild.
      */
-    internal fun showGodotWorld(garageMode: Boolean = false) {
+    internal fun showGodotWorld(garageMode: Boolean = false, surfaceOwner: Any? = null) {
+        if (isFinishing || isDestroyed) return
+        godotSurfaceOwner = surfaceOwner
         isGodotGarageMode = garageMode
         val container = godotHostContainer ?: return
         container.visibility = android.view.View.VISIBLE
         isGodotVisible = true
         val existing = findGodotFragment()
         if (existing != null) {
-            attachGodot(existing.godot)
-            runCatching { existing.godot?.onStart(existing) }
-            runCatching { existing.godot?.onResume(existing) }
+            resumeAttachedGodot(existing)
             return
         }
         container.post {
@@ -73,13 +90,11 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
             runCatching {
                 val already = findGodotFragment()
                 if (already != null) {
-                    attachGodot(already.godot)
-                    already.godot?.onStart(already)
-                    already.godot?.onResume(already)
+                    resumeAttachedGodot(already)
                     return@runCatching
                 }
                 val fm = supportFragmentManager
-                if (!fm.isStateSaved) {
+                if (!fm.isDestroyed && !fm.isStateSaved) {
                     val created = org.godotengine.godot.GodotFragment()
                     fm.beginTransaction()
                         .replace(GODOT_CONTAINER_ID, created, GODOT_FRAGMENT_TAG)
@@ -97,12 +112,14 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         }
     }
 
-    internal fun hideGodotWorld() {
+    internal fun hideGodotWorld(surfaceOwner: Any? = null) {
+        if (surfaceOwner != null && godotSurfaceOwner != null && godotSurfaceOwner !== surfaceOwner) {
+            return
+        }
+        godotSurfaceOwner = null
         isGodotVisible = false
         isGodotGarageMode = false
-        findGodotFragment()?.let { frag ->
-            runCatching { frag.godot?.onPause(frag) }
-        }
+        findGodotFragment()?.let(::pauseAttachedGodot)
         godotHostContainer?.visibility = android.view.View.INVISIBLE
         // Godot setzt beim Start oft Landscape-Lock — beim Verlassen der 3D-Fahrt
         // wieder freigeben, damit die App normal ins Hochformat drehen kann.
@@ -224,14 +241,13 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     override fun onPostResume() {
         super.onPostResume()
         if (!isGodotVisible) {
-            findGodotFragment()?.let { frag ->
-                runCatching { frag.godot?.onPause(frag) }
-            }
+            findGodotFragment()?.let(::pauseAttachedGodot)
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        godotSurfaceOwner = null
         godotInstance = null
         godotFragmentRef = null
         godotHostContainer = null

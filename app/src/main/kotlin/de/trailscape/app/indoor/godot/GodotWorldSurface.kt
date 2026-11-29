@@ -71,9 +71,9 @@ internal fun GodotWorldSurface(
 
     if (mainActivity != null) {
         DisposableEffect(mainActivity, renderer) {
-            mainActivity.showGodotWorld()
+            mainActivity.showGodotWorld(surfaceOwner = renderer)
             onDispose {
-                mainActivity.hideGodotWorld()
+                mainActivity.hideGodotWorld(surfaceOwner = renderer)
             }
         }
     }

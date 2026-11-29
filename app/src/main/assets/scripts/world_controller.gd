@@ -262,7 +262,7 @@ func _process(delta: float) -> void:
 	anim_time += delta
 	frame_count += 1
 	_poll_commands()
-	if gear_radar_active and gear_radar_led_mat != null:
+	if gear_radar_active and gear_radar_led_mat != null and is_instance_valid(gear_radar_led_mat):
 		var radar_pulse := 0.5 + 0.5 * sin(anim_time * 4.4)
 		gear_radar_led_mat.emission_energy_multiplier = 1.6 + radar_pulse * 2.8
 	if garage_mode:
@@ -353,29 +353,38 @@ func _poll_commands() -> void:
 					rideon_particles.emitting = true
 			"TRON":
 				tron_enabled = bool(parsed.get("enabled", false))
-				_apply_tron_visual(tron_enabled)
+				if garage_mode:
+					garage_saved_tron = tron_enabled
+				else:
+					_apply_tron_visual(tron_enabled)
 			"WEATHER":
 				rain_enabled = bool(parsed.get("rain", false))
 				gravel_enabled = bool(parsed.get("gravel", false))
-				_apply_atmosphere()
+				if not garage_mode:
+					_apply_atmosphere()
 			"GRAPHICS":
-				if sun_light != null:
+				if sun_light != null and is_instance_valid(sun_light):
 					sun_light.shadow_enabled = bool(parsed.get("shadows", true))
 					sun_light.directional_shadow_max_distance = clampf(float(parsed.get("shadowDist", 140.0)), 40.0, 260.0)
-				if camera != null:
-					camera.far = clampf(float(parsed.get("drawDist", 1800.0)), 600.0, 3500.0)
+				var draw_far := clampf(float(parsed.get("drawDist", 1800.0)), 600.0, 3500.0)
 				var res_scale := clampf(float(parsed.get("resScale", 1.0)), 0.65, 1.0)
-				if get_viewport() != null:
-					get_viewport().scaling_3d_scale = res_scale
+				if garage_mode:
+					garage_saved_state["cam_far"] = draw_far
+					garage_saved_state["vp_scale"] = res_scale
+				else:
+					if camera != null and is_instance_valid(camera):
+						camera.far = draw_far
+					if get_viewport() != null:
+						get_viewport().scaling_3d_scale = res_scale
 				graphics_particles_enabled = bool(parsed.get("particles", true))
-				if bird_root != null:
-					bird_root.visible = graphics_particles_enabled
+				if bird_root != null and is_instance_valid(bird_root):
+					bird_root.visible = graphics_particles_enabled and not garage_mode
 				if not graphics_particles_enabled:
-					if draft_particles != null:
+					if draft_particles != null and is_instance_valid(draft_particles):
 						draft_particles.emitting = false
-					if rain_particles != null:
+					if rain_particles != null and is_instance_valid(rain_particles):
 						rain_particles.emitting = false
-					if gravel_particles != null:
+					if gravel_particles != null and is_instance_valid(gravel_particles):
 						gravel_particles.emitting = false
 				var new_veg_q := _parse_vegetation_quality(parsed)
 				if new_veg_q != vegetation_quality:
@@ -439,18 +448,19 @@ func _poll_state(delta: float) -> void:
 	var want_aero := 1.0 if (not paused and standing_blend < 0.2 and ((grade_pct <= -2.5 and rider_speed >= 11.8) or (rider_speed >= 13.8 and rider_cadence < 20.0))) else 0.0
 	aero_blend = lerpf(aero_blend, want_aero, clampf(delta * 3.0, 0.0, 1.0))
 
-	if player_actor.has("model") and player_actor["model"] is Node3D:
-		var mnode: Node3D = player_actor["model"]
+	var mnode_raw: Variant = player_actor.get("model", null)
+	if mnode_raw != null and is_instance_valid(mnode_raw) and mnode_raw is Node3D:
+		var mnode: Node3D = mnode_raw as Node3D
 		var is_handlebar := (camera_mode == "HANDLEBAR")
 		mnode.visible = not is_handlebar
 		mnode.position.y = standing_blend * (0.09 + sin(crank_val * TAU * 2.0) * 0.015) - 0.085 * aero_blend
 		mnode.position.z = standing_blend * 0.06 + 0.05 * aero_blend
 		mnode.rotation.x = standing_blend * deg_to_rad(4.5) + deg_to_rad(9.0) * aero_blend
-	if cockpit_root != null:
+	if cockpit_root != null and is_instance_valid(cockpit_root):
 		cockpit_root.visible = (camera_mode == "HANDLEBAR")
 		if cockpit_root.visible:
 			_update_cockpit_display(s, grade_pct)
-	if player_label != null:
+	if player_label != null and is_instance_valid(player_label):
 		player_label.visible = (camera_mode != "HANDLEBAR")
 		player_label.text = "%d km/h" % int(roundf(rider_speed * 3.6))
 
@@ -475,14 +485,17 @@ func _poll_state(delta: float) -> void:
 		if not paused:
 			_animate_actor(pacer_actor, delta, float(pc.get("speedMps", 9.0)), float(pc.get("cadenceRpm", 85.0)))
 		pacer_rig.visible = true
-		if pacer_beacon != null:
+		if pacer_beacon != null and is_instance_valid(pacer_beacon):
 			pacer_beacon.position.y = sin(anim_time * 2.8) * 0.14
 			pacer_beacon.rotation.y = anim_time * 1.4
 		var pack_arr: Array = s.get("pack", [])
 		var staggers := [-0.80, 0.72, -0.52]
 		for i in range(pack_actors.size()):
 			var pa: Dictionary = pack_actors[i]
-			var pr: Node3D = pa["root"]
+			var pr_raw: Variant = pa.get("root", null)
+			if pr_raw == null or not is_instance_valid(pr_raw) or not (pr_raw is Node3D):
+				continue
+			var pr: Node3D = pr_raw as Node3D
 			if i < pack_arr.size():
 				var item: Dictionary = pack_arr[i]
 				var b_pose := _pose_at(float(item.get("distM", 0.0)))
@@ -497,18 +510,20 @@ func _poll_state(delta: float) -> void:
 	else:
 		pacer_rig.visible = false
 		for pa in pack_actors:
-			(pa["root"] as Node3D).visible = false
+			var pr_raw: Variant = pa.get("root", null)
+			if pr_raw != null and is_instance_valid(pr_raw) and pr_raw is Node3D:
+				(pr_raw as Node3D).visible = false
 
 	# Draft slipstream, rain & surface/wet rear-wheel spray GPU particles
-	if draft_particles != null:
+	if draft_particles != null and is_instance_valid(draft_particles):
 		var drafting: bool = bool(s.get("drafting", false))
 		draft_particles.emitting = graphics_particles_enabled and drafting and not paused
 		draft_particles.global_position = p_pos + Vector3(0.0, 1.05, 0.0)
 		draft_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
-	if rain_particles != null:
+	if rain_particles != null and is_instance_valid(rain_particles):
 		rain_particles.emitting = graphics_particles_enabled and rain_enabled and not paused
 		rain_particles.global_position = p_pos + Vector3(0.0, 6.5, 0.0)
-	if gravel_particles != null:
+	if gravel_particles != null and is_instance_valid(gravel_particles):
 		var surface_name: String = str(s.get("surface", "ASPHALT")).to_upper()
 		var loose_surface: bool = (
 			gravel_enabled
@@ -521,7 +536,7 @@ func _poll_state(delta: float) -> void:
 		gravel_particles.emitting = spray_active
 		gravel_particles.global_position = p_pos - fwd_vec * 0.72 + Vector3(0.0, 0.18, 0.0)
 		gravel_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
-		if gravel_mat != null and spray_active:
+		if gravel_mat != null and is_instance_valid(gravel_mat) and spray_active:
 			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
 
 	# Smoothly transition road, terrain, water & vegetation wetness for rain reflections & ripples
@@ -547,9 +562,58 @@ func _poll_state(delta: float) -> void:
 # World & Tile Streaming + Visual Enhancement
 # ==============================================================================
 
-func _load_world(dir_path: String) -> void:
+func _ensure_world_transition_clean() -> void:
+	var had_garage := garage_mode or not garage_saved_state.is_empty() or (garage_studio_root != null and is_instance_valid(garage_studio_root) and garage_studio_root.visible)
 	if garage_mode:
 		_exit_garage_mode()
+	else:
+		garage_frames_rendered = 0
+		garage_ready_notified = false
+		garage_saved_state.clear()
+		if garage_studio_root != null and is_instance_valid(garage_studio_root):
+			garage_studio_root.visible = false
+		if world_root != null and is_instance_valid(world_root):
+			world_root.visible = true
+		if arch_root != null and is_instance_valid(arch_root):
+			arch_root.visible = true
+		if pack_root != null and is_instance_valid(pack_root):
+			pack_root.visible = true
+		if bird_root != null and is_instance_valid(bird_root):
+			bird_root.visible = graphics_particles_enabled
+		if streetlight_root != null and is_instance_valid(streetlight_root):
+			streetlight_root.visible = true
+		if sun_light != null and is_instance_valid(sun_light):
+			sun_light.visible = true
+		if camera != null and is_instance_valid(camera):
+			camera.near = 0.15
+			if camera.far < 100.0:
+				camera.far = 1800.0
+		if world_env != null and is_instance_valid(world_env) and world_env.environment != null:
+			var env := world_env.environment
+			if env.background_mode != Environment.BG_SKY:
+				env.background_mode = Environment.BG_SKY
+			env.fog_enabled = true
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		if had_garage:
+			_apply_atmosphere()
+			print("TrailscapeGodot: garage->world cleanup ok")
+	rider_dist = 0.0
+	rider_speed = 0.0
+	rider_cadence = 0.0
+	standing_blend = 0.0
+	aero_blend = 0.0
+	cam_snapped = true
+	if player_rig != null and is_instance_valid(player_rig):
+		player_rig.visible = true
+	var mnode_raw: Variant = player_actor.get("model", null)
+	if mnode_raw != null and is_instance_valid(mnode_raw) and mnode_raw is Node3D:
+		var mnode := mnode_raw as Node3D
+		mnode.visible = (camera_mode != "HANDLEBAR")
+		mnode.position = Vector3.ZERO
+		mnode.rotation = Vector3.ZERO
+
+func _load_world(dir_path: String) -> void:
+	_ensure_world_transition_clean()
 	world_dir = dir_path
 	_clear_tiles()
 	var manifest_path := dir_path.path_join("manifest.json")
@@ -560,6 +624,11 @@ func _load_world(dir_path: String) -> void:
 			bridge.call("notifyFailure", "BAD_WORLD", "manifest.json fehlt: " + manifest_path)
 		return
 	var f := FileAccess.open(manifest_path, FileAccess.READ)
+	if f == null:
+		print("TrailscapeGodot: manifest open failed at ", manifest_path)
+		if bridge != null:
+			bridge.call("notifyFailure", "BAD_WORLD", "manifest.json unlesbar: " + manifest_path)
+		return
 	var data = JSON.parse_string(f.get_as_text())
 	f.close()
 	if typeof(data) != TYPE_DICTIONARY or not data.has("track"):
@@ -598,8 +667,7 @@ func _load_world(dir_path: String) -> void:
 		bridge.call("notifyWorldReady")
 
 func _load_test_scene() -> void:
-	if garage_mode:
-		_exit_garage_mode()
+	_ensure_world_transition_clean()
 	_clear_tiles()
 	track_length_m = 3000.0
 	track_step_m = 25.0
@@ -635,15 +703,24 @@ func _unload_world() -> void:
 	track_n = PackedFloat32Array()
 	track_u = PackedFloat32Array()
 	tiles_meta = []
+	rider_dist = 0.0
+	rider_speed = 0.0
+	rider_cadence = 0.0
+	standing_blend = 0.0
+	aero_blend = 0.0
 	floating_origin = Vector3.ZERO
-	world_root.position = Vector3.ZERO
-	arch_root.position = Vector3.ZERO
-	ghost_rig.visible = false
-	pacer_rig.visible = false
+	if world_root != null and is_instance_valid(world_root):
+		world_root.position = Vector3.ZERO
+	if arch_root != null and is_instance_valid(arch_root):
+		arch_root.position = Vector3.ZERO
+	if ghost_rig != null and is_instance_valid(ghost_rig):
+		ghost_rig.visible = false
+	if pacer_rig != null and is_instance_valid(pacer_rig):
+		pacer_rig.visible = false
 	for pa in pack_actors:
-		var pr: Node3D = pa.get("root") as Node3D
-		if pr != null and is_instance_valid(pr):
-			pr.visible = false
+		var pr_raw: Variant = pa.get("root", null)
+		if pr_raw != null and is_instance_valid(pr_raw) and pr_raw is Node3D:
+			(pr_raw as Node3D).visible = false
 
 func _tile_anchor_enu(t: Dictionary) -> Vector3:
 	var anchor_e := float(t.get("anchorE", 0.0))
@@ -675,10 +752,14 @@ func _stream_tiles(dist_m: float) -> void:
 	var tiles_changed := false
 	for tid in loaded_tiles.keys():
 		if not needed.has(tid):
-			var node: Node3D = loaded_tiles[tid]
-			if is_instance_valid(node):
-				node.queue_free()
+			var node_raw: Variant = loaded_tiles[tid]
 			loaded_tiles.erase(tid)
+			if node_raw != null and is_instance_valid(node_raw) and node_raw is Node3D:
+				var node := node_raw as Node3D
+				_drop_vegetation_for_owner(node)
+				if node.get_parent() != null:
+					node.get_parent().remove_child(node)
+				node.queue_free()
 			if streetlight_tile_lamps.has(tid):
 				streetlight_tile_lamps.erase(tid)
 				streetlight_dirty = true
@@ -707,22 +788,28 @@ func _stream_tiles(dist_m: float) -> void:
 				var err := doc.append_from_file(glb_path, state)
 				if err == OK:
 					var scene_node := doc.generate_scene(state)
-					if scene_node is Node3D:
+					if scene_node is Node3D and is_instance_valid(scene_node):
+						var tile_node := scene_node as Node3D
 						var anchor := _tile_anchor_enu(t)
-						scene_node.position = Vector3(anchor.x, anchor.z, -anchor.y)
-						scene_node.set_meta("tile_meta", t)
-						_enhance_tile_materials(scene_node)
+						tile_node.position = Vector3(anchor.x, anchor.z, -anchor.y)
+						tile_node.set_meta("tile_meta", t)
+						_enhance_tile_materials(tile_node)
 						if str(tid).begins_with("L0_"):
-							_upgrade_tile_trees(scene_node)
+							_upgrade_tile_trees(tile_node)
 							if vegetation_quality > 0:
-								_spawn_roadside_vegetation(scene_node, t)
-							_register_tile_streetlights(scene_node, t, str(tid))
-						world_root.add_child(scene_node)
-						loaded_tiles[tid] = scene_node
-						tiles_changed = true
-						loaded_now += 1
-						if loaded_now >= max_per_frame:
-							break
+								_spawn_roadside_vegetation(tile_node, t)
+							_register_tile_streetlights(tile_node, t, str(tid))
+						if world_root != null and is_instance_valid(world_root):
+							world_root.add_child(tile_node)
+							loaded_tiles[tid] = tile_node
+							tiles_changed = true
+							loaded_now += 1
+							if loaded_now >= max_per_frame:
+								break
+						else:
+							tile_node.queue_free()
+					elif scene_node != null and is_instance_valid(scene_node):
+						scene_node.queue_free()
 
 	if tiles_changed:
 		_update_coarse_terrain_subs()
@@ -738,8 +825,11 @@ func _update_coarse_terrain_subs() -> void:
 			continue
 		var ix := int(parts[1])
 		var iy := int(parts[2])
-		var root: Node3D = loaded_tiles[tid]
-		if not is_instance_valid(root):
+		var root_raw: Variant = loaded_tiles[tid]
+		if root_raw == null or not is_instance_valid(root_raw) or not (root_raw is Node3D):
+			continue
+		var root := root_raw as Node3D
+		if root.is_queued_for_deletion():
 			continue
 		var fine_level := level - 1
 		for i in range(4):
@@ -747,7 +837,7 @@ func _update_coarse_terrain_subs() -> void:
 				var fine_id := "L%d_%d_%d" % [fine_level, ix * 4 + i, iy * 4 + j]
 				var sub_name := "terrain_sub_%d_%d" % [i, j]
 				var sub := _find_node_by_name(root, sub_name)
-				if sub != null:
+				if sub != null and is_instance_valid(sub):
 					sub.visible = not loaded_tiles.has(fine_id)
 
 func _clear_tiles() -> void:
@@ -755,18 +845,29 @@ func _clear_tiles() -> void:
 	_clear_streetlights()
 	track_surfaces.clear()
 	track_seg_grid.clear()
-	for node in loaded_tiles.values():
-		if is_instance_valid(node):
+	for node_raw in loaded_tiles.values():
+		if node_raw != null and is_instance_valid(node_raw) and node_raw is Node:
+			var node := node_raw as Node
+			if node.get_parent() != null:
+				node.get_parent().remove_child(node)
 			node.queue_free()
 	loaded_tiles.clear()
+	if world_root != null and is_instance_valid(world_root):
+		for wchild in world_root.get_children():
+			if is_instance_valid(wchild) and wchild.has_meta("tile_meta"):
+				world_root.remove_child(wchild)
+				wchild.queue_free()
 	road_materials.clear()
 	terrain_materials.clear()
 	water_materials.clear()
 	building_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
-	for child in arch_root.get_children():
-		child.queue_free()
+	if arch_root != null and is_instance_valid(arch_root):
+		for child in arch_root.get_children():
+			if is_instance_valid(child):
+				arch_root.remove_child(child)
+				child.queue_free()
 
 func _make_wind_foliage_material(orig: StandardMaterial3D) -> Material:
 	if foliage_shader == null or orig.albedo_texture == null:
@@ -811,7 +912,7 @@ func _sync_shader_wetness(refs: Array, wetness_val: float) -> Array:
 	for wr in refs:
 		if wr is WeakRef:
 			var ref: Variant = (wr as WeakRef).get_ref()
-			if ref is ShaderMaterial and is_instance_valid(ref):
+			if ref != null and is_instance_valid(ref) and ref is ShaderMaterial:
 				(ref as ShaderMaterial).set_shader_parameter("wetness", wetness_val)
 				alive.append(wr)
 	return alive
@@ -914,7 +1015,7 @@ func _sync_water_atmosphere() -> void:
 	for wr in water_materials:
 		if wr is WeakRef:
 			var ref: Variant = (wr as WeakRef).get_ref()
-			if ref is ShaderMaterial and is_instance_valid(ref):
+			if ref != null and is_instance_valid(ref) and ref is ShaderMaterial:
 				var sm := ref as ShaderMaterial
 				sm.set_shader_parameter("sky_tint", current_water_sky_tint)
 				sm.set_shader_parameter("wetness", current_wetness)
@@ -949,7 +1050,7 @@ func _sync_building_night() -> void:
 	for wr in building_materials:
 		if wr is WeakRef:
 			var ref: Variant = (wr as WeakRef).get_ref()
-			if ref is ShaderMaterial and is_instance_valid(ref):
+			if ref != null and is_instance_valid(ref) and ref is ShaderMaterial:
 				(ref as ShaderMaterial).set_shader_parameter("night_amount", current_building_night)
 				alive.append(wr)
 	building_materials = alive
@@ -970,7 +1071,9 @@ func _load_tree_library() -> void:
 	_collect_tree_meshes(root)
 	root.free()
 
-func _collect_tree_meshes(node: Node) -> void:
+func _collect_tree_meshes(node: Node, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var n: String = mi.name
@@ -996,9 +1099,11 @@ func _collect_tree_meshes(node: Node) -> void:
 								mesh_copy.surface_set_material(s, bark)
 					tree_meshes[key] = mesh_copy
 	for c in node.get_children():
-		_collect_tree_meshes(c)
+		_collect_tree_meshes(c, depth + 1)
 
-func _enhance_tile_materials(node: Node) -> void:
+func _enhance_tile_materials(node: Node, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var nlow := mi.name.to_lower()
@@ -1036,14 +1141,14 @@ func _enhance_tile_materials(node: Node) -> void:
 						mi.set_surface_override_material(s, _make_road_detail_material(sm, mname))
 
 	for c in node.get_children():
-		_enhance_tile_materials(c)
+		_enhance_tile_materials(c, depth + 1)
 
 func _upgrade_tile_trees(tile_root: Node3D) -> void:
-	if tree_meshes.is_empty():
+	if tile_root == null or not is_instance_valid(tile_root) or tree_meshes.is_empty():
 		return
 	var baked_bins: Dictionary = {}
 	var tree_markers: Array = []
-	_scan_tile_tree_nodes(tile_root, baked_bins, tree_markers)
+	_scan_tile_tree_nodes(tile_root, baked_bins, tree_markers, 0)
 	if baked_bins.is_empty() or tree_markers.is_empty():
 		return
 
@@ -1052,6 +1157,8 @@ func _upgrade_tile_trees(tile_root: Node3D) -> void:
 	var skipped_bins: Dictionary = {}
 
 	for marker in tree_markers:
+		if marker == null or not is_instance_valid(marker) or not (marker is Node3D):
+			continue
 		var mnode := marker as Node3D
 		var parts := mnode.name.substr(8).split("_")
 		if parts.size() < 3:
@@ -1073,9 +1180,12 @@ func _upgrade_tile_trees(tile_root: Node3D) -> void:
 		var xforms: Array = groups[kind_var]
 		if xforms.is_empty():
 			continue
+		var tree_mesh_raw: Variant = tree_meshes.get(kind_var, null)
+		if tree_mesh_raw == null or not (tree_mesh_raw is Mesh):
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = tree_meshes[kind_var]
+		mm.mesh = tree_mesh_raw as Mesh
 		mm.instance_count = xforms.size()
 		for i in range(xforms.size()):
 			mm.set_instance_transform(i, xforms[i])
@@ -1088,9 +1198,13 @@ func _upgrade_tile_trees(tile_root: Node3D) -> void:
 	if spawned_any:
 		for bin_str in covered_bins.keys():
 			if not skipped_bins.has(bin_str) and baked_bins.has(bin_str):
-				(baked_bins[bin_str] as Node3D).visible = false
+				var bnode_raw: Variant = baked_bins[bin_str]
+				if bnode_raw != null and is_instance_valid(bnode_raw) and bnode_raw is Node3D:
+					(bnode_raw as Node3D).visible = false
 
-func _scan_tile_tree_nodes(node: Node, baked_bins: Dictionary, tree_markers: Array) -> void:
+func _scan_tile_tree_nodes(node: Node, baked_bins: Dictionary, tree_markers: Array, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is Node3D:
 		var n: String = node.name
 		if n.begins_with("x_trees_bin_"):
@@ -1098,7 +1212,7 @@ func _scan_tile_tree_nodes(node: Node, baked_bins: Dictionary, tree_markers: Arr
 		elif n.begins_with("x_treei_"):
 			tree_markers.append(node)
 	for c in node.get_children():
-		_scan_tile_tree_nodes(c, baked_bins, tree_markers)
+		_scan_tile_tree_nodes(c, baked_bins, tree_markers, depth + 1)
 
 # ==============================================================================
 # Real 3D Cyclist & Bike Models + Handlebar Cockpit
@@ -1171,7 +1285,9 @@ func _make_ghost_hologram_material() -> Material:
 	sm.emission_energy_multiplier = 0.72
 	return sm
 
-func _prepare_rider_materials(node: Node, mats: Dictionary, surface_slots: Array, translucent: bool) -> void:
+func _prepare_rider_materials(node: Node, mats: Dictionary, surface_slots: Array, translucent: bool, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if translucent else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1218,7 +1334,7 @@ func _prepare_rider_materials(node: Node, mats: Dictionary, surface_slots: Array
 						mats[mname] = []
 					mats[mname].append(override_mat)
 	for c in node.get_children():
-		_prepare_rider_materials(c, mats, surface_slots, translucent)
+		_prepare_rider_materials(c, mats, surface_slots, translucent, depth + 1)
 
 func _apply_avatar_colors(actor: Dictionary, colors: Dictionary) -> void:
 	var mats: Dictionary = actor.get("mats", {})
@@ -1231,7 +1347,7 @@ func _apply_avatar_colors(actor: Dictionary, colors: Dictionary) -> void:
 		if typeof(rgb) == TYPE_ARRAY and rgb.size() >= 3:
 			var col := Color(float(rgb[0]), float(rgb[1]), float(rgb[2]), 1.0)
 			for m in mats[mname]:
-				if m is StandardMaterial3D:
+				if m != null and is_instance_valid(m) and m is StandardMaterial3D:
 					(m as StandardMaterial3D).albedo_color = col
 
 func _parse_color_array(cols: Dictionary, key: String, fallback: Color) -> Color:
@@ -1249,7 +1365,7 @@ func _parse_hex_color(hex_val: Variant, fallback: Color) -> Color:
 
 func _ensure_slot_shader_mat(slot: Dictionary) -> ShaderMaterial:
 	var existing = slot.get("sh", null)
-	if existing is ShaderMaterial:
+	if existing != null and is_instance_valid(existing) and existing is ShaderMaterial:
 		return existing as ShaderMaterial
 	if gear_livery_shader == null:
 		return null
@@ -1270,14 +1386,16 @@ func _apply_livery_to_slot(
 	clearcoat_val: float,
 	pattern_scale: float,
 ) -> void:
-	var mi: MeshInstance3D = slot.get("mesh") as MeshInstance3D
-	if mi == null or not is_instance_valid(mi):
+	var mi_raw: Variant = slot.get("mesh", null)
+	if mi_raw == null or not is_instance_valid(mi_raw) or not (mi_raw is MeshInstance3D):
 		return
+	var mi: MeshInstance3D = mi_raw as MeshInstance3D
 	var s_idx := int(slot.get("surface", 0))
-	var std_mat: StandardMaterial3D = slot.get("std") as StandardMaterial3D
+	var std_raw: Variant = slot.get("std", null)
+	var std_mat: StandardMaterial3D = (std_raw as StandardMaterial3D) if (std_raw != null and is_instance_valid(std_raw) and std_raw is StandardMaterial3D) else null
 	if use_shader and gear_livery_shader != null:
 		var sh := _ensure_slot_shader_mat(slot)
-		if sh != null:
+		if sh != null and is_instance_valid(sh):
 			sh.set_shader_parameter("base_color", base_col)
 			sh.set_shader_parameter("accent_color", accent_col)
 			sh.set_shader_parameter("tertiary_color", tertiary_col)
@@ -1314,11 +1432,11 @@ func _apply_avatar_appearance(actor: Dictionary, payload: Dictionary) -> void:
 	var jersey_pattern_type := int(payload.get("jerseyPatternType", _jersey_pattern_to_type(jersey_pattern_str)))
 
 	var helmet_col := _parse_color_array(cols, "x_mat_helmet", Color(0.94, 0.93, 0.91))
-	if gear_helmet_mat != null:
+	if gear_helmet_mat != null and is_instance_valid(gear_helmet_mat):
 		gear_helmet_mat.albedo_color = helmet_col.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
-	if gear_bottle_cap_mat != null:
+	if gear_bottle_cap_mat != null and is_instance_valid(gear_bottle_cap_mat):
 		gear_bottle_cap_mat.albedo_color = frame_accent.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
-	if gear_bag_trim_mat != null:
+	if gear_bag_trim_mat != null and is_instance_valid(gear_bag_trim_mat):
 		gear_bag_trim_mat.albedo_color = frame_accent.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
 
 	var slots: Array = actor.get("surface_slots", [])
@@ -1773,25 +1891,25 @@ func _apply_gear_attachments(payload: Dictionary) -> void:
 		return
 
 	var h_style := str(payload.get("helmetStyle", "road"))
-	var aero_tail = gear_nodes.get("helmet_aero_tail", null)
-	if aero_tail is Node3D:
+	var aero_tail: Variant = gear_nodes.get("helmet_aero_tail", null)
+	if aero_tail != null and is_instance_valid(aero_tail) and aero_tail is Node3D:
 		(aero_tail as Node3D).visible = (h_style == "aero")
-	var trail_visor = gear_nodes.get("helmet_trail_visor", null)
-	if trail_visor is Node3D:
+	var trail_visor: Variant = gear_nodes.get("helmet_trail_visor", null)
+	if trail_visor != null and is_instance_valid(trail_visor) and trail_visor is Node3D:
 		(trail_visor as Node3D).visible = (h_style == "trail_visor")
 
 	var w_style := str(payload.get("wheelStyle", "road_35"))
 	for wn in gear_nodes.get("wheel_road", []):
-		if wn is Node3D:
+		if wn != null and is_instance_valid(wn) and wn is Node3D:
 			(wn as Node3D).visible = (w_style == "road_35")
 	for wn in gear_nodes.get("wheel_aero", []):
-		if wn is Node3D:
+		if wn != null and is_instance_valid(wn) and wn is Node3D:
 			(wn as Node3D).visible = (w_style == "aero_carbon_60")
 	for wn in gear_nodes.get("wheel_tanwall", []):
-		if wn is Node3D:
+		if wn != null and is_instance_valid(wn) and wn is Node3D:
 			(wn as Node3D).visible = (w_style == "gravel_tanwall")
 	for wn in gear_nodes.get("wheel_knobby", []):
-		if wn is Node3D:
+		if wn != null and is_instance_valid(wn) and wn is Node3D:
 			(wn as Node3D).visible = (w_style == "trail_knobby")
 
 	var acc_set: Dictionary = {}
@@ -1801,8 +1919,8 @@ func _apply_gear_attachments(payload: Dictionary) -> void:
 			acc_set[str(item)] = true
 
 	for key in ["frame_bag", "saddle_bag", "dual_bottles", "aero_bars", "radar_light", "mudguards"]:
-		var n = gear_nodes.get(key, null)
-		if n is Node3D:
+		var n: Variant = gear_nodes.get(key, null)
+		if n != null and is_instance_valid(n) and n is Node3D:
 			(n as Node3D).visible = acc_set.has(key)
 	gear_radar_active = acc_set.has("radar_light")
 
@@ -1814,19 +1932,21 @@ func _animate_actor(actor: Dictionary, delta: float, speed_mps: float, cadence_r
 	actor["crank"] = crank
 	actor["wheel"] = wheel
 
-	var ap: AnimationPlayer = actor.get("anim", null)
-	if ap != null and ap.has_animation("pedal"):
-		if ap.current_animation != "pedal":
-			ap.play("pedal")
-			ap.pause()
-		ap.seek(crank, true)
+	var ap_raw: Variant = actor.get("anim", null)
+	if ap_raw != null and is_instance_valid(ap_raw) and ap_raw is AnimationPlayer:
+		var ap := ap_raw as AnimationPlayer
+		if ap.has_animation("pedal"):
+			if ap.current_animation != "pedal":
+				ap.play("pedal")
+				ap.pause()
+			ap.seek(crank, true)
 
-	var wf: Node3D = actor.get("wheel_f", null)
-	if wf != null:
-		wf.rotation.x = wheel * TAU
-	var wr: Node3D = actor.get("wheel_r", null)
-	if wr != null:
-		wr.rotation.x = wheel * TAU
+	var wf_raw: Variant = actor.get("wheel_f", null)
+	if wf_raw != null and is_instance_valid(wf_raw) and wf_raw is Node3D:
+		(wf_raw as Node3D).rotation.x = wheel * TAU
+	var wr_raw: Variant = actor.get("wheel_r", null)
+	if wr_raw != null and is_instance_valid(wr_raw) and wr_raw is Node3D:
+		(wr_raw as Node3D).rotation.x = wheel * TAU
 
 func _build_cockpit(parent: Node3D) -> void:
 	cockpit_root = Node3D.new()
@@ -2065,20 +2185,24 @@ func _next_arch_text(dist_m: float) -> String:
 		return "%s %.1f km" % [tag, best_diff / 1000.0]
 	return "%s %d m" % [tag, int(roundf(best_diff))]
 
-func _find_animation_player(node: Node) -> AnimationPlayer:
+func _find_animation_player(node: Node, depth: int = 0) -> AnimationPlayer:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return null
 	if node is AnimationPlayer:
 		return node as AnimationPlayer
 	for c in node.get_children():
-		var found := _find_animation_player(c)
+		var found := _find_animation_player(c, depth + 1)
 		if found != null:
 			return found
 	return null
 
-func _find_node_by_name(node: Node, target_name: String) -> Node3D:
+func _find_node_by_name(node: Node, target_name: String, depth: int = 0) -> Node3D:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return null
 	if node is Node3D and node.name == target_name:
 		return node as Node3D
 	for c in node.get_children():
-		var found := _find_node_by_name(c, target_name)
+		var found := _find_node_by_name(c, target_name, depth + 1)
 		if found != null:
 			return found
 	return null
@@ -2088,13 +2212,16 @@ func _apply_tron_visual(enabled: bool) -> void:
 	var tron_zones := ["x_mat_frame", "x_mat_frame_accent", "x_mat_gear", "x_mat_bike"]
 	var neon := Color(0.0, 0.94, 1.0)
 	for item in slots:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
 		var slot: Dictionary = item
 		var zone: String = str(slot.get("zone", ""))
 		if zone not in tron_zones:
 			continue
-		var sm := slot.get("std") as StandardMaterial3D
-		var sh := slot.get("sh") as ShaderMaterial
-		if sm != null:
+		var sm_raw: Variant = slot.get("std", null)
+		var sh_raw: Variant = slot.get("sh", null)
+		if sm_raw != null and is_instance_valid(sm_raw) and sm_raw is StandardMaterial3D:
+			var sm := sm_raw as StandardMaterial3D
 			if enabled:
 				sm.albedo_color = neon
 				sm.emission_enabled = true
@@ -2103,8 +2230,8 @@ func _apply_tron_visual(enabled: bool) -> void:
 			else:
 				sm.emission_enabled = false
 				sm.emission_energy_multiplier = 0.0
-		if sh != null:
-			sh.set_shader_parameter("tron_glow", 1.0 if enabled else 0.0)
+		if sh_raw != null and is_instance_valid(sh_raw) and sh_raw is ShaderMaterial:
+			(sh_raw as ShaderMaterial).set_shader_parameter("tron_glow", 1.0 if enabled else 0.0)
 	if not enabled:
 		if not pending_avatar_payload.is_empty():
 			_apply_avatar_appearance(player_actor, pending_avatar_payload)
@@ -2343,16 +2470,16 @@ func _apply_atmosphere() -> void:
 	var moon_azim := lerpf(72.0, -72.0, smoothstep(0.12, 0.88, clampf(night_pos, 0.0, 1.0)))
 	var sun_elev := lerpf(day_elev, 24.0, night_f)
 	var sun_azim := lerpf(day_azim, moon_azim, night_f)
-	sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
-
 	var warm := clampf(1.0 - (day_elev - 12.0) / 28.0, 0.0, 1.0)
-	var clear_col := Color(1.0, lerpf(0.96, 0.78, warm), lerpf(0.90, 0.56, warm))
-	var rain_col := Color(0.76, 0.82, 0.90)
-	var day_light_col := clear_col.lerp(rain_col, rain_f * 0.78)
-	var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
-	sun_light.light_color = day_light_col.lerp(night_light_col, night_f)
-	var day_energy := lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
-	sun_light.light_energy = lerpf(day_energy, 0.24, night_f)
+	if sun_light != null and is_instance_valid(sun_light):
+		sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
+		var clear_col := Color(1.0, lerpf(0.96, 0.78, warm), lerpf(0.90, 0.56, warm))
+		var rain_col := Color(0.76, 0.82, 0.90)
+		var day_light_col := clear_col.lerp(rain_col, rain_f * 0.78)
+		var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
+		sun_light.light_color = day_light_col.lerp(night_light_col, night_f)
+		var day_energy := lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
+		sun_light.light_energy = lerpf(day_energy, 0.24, night_f)
 
 	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), rain_f)
 	_sync_bike_lights(bike_light_w)
@@ -2364,17 +2491,18 @@ func _apply_atmosphere() -> void:
 	_sync_building_night()
 	_sync_streetlight_atmosphere()
 
-	if world_env.environment != null:
+	if world_env != null and is_instance_valid(world_env) and world_env.environment != null:
 		var env := world_env.environment
 		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
 		var night_fog := lerpf(base_fog, maxf(base_fog, 0.00018), night_f)
 		env.fog_density = lerpf(night_fog, 0.00145, rain_f)
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.78
-		var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
-		var amb_night := Color(0.18, 0.24, 0.40)
-		env.ambient_light_color = amb_day.lerp(amb_night, night_f)
-		env.ambient_light_energy = lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f)
+		if not garage_mode:
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+			env.ambient_light_sky_contribution = 0.78
+			var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
+			var amb_night := Color(0.18, 0.24, 0.40)
+			env.ambient_light_color = amb_day.lerp(amb_night, night_f)
+			env.ambient_light_energy = lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
 			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
@@ -2551,16 +2679,22 @@ func _update_vegetation_quality() -> void:
 			for tid in loaded_tiles.keys():
 				if not str(tid).begins_with("L0_"):
 					continue
-				var tile_node: Node3D = loaded_tiles[tid]
-				if is_instance_valid(tile_node) and not tile_node.has_meta("veg_spawned"):
+				var tile_raw: Variant = loaded_tiles[tid]
+				if tile_raw == null or not is_instance_valid(tile_raw) or not (tile_raw is Node3D):
+					continue
+				var tile_node: Node3D = tile_raw as Node3D
+				if not tile_node.is_queued_for_deletion() and not tile_node.has_meta("veg_spawned"):
 					var t_meta_raw: Variant = tile_node.get_meta("tile_meta", {})
 					if typeof(t_meta_raw) == TYPE_DICTIONARY:
 						_spawn_roadside_vegetation(tile_node, t_meta_raw as Dictionary)
 	_prune_vegetation_nodes()
 	for item in vegetation_nodes:
 		var entry: Dictionary = item
-		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
-		if mmi == null or not is_instance_valid(mmi) or mmi.multimesh == null:
+		var mmi_raw: Variant = entry.get("mmi", null)
+		if mmi_raw == null or not is_instance_valid(mmi_raw) or not (mmi_raw is MultiMeshInstance3D):
+			continue
+		var mmi := mmi_raw as MultiMeshInstance3D
+		if mmi.is_queued_for_deletion() or mmi.multimesh == null:
 			continue
 		var mm := mmi.multimesh
 		if vegetation_quality == 0:
@@ -2573,21 +2707,59 @@ func _update_vegetation_quality() -> void:
 			mmi.visible = true
 			mm.visible_instance_count = -1
 
+func _is_veg_entry_alive(entry: Dictionary) -> bool:
+	var owner_raw: Variant = entry.get("owner", null)
+	if owner_raw != null:
+		if not is_instance_valid(owner_raw) or (owner_raw is Node and (owner_raw as Node).is_queued_for_deletion()):
+			return false
+	var mmi_raw: Variant = entry.get("mmi", null)
+	if mmi_raw == null or not is_instance_valid(mmi_raw) or not (mmi_raw is MultiMeshInstance3D):
+		return false
+	var mmi := mmi_raw as MultiMeshInstance3D
+	if mmi.is_queued_for_deletion():
+		return false
+	var p := mmi.get_parent()
+	if p != null and (not is_instance_valid(p) or p.is_queued_for_deletion()):
+		return false
+	return true
+
+func _drop_vegetation_for_owner(owner_node: Node) -> void:
+	if owner_node == null or vegetation_nodes.is_empty():
+		return
+	var alive: Array = []
+	for item in vegetation_nodes:
+		var entry: Dictionary = item
+		var entry_owner: Variant = entry.get("owner", null)
+		var mmi_raw: Variant = entry.get("mmi", null)
+		var belongs := (entry_owner != null and is_instance_valid(entry_owner) and entry_owner == owner_node)
+		if not belongs and mmi_raw != null and is_instance_valid(mmi_raw) and mmi_raw is Node:
+			belongs = ((mmi_raw as Node).get_parent() == owner_node)
+		if belongs:
+			if mmi_raw != null and is_instance_valid(mmi_raw) and mmi_raw is Node:
+				var mnode := mmi_raw as Node
+				if not mnode.is_queued_for_deletion():
+					mnode.queue_free()
+			continue
+		if _is_veg_entry_alive(entry):
+			alive.append(entry)
+	vegetation_nodes = alive
+
 func _prune_vegetation_nodes() -> void:
 	var alive: Array = []
 	for item in vegetation_nodes:
 		var entry: Dictionary = item
-		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
-		if mmi != null and is_instance_valid(mmi) and not mmi.is_queued_for_deletion():
+		if _is_veg_entry_alive(entry):
 			alive.append(entry)
 	vegetation_nodes = alive
 
 func _clear_roadside_vegetation() -> void:
 	for item in vegetation_nodes:
 		var entry: Dictionary = item
-		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
-		if mmi != null and is_instance_valid(mmi) and not mmi.is_queued_for_deletion():
-			mmi.queue_free()
+		var mmi_raw: Variant = entry.get("mmi", null)
+		if mmi_raw != null and is_instance_valid(mmi_raw) and mmi_raw is MultiMeshInstance3D:
+			var mmi := mmi_raw as MultiMeshInstance3D
+			if not mmi.is_queued_for_deletion():
+				mmi.queue_free()
 	vegetation_nodes.clear()
 
 func _build_grass_tuft_mesh() -> ArrayMesh:
@@ -2837,6 +3009,8 @@ func _is_near_other_track(e: float, n: float, cur_dist_m: float, min_gap_m: floa
 			var segs: Array = track_seg_grid[key]
 			for s_raw in segs:
 				var s_idx := int(s_raw)
+				if s_idx < 0 or s_idx + 1 >= track_e.size() or s_idx + 1 >= track_n.size():
+					continue
 				var seg_d := (float(s_idx) + 0.5) * track_step_m
 				var dd := absf(seg_d - cur_dist_m)
 				if track_loop and track_length_m > 0.0:
@@ -3204,6 +3378,8 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 	_collect_tile_veg_meshes(tile_root, meshes)
 
 	for item in meshes:
+		if item == null or not is_instance_valid(item) or not (item is MeshInstance3D):
+			continue
 		var mi: MeshInstance3D = item as MeshInstance3D
 		var mesh := mi.mesh
 		if mesh == null:
@@ -3249,7 +3425,7 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 					tri_kind = 1
 
 			var arrays := mesh.surface_get_arrays(s)
-			if arrays.size() <= Mesh.ARRAY_VERTEX:
+			if arrays.is_empty() or arrays.size() <= Mesh.ARRAY_VERTEX:
 				continue
 			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
 			if not (raw_verts is PackedVector3Array):
@@ -3257,7 +3433,7 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 			var verts: PackedVector3Array = raw_verts
 			if verts.is_empty():
 				continue
-			var raw_idx: Variant = arrays[Mesh.ARRAY_INDEX]
+			var raw_idx: Variant = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX else null
 			var has_idx: bool = (raw_idx is PackedInt32Array) and (raw_idx as PackedInt32Array).size() >= 3
 			var indices: PackedInt32Array = raw_idx if has_idx else PackedInt32Array()
 			var tri_total := indices.size() if has_idx else verts.size()
@@ -3268,6 +3444,8 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 				var i1 := indices[k + 1] if has_idx else (k + 1)
 				var i2 := indices[k + 2] if has_idx else (k + 2)
 				k += 3
+				if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					continue
 
 				var v0 := (rel_xf * verts[i0]) if has_xf else verts[i0]
 				var v1 := (rel_xf * verts[i1]) if has_xf else verts[i1]
@@ -3300,7 +3478,7 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 				for cz in range(cz0, cz1 + 1):
 					for cx in range(cx0, cx1 + 1):
 						var cidx := cz * VEG_GRID_CELLS + cx
-						if active_cells[cidx] == 0:
+						if cidx < 0 or cidx >= active_cells.size() or active_cells[cidx] == 0:
 							continue
 						if not cells.has(cidx):
 							cells[cidx] = []
@@ -3308,21 +3486,25 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 
 	return {"cells": cells, "terrain_img": terrain_img}
 
-func _collect_tile_veg_meshes(node: Node, out: Array) -> void:
+func _collect_tile_veg_meshes(node: Node, out: Array, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if not (mi.name.begins_with("x_tree") or mi.name.begins_with("terrain_sub_")):
 			out.append(mi)
 	for c in node.get_children():
-		_collect_tile_veg_meshes(c, out)
+		_collect_tile_veg_meshes(c, out, depth + 1)
 
 func _relative_transform_to(node: Node3D, root: Node3D) -> Transform3D:
 	var xf := Transform3D.IDENTITY
 	var cur: Node = node
-	while cur != null and cur != root:
+	var steps := 0
+	while cur != null and is_instance_valid(cur) and cur != root and steps < 32:
 		if cur is Node3D:
 			xf = (cur as Node3D).transform * xf
 		cur = cur.get_parent()
+		steps += 1
 	return xf
 
 func _query_tile_ground(lx: float, lz: float, grid_cells: Dictionary, cell_idx: int) -> Dictionary:
@@ -3423,10 +3605,14 @@ func _create_vegetation_multimesh(
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visible = (vegetation_quality > 0)
+	if parent == null or not is_instance_valid(parent):
+		mmi.queue_free()
+		return
 	parent.add_child(mmi)
 
 	vegetation_nodes.append({
 		"mmi": mmi,
+		"owner": parent,
 		"high_count": high_count,
 		"full_count": total,
 	})
@@ -3611,8 +3797,9 @@ func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_p
 func _update_flags() -> void:
 	for item in animated_flags:
 		var f: Dictionary = item
-		var fn: Node3D = f.get("node") as Node3D
-		if fn != null and is_instance_valid(fn):
+		var fn_raw: Variant = f.get("node", null)
+		if fn_raw != null and is_instance_valid(fn_raw) and fn_raw is Node3D:
+			var fn: Node3D = fn_raw as Node3D
 			var phase: float = float(f.get("phase", 0.0))
 			fn.rotation.y = sin(anim_time * 4.2 + phase) * 0.28
 			fn.rotation.z = cos(anim_time * 2.9 + phase) * 0.08
@@ -4013,42 +4200,46 @@ func _enter_garage_mode() -> void:
 	if get_viewport() != null:
 		get_viewport().scaling_3d_scale = 1.0
 
-	if world_root != null:
+	if world_root != null and is_instance_valid(world_root):
 		world_root.visible = false
-	if arch_root != null:
+	if arch_root != null and is_instance_valid(arch_root):
 		arch_root.visible = false
-	if ghost_rig != null:
+	if ghost_rig != null and is_instance_valid(ghost_rig):
 		ghost_rig.visible = false
-	if pacer_rig != null:
+	if pacer_rig != null and is_instance_valid(pacer_rig):
 		pacer_rig.visible = false
-	if pack_root != null:
+	if pack_root != null and is_instance_valid(pack_root):
 		pack_root.visible = false
-	if bird_root != null:
+	if bird_root != null and is_instance_valid(bird_root):
 		bird_root.visible = false
-	if cockpit_root != null:
+	if cockpit_root != null and is_instance_valid(cockpit_root):
 		cockpit_root.visible = false
-	if player_label != null:
+	if player_label != null and is_instance_valid(player_label):
 		player_label.visible = false
-	if sun_light != null:
+	if sun_light != null and is_instance_valid(sun_light):
 		sun_light.visible = false
+	if streetlight_root != null and is_instance_valid(streetlight_root):
+		streetlight_root.visible = false
+	_hide_streetlight_pool()
 
 	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = false
 	for ln in bike_light_nodes:
-		if is_instance_valid(ln):
+		if ln != null and is_instance_valid(ln) and ln is Node3D:
 			(ln as Node3D).visible = false
 
-	if garage_studio_root != null:
+	if garage_studio_root != null and is_instance_valid(garage_studio_root):
 		garage_studio_root.visible = true
 
-	if player_rig != null:
+	if player_rig != null and is_instance_valid(player_rig):
 		player_rig.visible = true
 		player_rig.position = Vector3.ZERO
 		player_rig.basis = Basis.IDENTITY
-	if player_actor.has("model") and player_actor["model"] is Node3D:
-		var mnode: Node3D = player_actor["model"]
+	var mnode_raw: Variant = player_actor.get("model", null)
+	if mnode_raw != null and is_instance_valid(mnode_raw) and mnode_raw is Node3D:
+		var mnode: Node3D = mnode_raw as Node3D
 		mnode.visible = true
 		mnode.position = Vector3.ZERO
 		mnode.rotation = Vector3.ZERO
@@ -4064,7 +4255,7 @@ func _enter_garage_mode() -> void:
 	_update_garage_camera(0.0, true)
 
 func _update_garage_mode(delta: float) -> void:
-	if player_rig != null:
+	if player_rig != null and is_instance_valid(player_rig):
 		player_rig.position = Vector3.ZERO
 		player_rig.basis = Basis.IDENTITY
 	_animate_actor(player_actor, delta, 1.8, 26.0)
@@ -4078,7 +4269,7 @@ func _update_garage_mode(delta: float) -> void:
 			bridge.call("notifyWorldReady")
 
 func _update_garage_camera(delta: float, snap: bool) -> void:
-	if camera == null:
+	if camera == null or not is_instance_valid(camera):
 		return
 	if snap:
 		garage_orbit_deg = garage_target_orbit_deg
@@ -4117,47 +4308,57 @@ func _exit_garage_mode() -> void:
 	garage_frames_rendered = 0
 	garage_ready_notified = false
 
-	if garage_studio_root != null:
+	if garage_studio_root != null and is_instance_valid(garage_studio_root):
 		garage_studio_root.visible = false
 
-	if world_root != null:
+	if world_root != null and is_instance_valid(world_root):
 		world_root.visible = true
-	if arch_root != null:
+	if arch_root != null and is_instance_valid(arch_root):
 		arch_root.visible = true
-	if pack_root != null:
+	if pack_root != null and is_instance_valid(pack_root):
 		pack_root.visible = true
-	if bird_root != null:
+	if bird_root != null and is_instance_valid(bird_root):
 		bird_root.visible = graphics_particles_enabled
+	if streetlight_root != null and is_instance_valid(streetlight_root):
+		streetlight_root.visible = true
 
 	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = true
 
-	if sun_light != null and garage_saved_state.has("sun_visible"):
-		sun_light.visible = bool(garage_saved_state["sun_visible"])
-	if camera != null and garage_saved_state.has("cam_fov"):
-		camera.fov = float(garage_saved_state["cam_fov"])
-		camera.near = float(garage_saved_state["cam_near"])
-		camera.far = float(garage_saved_state["cam_far"])
-	if get_viewport() != null and garage_saved_state.has("vp_scale"):
-		get_viewport().scaling_3d_scale = float(garage_saved_state["vp_scale"])
-	if world_env != null and world_env.environment != null and garage_saved_state.has("env_bg_mode"):
+	if sun_light != null and is_instance_valid(sun_light):
+		sun_light.visible = bool(garage_saved_state.get("sun_visible", true))
+	if camera != null and is_instance_valid(camera):
+		camera.fov = float(garage_saved_state.get("cam_fov", 55.0))
+		camera.near = float(garage_saved_state.get("cam_near", 0.15))
+		var saved_far := float(garage_saved_state.get("cam_far", 1800.0))
+		camera.far = saved_far if saved_far >= 100.0 else 1800.0
+	if get_viewport() != null:
+		get_viewport().scaling_3d_scale = clampf(float(garage_saved_state.get("vp_scale", 1.0)), 0.65, 1.0)
+	if world_env != null and is_instance_valid(world_env) and world_env.environment != null:
 		var env := world_env.environment
-		env.background_mode = int(garage_saved_state["env_bg_mode"])
-		env.background_color = garage_saved_state["env_bg_color"]
-		env.ambient_light_source = int(garage_saved_state["env_amb_src"])
-		env.ambient_light_color = garage_saved_state["env_amb_col"]
-		env.ambient_light_energy = float(garage_saved_state["env_amb_energy"])
-		env.ambient_light_sky_contribution = float(garage_saved_state["env_amb_sky"])
-		env.fog_enabled = bool(garage_saved_state["env_fog_enabled"])
-		env.fog_density = float(garage_saved_state["env_fog_density"])
-	if player_rig != null and garage_saved_state.has("player_visible"):
-		player_rig.visible = bool(garage_saved_state["player_visible"])
-		player_rig.position = garage_saved_state["player_pos"]
-		player_rig.basis = garage_saved_state["player_basis"]
-	if player_actor.has("model") and player_actor["model"] is Node3D:
-		var mnode: Node3D = player_actor["model"]
+		env.background_mode = int(garage_saved_state.get("env_bg_mode", Environment.BG_SKY))
+		var saved_bg_col: Variant = garage_saved_state.get("env_bg_color", null)
+		if saved_bg_col is Color:
+			env.background_color = saved_bg_col as Color
+		env.ambient_light_source = int(garage_saved_state.get("env_amb_src", Environment.AMBIENT_SOURCE_SKY))
+		var saved_amb_col: Variant = garage_saved_state.get("env_amb_col", null)
+		if saved_amb_col is Color:
+			env.ambient_light_color = saved_amb_col as Color
+		env.ambient_light_energy = float(garage_saved_state.get("env_amb_energy", 0.48))
+		env.ambient_light_sky_contribution = float(garage_saved_state.get("env_amb_sky", 0.78))
+		env.fog_enabled = bool(garage_saved_state.get("env_fog_enabled", true))
+		env.fog_density = float(garage_saved_state.get("env_fog_density", 0.00014))
+	if player_rig != null and is_instance_valid(player_rig):
+		player_rig.visible = bool(garage_saved_state.get("player_visible", true))
+		var saved_pos: Variant = garage_saved_state.get("player_pos", Vector3.ZERO)
+		player_rig.position = (saved_pos as Vector3) if (saved_pos is Vector3) else Vector3.ZERO
+		var saved_basis: Variant = garage_saved_state.get("player_basis", Basis.IDENTITY)
+		player_rig.basis = (saved_basis as Basis).orthonormalized() if (saved_basis is Basis) else Basis.IDENTITY
+	var mnode_raw: Variant = player_actor.get("model", null)
+	if mnode_raw != null and is_instance_valid(mnode_raw) and mnode_raw is Node3D:
+		var mnode: Node3D = mnode_raw as Node3D
 		mnode.visible = (camera_mode != "HANDLEBAR")
 		mnode.position = Vector3.ZERO
 		mnode.rotation = Vector3.ZERO
@@ -4168,6 +4369,7 @@ func _exit_garage_mode() -> void:
 		_apply_tron_visual(true)
 	_apply_atmosphere()
 	cam_snapped = true
+	print("TrailscapeGodot: garage->world cleanup ok")
 
 # ==============================================================================
 # Village Night Streetlights (Emissive Lamp Heads + Pooled OmniLight3D)
@@ -4242,8 +4444,8 @@ func _sync_streetlight_quality(tier: int) -> void:
 
 func _hide_streetlight_pool() -> void:
 	for item in streetlight_pool:
-		var light: OmniLight3D = item as OmniLight3D
-		if light != null and is_instance_valid(light):
+		if item != null and is_instance_valid(item) and item is OmniLight3D:
+			var light: OmniLight3D = item as OmniLight3D
 			light.visible = false
 			light.light_energy = 0.0
 	streetlight_pool_active = false
@@ -4304,9 +4506,10 @@ func _update_streetlights(p_pos: Vector3) -> void:
 
 	var found := best_pos.size()
 	for i in range(streetlight_pool.size()):
-		var light: OmniLight3D = streetlight_pool[i] as OmniLight3D
-		if light == null or not is_instance_valid(light):
+		var light_raw: Variant = streetlight_pool[i]
+		if light_raw == null or not is_instance_valid(light_raw) or not (light_raw is OmniLight3D):
 			continue
+		var light: OmniLight3D = light_raw as OmniLight3D
 		if i < found:
 			var dist := sqrt(best_dist_sq[i])
 			var dist_fade := clampf(
@@ -4324,12 +4527,14 @@ func _update_streetlights(p_pos: Vector3) -> void:
 	streetlight_pool_active = (found > 0)
 
 func _register_tile_streetlights(tile_root: Node3D, tile_meta: Dictionary, tid: String) -> void:
+	if tile_root == null or not is_instance_valid(tile_root):
+		return
 	var anchor := _tile_anchor_enu(tile_meta)
 	var local_heads: Array[Vector3] = []
 	var tile_lamps: Array[Vector3] = []
 	var pole_xforms: Array[Transform3D] = []
 
-	_scan_tile_lamp_nodes(tile_root, tile_root, anchor, local_heads, tile_lamps)
+	_scan_tile_lamp_nodes(tile_root, tile_root, anchor, local_heads, tile_lamps, 0)
 	_detect_props_lamps(tile_root, anchor, local_heads, tile_lamps)
 	if tile_lamps.is_empty():
 		_collect_fallback_village_lamps(tile_root, anchor, local_heads, tile_lamps, pole_xforms)
@@ -4386,7 +4591,12 @@ func _scan_tile_lamp_nodes(
 	anchor: Vector3,
 	local_heads: Array[Vector3],
 	tile_lamps: Array[Vector3],
+	depth: int = 0,
 ) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
+	if tile_root == null or not is_instance_valid(tile_root):
+		return
 	var tile_origin := Vector3(anchor.x, anchor.z, -anchor.y)
 	if node != tile_root and node is Node3D:
 		var nlow := node.name.to_lower()
@@ -4402,7 +4612,7 @@ func _scan_tile_lamp_nodes(
 				local_heads.append(local_pos)
 				tile_lamps.append(tile_origin + local_pos + Vector3(0.0, -0.20, 0.0))
 	for c in node.get_children():
-		_scan_tile_lamp_nodes(c, tile_root, anchor, local_heads, tile_lamps)
+		_scan_tile_lamp_nodes(c, tile_root, anchor, local_heads, tile_lamps, depth + 1)
 
 func _detect_props_lamps(
 	tile_root: Node3D,
@@ -4410,10 +4620,14 @@ func _detect_props_lamps(
 	local_heads: Array[Vector3],
 	tile_lamps: Array[Vector3],
 ) -> void:
+	if tile_root == null or not is_instance_valid(tile_root):
+		return
 	var tile_origin := Vector3(anchor.x, anchor.z, -anchor.y)
 	var props_meshes: Array = []
-	_collect_tile_props_meshes(tile_root, props_meshes)
+	_collect_tile_props_meshes(tile_root, props_meshes, 0)
 	for item in props_meshes:
+		if item == null or not is_instance_valid(item) or not (item is MeshInstance3D):
+			continue
 		var mi: MeshInstance3D = item as MeshInstance3D
 		var mesh := mi.mesh
 		if mesh == null:
@@ -4425,7 +4639,7 @@ func _detect_props_lamps(
 			if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
 				continue
 			var arrays := mesh.surface_get_arrays(s)
-			if arrays.size() <= Mesh.ARRAY_VERTEX:
+			if arrays.is_empty() or arrays.size() <= Mesh.ARRAY_VERTEX:
 				continue
 			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
 			if not (raw_verts is PackedVector3Array):
@@ -4450,6 +4664,8 @@ func _detect_props_lamps(
 				var i1 := indices[k + 1] if has_idx else (k + 1)
 				var i2 := indices[k + 2] if has_idx else (k + 2)
 				k += 3
+				if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					continue
 
 				if has_cols:
 					var c0 := cols[i0]
@@ -4494,14 +4710,16 @@ func _detect_props_lamps(
 				local_heads.append(head_local)
 				tile_lamps.append(tile_origin + center + Vector3(0.0, -0.20, 0.0))
 
-func _collect_tile_props_meshes(node: Node, out: Array) -> void:
+func _collect_tile_props_meshes(node: Node, out: Array, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var p := mi.get_parent()
-		if "props" in mi.name.to_lower() or (p != null and "props" in p.name.to_lower()):
+		if "props" in mi.name.to_lower() or (p != null and is_instance_valid(p) and "props" in p.name.to_lower()):
 			out.append(mi)
 	for c in node.get_children():
-		_collect_tile_props_meshes(c, out)
+		_collect_tile_props_meshes(c, out, depth + 1)
 
 func _collect_fallback_village_lamps(
 	tile_root: Node3D,
@@ -4596,9 +4814,13 @@ func _collect_fallback_village_lamps(
 
 func _collect_tile_building_cells(tile_root: Node3D) -> Dictionary:
 	var cells: Dictionary = {}
+	if tile_root == null or not is_instance_valid(tile_root):
+		return cells
 	var b_meshes: Array = []
-	_collect_tile_building_meshes(tile_root, b_meshes)
+	_collect_tile_building_meshes(tile_root, b_meshes, 0)
 	for item in b_meshes:
+		if item == null or not is_instance_valid(item) or not (item is MeshInstance3D):
+			continue
 		var mi: MeshInstance3D = item as MeshInstance3D
 		var mesh := mi.mesh
 		if mesh == null:
@@ -4607,7 +4829,7 @@ func _collect_tile_building_cells(tile_root: Node3D) -> Dictionary:
 		var has_xf := rel_xf != Transform3D.IDENTITY
 		for s in range(mesh.get_surface_count()):
 			var arrays := mesh.surface_get_arrays(s)
-			if arrays.size() <= Mesh.ARRAY_VERTEX:
+			if arrays.is_empty() or arrays.size() <= Mesh.ARRAY_VERTEX:
 				continue
 			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
 			if not (raw_verts is PackedVector3Array):
@@ -4619,14 +4841,16 @@ func _collect_tile_building_cells(tile_root: Node3D) -> Dictionary:
 				cells[key] = true
 	return cells
 
-func _collect_tile_building_meshes(node: Node, out: Array) -> void:
+func _collect_tile_building_meshes(node: Node, out: Array, depth: int = 0) -> void:
+	if node == null or not is_instance_valid(node) or depth > 24:
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var p := mi.get_parent()
-		if "building" in mi.name.to_lower() or (p != null and "building" in p.name.to_lower()):
+		if "building" in mi.name.to_lower() or (p != null and is_instance_valid(p) and "building" in p.name.to_lower()):
 			out.append(mi)
 	for c in node.get_children():
-		_collect_tile_building_meshes(c, out)
+		_collect_tile_building_meshes(c, out, depth + 1)
 
 func _has_nearby_building_cell(cells: Dictionary, lx: float, lz: float) -> bool:
 	if cells.is_empty():
@@ -4653,6 +4877,8 @@ func _nearest_track_height(e: float, n: float) -> Dictionary:
 				continue
 			for s_raw in (track_seg_grid[key] as Array):
 				var s_idx := int(s_raw)
+				if s_idx < 0 or s_idx + 1 >= track_e.size() or s_idx + 1 >= track_n.size() or s_idx + 1 >= track_u.size():
+					continue
 				var ax := track_e[s_idx]
 				var az := track_n[s_idx]
 				var bx := track_e[s_idx + 1]
