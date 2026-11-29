@@ -655,4 +655,20 @@
     <string name="indoor_app_garage_pattern_terra_camo">Terra-Camo-Kit</string>
     <string name="indoor_app_garage_pattern_hi_vis_reflex">Hi-Vis Reflex</string>
     <string name="indoor_app_garage_colors_toggle_cd">Farben ein- oder ausklappen</string>
+    <!-- Fahrrad-Spezifikationen & Live-Customizer im 3D-Studio (GarageScreen.kt, GarageGodotStageHost.kt) -->
+    <string name="indoor_app_garage_specs_weight_kg">%1$s kg</string>
+    <string name="indoor_app_garage_specs_aero">Aero</string>
+    <string name="indoor_app_garage_specs_weight">Gewicht</string>
+    <string name="indoor_app_garage_specs_gravel">Gravel</string>
+    <string name="indoor_app_garage_specs_rating_cd">%1$s: %2$d von 5</string>
+    <string name="indoor_app_garage_studio_default_bike">Klassisches Rennrad</string>
+    <string name="indoor_app_garage_studio_expand_cd">Anpassung einblenden</string>
+    <string name="indoor_app_garage_studio_collapse_cd">Anpassung ausblenden</string>
+    <string name="indoor_app_garage_studio_tab_bikes">Räder</string>
+    <string name="indoor_app_garage_studio_tab_helmets">Helme</string>
+    <string name="indoor_app_garage_studio_tab_kits">Kits</string>
+    <string name="indoor_app_garage_studio_tab_wheels">Laufräder</string>
+    <string name="indoor_app_garage_studio_tab_gear">Zubehör</string>
+    <string name="indoor_app_garage_studio_wheel_meta">%1$d mm · %2$d mm</string>
+    <string name="indoor_app_garage_studio_acc_weight">+%1$d g</string>
 </resources>
