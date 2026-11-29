@@ -1,7 +1,11 @@
 package de.trailscape.app.indoor.render
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Surface
 import android.view.TextureView
@@ -18,6 +22,7 @@ import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
 import com.google.android.filament.Skybox
 import com.google.android.filament.SwapChain
+import com.google.android.filament.SwapChainFlags
 import com.google.android.filament.ToneMapper
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
@@ -30,6 +35,7 @@ import com.google.android.filament.gltfio.UbershaderProvider
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.indoor.sky.SkyIrradiance
 import de.trailscape.core.indoor.sky.SkyRgb
+import de.trailscape.core.indoor.world.RenderTiers
 import de.trailscape.core.indoor.world.WorldModels
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -51,15 +57,21 @@ internal class GarageStageRenderer(
     private val safeMode: Boolean,
 ) {
     private val appContext = context.applicationContext ?: context
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val orbit = GarageOrbitCamera()
+    private val previewTracker = GaragePreviewTracker()
 
     var failed: Boolean by mutableStateOf(false)
+        private set
+
+    var firstFrameRendered: Boolean by mutableStateOf(false)
         private set
 
     private var currentAvatar: RiderAvatar = RiderAvatar.DEFAULT
     private var darkTheme: Boolean = false
     private var paused: Boolean = false
     private var destroyed: Boolean = false
+    private var qualityProfile: GarageStageQualityProfile = GarageStageQuality.resolve(safeMode, null, null)
 
     private var engine: Engine? = null
     private var renderer: Renderer? = null
@@ -89,8 +101,24 @@ internal class GarageStageRenderer(
 
     private var frameScheduled: Boolean = false
     private var lastFrameNs: Long = 0L
+    private var submittedFrameCount: Int = 0
+    private var textureFrameUpdated: Boolean = false
     private var crankPhase: Double = 0.0
     private var wheelPhase: Double = 0.0
+
+    private val watchdogRunnable = Runnable {
+        if (destroyed || failed) return@Runnable
+        if (previewTracker.checkTimeout(SystemClock.elapsedRealtime())) {
+            markFailed()
+        } else {
+            scheduleWatchdogIfNeeded()
+        }
+    }
+
+    private fun syncComposeState() {
+        failed = previewTracker.isFallbackPermanent
+        firstFrameRendered = !previewTracker.shouldShowFallbackCanvas
+    }
 
     fun setAvatar(avatar: RiderAvatar) {
         if (destroyed || failed) return
@@ -126,6 +154,12 @@ internal class GarageStageRenderer(
 
     fun setPaused(paused: Boolean) {
         this.paused = paused
+        previewTracker.onPauseChanged(paused = paused, nowMs = SystemClock.elapsedRealtime())
+        if (paused) {
+            cancelWatchdog()
+        } else {
+            scheduleWatchdogIfNeeded()
+        }
         updateLoop()
     }
 
@@ -135,9 +169,12 @@ internal class GarageStageRenderer(
             if (textureView === tv && uiHelper != null) return true
             detach()
             ensureEngine()
-            val helper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
-            helper.isOpaque = true
-            helper.renderCallback = surfaceCallback
+            val helper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
+                // CONFIG_TRANSPARENT + setOpaque(false) passt zu SurfaceTextures RGBA_8888
+                // und laesst die Studio-Ersatzansicht sauber hinter der TextureView erscheinen.
+                isOpaque = false
+                renderCallback = surfaceCallback
+            }
             uiHelper = helper
             textureView = tv
             refreshDisplayRate(tv)
@@ -145,6 +182,17 @@ internal class GarageStageRenderer(
                 resizeViewport(tv.width, tv.height)
             }
             helper.attachTo(tv)
+            installTextureUpdateHook(tv)
+            if (tv.width > 0 && tv.height > 0 && (viewportW != tv.width || viewportH != tv.height)) {
+                resizeViewport(tv.width, tv.height)
+            }
+            val now = SystemClock.elapsedRealtime()
+            previewTracker.onAttachAttempt(paused = paused, nowMs = now)
+            if (tv.isAvailable && swapChain != null) {
+                previewTracker.onSurfaceAvailable(now)
+            }
+            syncComposeState()
+            scheduleWatchdogIfNeeded()
             updateLoop()
             true
         } catch (_: Throwable) {
@@ -158,6 +206,7 @@ internal class GarageStageRenderer(
     }
 
     fun detach() {
+        cancelWatchdog()
         stopLoop()
         runCatching {
             uiHelper?.let { h ->
@@ -166,6 +215,10 @@ internal class GarageStageRenderer(
             }
         }
         destroySwapChain(wait = true)
+        submittedFrameCount = 0
+        textureFrameUpdated = false
+        previewTracker.onSurfaceDetached()
+        syncComposeState()
         uiHelper = null
         textureView = null
     }
@@ -173,6 +226,8 @@ internal class GarageStageRenderer(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        cancelWatchdog()
+        runCatching { mainHandler.removeCallbacksAndMessages(null) }
         detach()
         teardownFilament()
     }
@@ -183,6 +238,18 @@ internal class GarageStageRenderer(
 
     private fun ensureEngine() {
         if (engine != null) return
+        val gl = runCatching { GlProbe.query() }.getOrNull()
+        check(GarageStageQuality.isOpenGlEs3OrHigher(gl?.version)) {
+            "OpenGL ES 3.0 nicht verfuegbar: ${gl?.version.orEmpty()}"
+        }
+        qualityProfile = GarageStageQuality.resolve(
+            safeMode = safeMode,
+            glVendor = gl?.vendor,
+            glRenderer = gl?.renderer,
+            fingerprint = Build.FINGERPRINT,
+            hardware = Build.HARDWARE,
+            model = Build.MODEL,
+        )
         FilamentCore.ensureNativeLoaded()
         val eng = Engine.create(Engine.Backend.OPENGL)
         engine = eng
@@ -200,14 +267,18 @@ internal class GarageStageRenderer(
         vw.camera = cam
         cam.setExposure(SkyModel.APERTURE, SkyModel.SHUTTER_S, SkyModel.ISO)
 
-        val cg = ColorGrading.Builder()
-            .toneMapper(ToneMapper.PBRNeutralToneMapper())
-            .build(eng)
-        colorGrading = cg
-        vw.colorGrading = cg
-        applyViewQuality(vw)
+        if (qualityProfile.postProcessing) {
+            runCatching {
+                val cg = ColorGrading.Builder()
+                    .toneMapper(ToneMapper.PBRNeutralToneMapper())
+                    .build(eng)
+                colorGrading = cg
+                vw.colorGrading = cg
+            }
+        }
+        applyViewQuality(vw, qualityProfile)
 
-        setupLights(eng, scn)
+        setupLights(eng, scn, qualityProfile)
 
         val provider = UbershaderProvider(eng)
         materialProvider = provider
@@ -218,36 +289,64 @@ internal class GarageStageRenderer(
         loadRider()
     }
 
-    private fun applyViewQuality(vw: View) {
-        vw.setShadowingEnabled(true)
-        vw.isPostProcessingEnabled = true
-        runCatching {
-            vw.setShadowType(View.ShadowType.PCF)
-            vw.softShadowOptions = vw.softShadowOptions.apply {
-                penumbraScale = 1.6f
-                penumbraRatioScale = 1.0f
+    private fun applyViewQuality(vw: View, profile: GarageStageQualityProfile) {
+        vw.blendMode = View.BlendMode.OPAQUE
+        vw.setShadowingEnabled(profile.shadows)
+        vw.isPostProcessingEnabled = profile.postProcessing
+        if (profile.shadows) {
+            runCatching {
+                vw.setShadowType(View.ShadowType.PCF)
+                if (profile.softShadows) {
+                    vw.softShadowOptions = vw.softShadowOptions.apply {
+                        penumbraScale = 1.6f
+                        penumbraRatioScale = 1.0f
+                    }
+                }
             }
         }
-        val msaa = runCatching {
+        val msaa = profile.msaaSamples > 1 && runCatching {
             vw.multiSampleAntiAliasingOptions = vw.multiSampleAntiAliasingOptions.apply {
                 enabled = true
-                sampleCount = 4
+                sampleCount = profile.msaaSamples
             }
         }.isSuccess
-        vw.antiAliasing = if (msaa) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        if (!msaa) {
+            runCatching {
+                vw.multiSampleAntiAliasingOptions = vw.multiSampleAntiAliasingOptions.apply {
+                    enabled = false
+                }
+            }
+        }
+        vw.antiAliasing = when {
+            msaa -> View.AntiAliasing.NONE
+            profile.postProcessing && profile.fxaa -> View.AntiAliasing.FXAA
+            else -> View.AntiAliasing.NONE
+        }
     }
 
-    private fun setupLights(eng: Engine, scn: Scene) {
+    private fun setupLights(eng: Engine, scn: Scene, profile: GarageStageQualityProfile) {
         val key = EntityManager.get().create()
         keyLightEntity = key
-        LightManager.Builder(LightManager.Type.SUN)
+        val keyBuilder = LightManager.Builder(LightManager.Type.SUN)
             .color(1.0f, 0.98f, 0.95f)
             .intensity(95_000f)
             .direction(-0.45f, -0.78f, -0.43f)
-            .castShadows(true)
-            .shadowOptions(RenderQuality.shadowOptions(cascades = 1, farM = 8.0, stable = true))
+            .castShadows(profile.shadows)
             .sunAngularRadius(2.0f)
-            .build(eng, key)
+        if (profile.shadows) {
+            keyBuilder.shadowOptions(
+                LightManager.ShadowOptions().apply {
+                    mapSize = profile.shadowMapSize
+                    shadowCascades = 1
+                    cascadeSplitPositions = RenderTiers.cascadeSplits(1, 8.0)
+                    shadowFar = 8.0f
+                    shadowFarHint = 8.0f
+                    shadowNearHint = 1f
+                    stable = true
+                },
+            )
+        }
+        keyBuilder.build(eng, key)
         scn.addEntity(key)
 
         val fill = EntityManager.get().create()
@@ -279,6 +378,19 @@ internal class GarageStageRenderer(
         val scn = scene ?: return
         val look = GarageStageModel.studioLook(dark)
 
+        renderer?.let { ren ->
+            ren.clearOptions = ren.clearOptions.apply {
+                clear = true
+                discard = true
+                clearColor = doubleArrayOf(
+                    look.skyLinear[0].toDouble(),
+                    look.skyLinear[1].toDouble(),
+                    look.skyLinear[2].toDouble(),
+                    1.0,
+                )
+            }
+        }
+
         val oldSky = skybox
         val newSky = Skybox.Builder()
             .color(look.skyLinear[0], look.skyLinear[1], look.skyLinear[2], 1f)
@@ -289,7 +401,7 @@ internal class GarageStageRenderer(
 
         val oldPedestal = pedestalAsset
         val newPedestal = loadGlbAsset(GarageStageModel.buildPedestalGlb(dark))
-        applyAssetShadows(eng, newPedestal, cast = false, receive = true)
+        applyAssetShadows(eng, newPedestal, cast = false, receive = qualityProfile.shadows)
         scn.addEntities(newPedestal.entities)
         pedestalAsset = newPedestal
         oldPedestal?.let { destroyGlbAsset(it) }
@@ -300,16 +412,32 @@ internal class GarageStageRenderer(
     private fun loadRider() {
         val eng = engine ?: return
         val scn = scene ?: return
-        val base = rawRiderGlb
-            ?: (readRiderModel(appContext, WorldModels.RIDER) ?: AvatarModel.buildGlb()).also { rawRiderGlb = it }
-        val bytes = RiderTint.prepare(base, currentAvatar, safeMode)
-        val asset = loadGlbAsset(bytes)
-        if (!safeMode) {
-            RiderTint.apply(asset, currentAvatar)
+        val assetBytes = rawRiderGlb ?: readRiderModel(appContext, WorldModels.RIDER)
+        if (assetBytes != null) {
+            val prepared = RiderTint.prepare(assetBytes, currentAvatar, safeMode)
+            val loaded = runCatching { loadGlbAsset(prepared) }.getOrNull()
+            if (loaded != null) {
+                rawRiderGlb = assetBytes
+                if (!safeMode) {
+                    RiderTint.apply(loaded, currentAvatar)
+                }
+                applyAssetShadows(eng, loaded, cast = qualityProfile.shadows, receive = qualityProfile.shadows)
+                scn.addEntities(loaded.entities)
+                riderStage = RiderStageAsset(loaded)
+                return
+            }
         }
-        applyAssetShadows(eng, asset, cast = true, receive = true)
-        scn.addEntities(asset.entities)
-        riderStage = RiderStageAsset(asset)
+
+        val proceduralBase = AvatarModel.buildGlb()
+        val preparedFallback = RiderTint.prepare(proceduralBase, currentAvatar, safeMode)
+        val fallbackAsset = loadGlbAsset(preparedFallback)
+        if (!safeMode) {
+            RiderTint.apply(fallbackAsset, currentAvatar)
+        }
+        applyAssetShadows(eng, fallbackAsset, cast = qualityProfile.shadows, receive = qualityProfile.shadows)
+        scn.addEntities(fallbackAsset.entities)
+        rawRiderGlb = proceduralBase
+        riderStage = RiderStageAsset(fallbackAsset)
     }
 
     private fun reloadRider() {
@@ -361,7 +489,8 @@ internal class GarageStageRenderer(
 
     private fun refreshDisplayRate(tv: TextureView) {
         val ren = renderer ?: return
-        val hz = (if (Build.VERSION.SDK_INT >= 30) runCatching { tv.context.display.refreshRate }.getOrNull() else null)
+        val hz = runCatching { tv.display?.refreshRate }.getOrNull()
+            ?: (if (Build.VERSION.SDK_INT >= 30) runCatching { tv.context.display.refreshRate }.getOrNull() else null)
             ?: runCatching {
                 @Suppress("DEPRECATION")
                 (tv.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.refreshRate
@@ -371,10 +500,65 @@ internal class GarageStageRenderer(
         }
     }
 
+    private fun installTextureUpdateHook(tv: TextureView) {
+        val delegate = tv.surfaceTextureListener ?: return
+        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                delegate.onSurfaceTextureAvailable(surface, width, height)
+                refreshDisplayRate(tv)
+                if (width > 0 && height > 0) {
+                    runCatching { resizeViewport(width, height) }
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                delegate.onSurfaceTextureSizeChanged(surface, width, height)
+            }
+
+            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean =
+                delegate.onSurfaceTextureDestroyed(surface)
+
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                delegate.onSurfaceTextureUpdated(surface)
+                onTextureFrameUpdated()
+            }
+        }
+    }
+
+    private fun onTextureFrameUpdated() {
+        if (destroyed || failed || textureFrameUpdated || submittedFrameCount <= 0) return
+        textureFrameUpdated = true
+        mainHandler.post {
+            if (destroyed || failed || swapChain == null) return@post
+            previewTracker.onFramePresented(SystemClock.elapsedRealtime())
+            syncComposeState()
+            cancelWatchdog()
+        }
+    }
+
     private fun createSwapChain(surface: Surface, flags: Long) {
         val eng = engine ?: return
-        destroySwapChain(wait = false)
-        swapChain = eng.createSwapChain(surface, flags)
+        if (!surface.isValid) return
+        destroySwapChain(wait = true)
+        val sc = runCatching { eng.createSwapChain(surface, flags) }.getOrElse {
+            if (flags != SwapChainFlags.CONFIG_DEFAULT) {
+                eng.createSwapChain(surface, SwapChainFlags.CONFIG_DEFAULT)
+            } else {
+                throw it
+            }
+        }
+        if (!eng.isValidSwapChain(sc)) {
+            runCatching { eng.destroySwapChain(sc) }
+            error("SwapChain fuer Garage ungueltig")
+        }
+        swapChain = sc
+        runCatching {
+            sc.setFrameCompletedCallback(mainHandler) {
+                if (!destroyed && !failed && swapChain === sc && !firstFrameRendered) {
+                    textureView?.postInvalidateOnAnimation()
+                }
+            }
+        }
     }
 
     private fun destroySwapChain(wait: Boolean) {
@@ -399,6 +583,11 @@ internal class GarageStageRenderer(
             try {
                 val h = uiHelper ?: return
                 createSwapChain(surface, h.swapChainFlags)
+                if (swapChain != null) {
+                    previewTracker.onSurfaceAvailable(SystemClock.elapsedRealtime())
+                    syncComposeState()
+                    scheduleWatchdogIfNeeded()
+                }
                 updateLoop()
             } catch (_: Throwable) {
                 markFailed()
@@ -406,11 +595,19 @@ internal class GarageStageRenderer(
         }
 
         override fun onDetachedFromSurface() {
+            stopLoop()
             destroySwapChain(wait = true)
+            submittedFrameCount = 0
+            textureFrameUpdated = false
+            previewTracker.onSurfaceDetached()
+            syncComposeState()
+            cancelWatchdog()
         }
 
         override fun onResized(width: Int, height: Int) {
             try {
+                if (width <= 0 || height <= 0) return
+                runCatching { engine?.flushAndWait() }
                 resizeViewport(width, height)
             } catch (_: Throwable) {
                 markFailed()
@@ -423,7 +620,9 @@ internal class GarageStageRenderer(
         if (destroyed || failed || paused || swapChain == null) return@FrameCallback
         try {
             stepAndRender(frameTimeNanos)
-            scheduleNextFrame()
+            if (!failed) {
+                scheduleNextFrame()
+            }
         } catch (_: Throwable) {
             markFailed()
         }
@@ -444,17 +643,41 @@ internal class GarageStageRenderer(
     }
 
     private fun stopLoop() {
+        lastFrameNs = 0L
         if (!frameScheduled) return
         frameScheduled = false
         runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
     }
 
+    private fun scheduleWatchdogIfNeeded() {
+        cancelWatchdog()
+        if (destroyed || failed) return
+        val delayMs = previewTracker.remainingInitialTimeoutMs(SystemClock.elapsedRealtime()) ?: return
+        mainHandler.postDelayed(watchdogRunnable, delayMs)
+    }
+
+    private fun cancelWatchdog() {
+        mainHandler.removeCallbacks(watchdogRunnable)
+    }
+
     private fun stepAndRender(frameTimeNanos: Long) {
+        val eng = engine ?: return
         val ren = renderer ?: return
         val vw = view ?: return
         val sc = swapChain ?: return
         val cam = camera ?: return
-        if (viewportW <= 0 || viewportH <= 0) return
+        if (!eng.isValidSwapChain(sc)) {
+            markFailed()
+            return
+        }
+        if (viewportW <= 0 || viewportH <= 0) {
+            textureView?.let { tv ->
+                if (tv.width > 0 && tv.height > 0) {
+                    resizeViewport(tv.width, tv.height)
+                }
+            }
+            if (viewportW <= 0 || viewportH <= 0) return
+        }
 
         val dt = if (lastFrameNs == 0L) 0.016 else ((frameTimeNanos - lastFrameNs) / 1_000_000_000.0).coerceIn(0.0, 0.05)
         lastFrameNs = frameTimeNanos
@@ -467,15 +690,23 @@ internal class GarageStageRenderer(
         val pose = orbit.pose(viewportW.toDouble() / viewportH.toDouble())
         cam.lookAt(pose.eye.x, pose.eye.y, pose.eye.z, pose.target.x, pose.target.y, pose.target.z, pose.up.x, pose.up.y, pose.up.z)
 
+        val nowMs = SystemClock.elapsedRealtime()
         if (ren.beginFrame(sc, frameTimeNanos)) {
             ren.render(vw)
             ren.endFrame()
+            submittedFrameCount++
+        } else {
+            previewTracker.onFrameMissed(nowMs)
+        }
+        if (previewTracker.checkTimeout(nowMs)) {
+            markFailed()
         }
     }
 
     private fun markFailed() {
         if (failed) return
-        failed = true
+        previewTracker.onFailed()
+        syncComposeState()
         detach()
         teardownFilament()
     }
