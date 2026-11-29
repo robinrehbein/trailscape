@@ -40,6 +40,7 @@ import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.i18n.asString
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.OneUiSearchField
 import de.trailscape.app.ui.components.RouteCard
 import de.trailscape.app.ui.components.SettingsAction
@@ -211,9 +212,11 @@ internal fun ExploreSheet(
         },
         body = {
             if (!inSidePanel || !searching) {
+                val showingSearchError = searching && !searchError.isNullOrBlank()
                 ExploreSheetBody(
                     savedRoutes = savedRoutes,
                     recentPlaces = searchHistory,
+                    showEmptyState = savedRoutes.isEmpty() && searchHistory.isEmpty() && !showingSearchError,
                     loadRide = loadRide,
                     onSelectRoute = onSelectRoute,
                     onSelectPlace = onSelectPlace,
@@ -234,6 +237,7 @@ internal fun ExploreSheet(
 private fun ExploreSheetBody(
     savedRoutes: List<RideSummary>,
     recentPlaces: List<Place>,
+    showEmptyState: Boolean,
     loadRide: suspend (String) -> Ride?,
     onSelectRoute: (RideSummary) -> Unit,
     onSelectPlace: (Place) -> Unit,
@@ -243,6 +247,10 @@ private fun ExploreSheetBody(
     val language = LocalAppLanguage.current
     Column(modifier = modifier.padding(start = CardPadding, end = CardPadding, bottom = 12.dp)) {
         LongPressHintLine()
+        if (showEmptyState) {
+            Spacer(Modifier.height(8.dp))
+            ExploreEmptyState()
+        }
         if (savedRoutes.isNotEmpty()) {
             SectionLabel(stringResource(R.string.map_explore_saved_routes_label))
             Spacer(Modifier.height(6.dp))
@@ -315,6 +323,40 @@ private fun LongPressHintLine() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Leerzustand im hochgezogenen Blatt, solange weder Routen noch gesuchte Orte vorliegen. */
+@Composable
+private fun ExploreEmptyState(modifier: Modifier = Modifier) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(CardPadding)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Route,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.map_explore_empty_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.map_explore_empty_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.map_explore_empty_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
