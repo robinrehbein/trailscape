@@ -616,4 +616,43 @@
     <string name="indoor_app_garage_studio_failed">3D-Studio auf diesem Gerät nicht verfügbar.</string>
     <!-- Godot 4 3D-Ansicht -->
     <string name="indoor_app_godot_loading">3D-Ansicht wird gestartet …</string>
+    <!-- Reale Räder, Helme, Trikots, Laufräder & Zubehör in der Garage (GarageScreen.kt) -->
+    <string name="indoor_app_garage_section_bikes">Fahrräder</string>
+    <string name="indoor_app_garage_section_helmets">Helme</string>
+    <string name="indoor_app_garage_section_jerseys">Trikots &amp; Kits</string>
+    <string name="indoor_app_garage_section_wheels">Laufräder</string>
+    <string name="indoor_app_garage_section_accessories">Zubehör</string>
+    <string name="indoor_app_garage_section_custom_colors">Farben anpassen</string>
+    <string name="indoor_app_garage_slot_frame_pattern">Rahmenlackierung</string>
+    <string name="indoor_app_garage_discipline_gravel_race">Gravel Race</string>
+    <string name="indoor_app_garage_discipline_aero_road">Aero Road</string>
+    <string name="indoor_app_garage_discipline_road_race">Road Race</string>
+    <string name="indoor_app_garage_discipline_gravel">Gravel</string>
+    <string name="indoor_app_garage_discipline_pro_road">Pro Road</string>
+    <string name="indoor_app_garage_discipline_aero_speed">Aero Speed</string>
+    <string name="indoor_app_garage_discipline_adventure_gravel">Adventure Gravel</string>
+    <string name="indoor_app_garage_discipline_trail_gravel">Trail Gravel</string>
+    <string name="indoor_app_garage_helmet_style_road">Road</string>
+    <string name="indoor_app_garage_helmet_style_aero">Aero</string>
+    <string name="indoor_app_garage_helmet_style_trail_visor">Trail-Visier</string>
+    <string name="indoor_app_garage_wheel_road_35">Road 35 mm</string>
+    <string name="indoor_app_garage_wheel_aero_carbon_60">Aero Carbon 60 mm</string>
+    <string name="indoor_app_garage_wheel_gravel_tanwall">Gravel Tanwall 42 mm</string>
+    <string name="indoor_app_garage_wheel_trail_knobby">Trail Knobby 45 mm</string>
+    <string name="indoor_app_garage_acc_frame_bag">Rahmentasche</string>
+    <string name="indoor_app_garage_acc_saddle_bag">Satteltasche</string>
+    <string name="indoor_app_garage_acc_dual_bottles">2× Trinkflaschen</string>
+    <string name="indoor_app_garage_acc_aero_bars">Aero-Aufsatz</string>
+    <string name="indoor_app_garage_acc_radar_light">Radar-Rücklicht</string>
+    <string name="indoor_app_garage_acc_mudguards">Schutzbleche</string>
+    <string name="indoor_app_garage_frame_pattern_solid">Einfarbiger Lack</string>
+    <string name="indoor_app_garage_frame_pattern_terra_camo">Terra Camo</string>
+    <string name="indoor_app_garage_frame_pattern_racing_stripes">Rennstreifen</string>
+    <string name="indoor_app_garage_frame_pattern_two_tone_fade">Zweiton-Verlauf</string>
+    <string name="indoor_app_garage_frame_pattern_carbon_weave">Carbon-Gewebe</string>
+    <string name="indoor_app_garage_pattern_pro_stripe">Pro-Streifen</string>
+    <string name="indoor_app_garage_pattern_diagonal_block">Diagonal-Block</string>
+    <string name="indoor_app_garage_pattern_terra_camo">Terra-Camo-Kit</string>
+    <string name="indoor_app_garage_pattern_hi_vis_reflex">Hi-Vis Reflex</string>
+    <string name="indoor_app_garage_colors_toggle_cd">Farben ein- oder ausklappen</string>
 </resources>

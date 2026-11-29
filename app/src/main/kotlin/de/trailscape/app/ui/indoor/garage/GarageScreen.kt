@@ -4,11 +4,13 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,13 +26,24 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -48,13 +61,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.indoor.godot.GarageGodotStageHost
@@ -71,14 +88,19 @@ import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useTwoPaneLayout
+import de.trailscape.core.garage.BikeAccessory
+import de.trailscape.core.garage.FramePattern
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.GarageColor
 import de.trailscape.core.garage.GaragePalettes
 import de.trailscape.core.garage.GarageProgress
 import de.trailscape.core.garage.GarageRequirement
 import de.trailscape.core.garage.GarageSlot
 import de.trailscape.core.garage.GarageUnlocks
+import de.trailscape.core.garage.HelmetStyle
 import de.trailscape.core.garage.JerseyPattern
 import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.WheelStyle
 
 /**
  * # Garage: Fahrer und Rad anpassen (docs/indoor/garage.md)
@@ -254,39 +276,158 @@ private fun ColumnScope.GarageOptionsContent(
     onChange: (RiderAvatar) -> Unit,
     progress: GarageProgress?,
 ) {
-    Eyebrow(stringResource(R.string.garage_section_rider))
-    GarageCard {
-        SkinRow(selected = avatar.skin, onSelect = { onChange(avatar.copy(skin = it)) })
-        Divider()
-        ColorRow(R.string.garage_slot_helmet, GarageSlot.HELMET, avatar.helmet, progress) { onChange(avatar.copy(helmet = it)) }
+    var customColorsExpanded by rememberSaveable { mutableStateOf(true) }
+
+    Eyebrow(stringResource(R.string.indoor_app_garage_section_bikes))
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        items(GarageCatalog.BIKES, key = { it.id }) { bike ->
+            BikeModelCard(
+                bike = bike,
+                selected = avatar.bikeModelId == bike.id,
+                onClick = { onChange(GarageCatalog.applyBike(avatar, bike)) },
+            )
+        }
     }
 
-    Eyebrow(stringResource(R.string.garage_section_kit))
+    Eyebrow(stringResource(R.string.indoor_app_garage_section_helmets))
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        items(GarageCatalog.HELMETS, key = { it.id }) { helmet ->
+            HelmetModelCard(
+                helmet = helmet,
+                selected = avatar.helmetModelId == helmet.id,
+                onClick = { onChange(GarageCatalog.applyHelmet(avatar, helmet)) },
+            )
+        }
+    }
+
+    Eyebrow(stringResource(R.string.indoor_app_garage_section_jerseys))
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        items(GarageCatalog.JERSEYS, key = { it.id }) { kit ->
+            JerseyModelCard(
+                kit = kit,
+                selected = avatar.jerseyModelId == kit.id,
+                onClick = { onChange(GarageCatalog.applyJersey(avatar, kit)) },
+            )
+        }
+    }
+
+    Eyebrow(stringResource(R.string.indoor_app_garage_section_wheels))
     GarageCard {
-        ColorRow(R.string.garage_slot_jersey, GarageSlot.JERSEY, avatar.jersey, progress) { onChange(avatar.copy(jersey = it)) }
-        Divider()
-        PatternRow(selected = avatar.pattern, progress = progress, onSelect = { onChange(avatar.copy(pattern = it)) })
-        if (avatar.pattern != JerseyPattern.SOLID) {
-            Divider()
-            ColorRow(R.string.garage_slot_jersey_accent, GarageSlot.JERSEY_ACCENT, avatar.jerseyAccent, progress) {
-                onChange(avatar.copy(jerseyAccent = it))
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (wheel in GarageCatalog.WHEELS) {
+                val selected = avatar.wheelStyle == wheel.style
+                FilterChip(
+                    selected = selected,
+                    onClick = { onChange(GarageCatalog.applyWheelStyle(avatar, wheel.style)) },
+                    label = { Text(stringResource(wheelStyleName(wheel.style))) },
+                    leadingIcon = if (selected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else {
+                        null
+                    },
+                )
             }
         }
-        Divider()
-        ColorRow(R.string.garage_slot_bibs, GarageSlot.BIBS, avatar.bibs, progress) { onChange(avatar.copy(bibs = it)) }
-        Divider()
-        ColorRow(R.string.garage_slot_shoes, GarageSlot.SHOES, avatar.shoes, progress) { onChange(avatar.copy(shoes = it)) }
     }
 
-    Eyebrow(stringResource(R.string.garage_section_bike))
+    Eyebrow(stringResource(R.string.indoor_app_garage_section_accessories))
     GarageCard {
-        ColorRow(R.string.garage_slot_frame, GarageSlot.FRAME, avatar.frame, progress) { onChange(avatar.copy(frame = it)) }
-        Divider()
-        ColorRow(R.string.garage_slot_frame_accent, GarageSlot.FRAME_ACCENT, avatar.frameAccent, progress) {
-            onChange(avatar.copy(frameAccent = it))
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (acc in BikeAccessory.entries) {
+                val selected = acc in avatar.accessories
+                FilterChip(
+                    selected = selected,
+                    onClick = { onChange(GarageCatalog.toggleAccessory(avatar, acc)) },
+                    label = { Text(stringResource(accessoryName(acc))) },
+                    leadingIcon = {
+                        Icon(
+                            if (selected) Icons.Filled.Check else accessoryIcon(acc),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                )
+            }
         }
-        Divider()
-        ColorRow(R.string.garage_slot_bar_tape, GarageSlot.BAR_TAPE, avatar.barTape, progress) { onChange(avatar.copy(barTape = it)) }
+    }
+
+    val toggleCd = stringResource(R.string.indoor_app_garage_colors_toggle_cd)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button) { customColorsExpanded = !customColorsExpanded }
+            .semantics { contentDescription = toggleCd }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Eyebrow(stringResource(R.string.indoor_app_garage_section_custom_colors))
+        Icon(
+            if (customColorsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+
+    if (customColorsExpanded) {
+        Eyebrow(stringResource(R.string.garage_section_rider))
+        GarageCard {
+            SkinRow(selected = avatar.skin, onSelect = { onChange(avatar.copy(skin = it)) })
+            Divider()
+            ColorRow(R.string.garage_slot_helmet, GarageSlot.HELMET, avatar.helmet, progress) { onChange(avatar.copy(helmet = it)) }
+        }
+
+        Eyebrow(stringResource(R.string.garage_section_kit))
+        GarageCard {
+            ColorRow(R.string.garage_slot_jersey, GarageSlot.JERSEY, avatar.jersey, progress) { onChange(avatar.copy(jersey = it)) }
+            Divider()
+            PatternRow(selected = avatar.pattern, progress = progress, onSelect = { onChange(avatar.copy(pattern = it)) })
+            if (avatar.pattern != JerseyPattern.SOLID) {
+                Divider()
+                ColorRow(R.string.garage_slot_jersey_accent, GarageSlot.JERSEY_ACCENT, avatar.jerseyAccent, progress) {
+                    onChange(avatar.copy(jerseyAccent = it))
+                }
+            }
+            Divider()
+            ColorRow(R.string.garage_slot_bibs, GarageSlot.BIBS, avatar.bibs, progress) { onChange(avatar.copy(bibs = it)) }
+            Divider()
+            ColorRow(R.string.garage_slot_shoes, GarageSlot.SHOES, avatar.shoes, progress) { onChange(avatar.copy(shoes = it)) }
+        }
+
+        Eyebrow(stringResource(R.string.garage_section_bike))
+        GarageCard {
+            FramePatternRow(selected = avatar.framePattern, onSelect = { onChange(avatar.copy(framePattern = it)) })
+            Divider()
+            ColorRow(R.string.garage_slot_frame, GarageSlot.FRAME, avatar.frame, progress) { onChange(avatar.copy(frame = it)) }
+            Divider()
+            ColorRow(R.string.garage_slot_frame_accent, GarageSlot.FRAME_ACCENT, avatar.frameAccent, progress) {
+                onChange(avatar.copy(frameAccent = it))
+            }
+            Divider()
+            ColorRow(R.string.garage_slot_bar_tape, GarageSlot.BAR_TAPE, avatar.barTape, progress) { onChange(avatar.copy(barTape = it)) }
+        }
     }
 
     MutedText(stringResource(R.string.garage_cosmetic_note))
@@ -295,6 +436,282 @@ private fun ColumnScope.GarageOptionsContent(
         enabled = avatar != RiderAvatar.DEFAULT,
         modifier = Modifier.fillMaxWidth(),
     ) { Text(stringResource(R.string.garage_reset_action)) }
+}
+
+@Composable
+private fun BikeModelCard(
+    bike: GarageCatalog.BikeSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .width(178.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BikeLiverySwatchBar(bike = bike, modifier = Modifier.weight(1f).height(18.dp))
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = bike.brand,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${bike.model} · ${bike.edition}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text(
+                    text = stringResource(disciplineName(bike.discipline)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BikeLiverySwatchBar(bike: GarageCatalog.BikeSpec, modifier: Modifier = Modifier) {
+    val base = swatchColor(bike.frameHex)
+    val accent = swatchColor(bike.frameAccentHex)
+    val tertiary = swatchColor(bike.tertiaryHex)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50)),
+    ) {
+        when (bike.framePattern) {
+            FramePattern.TERRA_CAMO -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(0.35f).fillMaxHeight().background(base))
+                    Box(modifier = Modifier.weight(0.22f).fillMaxHeight().background(Color(0xFFC7B287)))
+                    Box(modifier = Modifier.weight(0.25f).fillMaxHeight().background(tertiary))
+                    Box(modifier = Modifier.weight(0.18f).fillMaxHeight().background(accent))
+                }
+            }
+            FramePattern.TWO_TONE_FADE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.horizontalGradient(listOf(base, accent))),
+                )
+            }
+            FramePattern.RACING_STRIPES, FramePattern.CARBON_WEAVE -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(0.62f).fillMaxHeight().background(base))
+                    Box(modifier = Modifier.weight(0.22f).fillMaxHeight().background(accent))
+                    Box(modifier = Modifier.weight(0.16f).fillMaxHeight().background(base))
+                }
+            }
+            FramePattern.SOLID -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(0.75f).fillMaxHeight().background(base))
+                    Box(modifier = Modifier.weight(0.25f).fillMaxHeight().background(accent))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HelmetModelCard(
+    helmet: GarageCatalog.HelmetSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .width(160.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        .background(swatchColor(helmet.defaultColorHex)),
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = stringResource(helmetStyleName(helmet.style)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Text(
+                text = helmet.brand,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = helmet.model,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun JerseyModelCard(
+    kit: GarageCatalog.JerseySpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .width(172.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50)),
+                ) {
+                    Box(modifier = Modifier.weight(0.50f).fillMaxHeight().background(swatchColor(kit.baseHex)))
+                    Box(modifier = Modifier.weight(0.28f).fillMaxHeight().background(swatchColor(kit.accentHex)))
+                    Box(modifier = Modifier.weight(0.22f).fillMaxHeight().background(swatchColor(kit.tertiaryHex)))
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Text(
+                text = kit.brand,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${kit.model} · ${stringResource(patternName(kit.pattern))}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FramePatternRow(selected: FramePattern, onSelect: (FramePattern) -> Unit) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        RowTitle(stringResource(R.string.indoor_app_garage_slot_frame_pattern))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (fp in FramePattern.entries) {
+                val isSelected = fp == selected
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelect(fp) },
+                    label = { Text(stringResource(framePatternName(fp))) },
+                    leadingIcon = if (isSelected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -445,6 +862,65 @@ internal fun patternName(p: JerseyPattern): Int = when (p) {
     JerseyPattern.SPLIT -> R.string.garage_pattern_split
     JerseyPattern.FADE -> R.string.garage_pattern_fade
     JerseyPattern.STRIPES -> R.string.garage_pattern_stripes
+    JerseyPattern.PRO_STRIPE -> R.string.indoor_app_garage_pattern_pro_stripe
+    JerseyPattern.DIAGONAL_BLOCK -> R.string.indoor_app_garage_pattern_diagonal_block
+    JerseyPattern.TERRA_CAMO -> R.string.indoor_app_garage_pattern_terra_camo
+    JerseyPattern.HI_VIS_REFLEX -> R.string.indoor_app_garage_pattern_hi_vis_reflex
+}
+
+@StringRes
+private fun framePatternName(fp: FramePattern): Int = when (fp) {
+    FramePattern.SOLID -> R.string.indoor_app_garage_frame_pattern_solid
+    FramePattern.TERRA_CAMO -> R.string.indoor_app_garage_frame_pattern_terra_camo
+    FramePattern.RACING_STRIPES -> R.string.indoor_app_garage_frame_pattern_racing_stripes
+    FramePattern.TWO_TONE_FADE -> R.string.indoor_app_garage_frame_pattern_two_tone_fade
+    FramePattern.CARBON_WEAVE -> R.string.indoor_app_garage_frame_pattern_carbon_weave
+}
+
+@StringRes
+private fun disciplineName(d: GarageCatalog.BikeDiscipline): Int = when (d) {
+    GarageCatalog.BikeDiscipline.GRAVEL_RACE -> R.string.indoor_app_garage_discipline_gravel_race
+    GarageCatalog.BikeDiscipline.AERO_ROAD -> R.string.indoor_app_garage_discipline_aero_road
+    GarageCatalog.BikeDiscipline.ROAD_RACE -> R.string.indoor_app_garage_discipline_road_race
+    GarageCatalog.BikeDiscipline.GRAVEL -> R.string.indoor_app_garage_discipline_gravel
+    GarageCatalog.BikeDiscipline.PRO_ROAD -> R.string.indoor_app_garage_discipline_pro_road
+    GarageCatalog.BikeDiscipline.AERO_SPEED -> R.string.indoor_app_garage_discipline_aero_speed
+    GarageCatalog.BikeDiscipline.ADVENTURE_GRAVEL -> R.string.indoor_app_garage_discipline_adventure_gravel
+    GarageCatalog.BikeDiscipline.TRAIL_GRAVEL -> R.string.indoor_app_garage_discipline_trail_gravel
+}
+
+@StringRes
+private fun helmetStyleName(s: HelmetStyle): Int = when (s) {
+    HelmetStyle.ROAD -> R.string.indoor_app_garage_helmet_style_road
+    HelmetStyle.AERO -> R.string.indoor_app_garage_helmet_style_aero
+    HelmetStyle.TRAIL_VISOR -> R.string.indoor_app_garage_helmet_style_trail_visor
+}
+
+@StringRes
+private fun wheelStyleName(w: WheelStyle): Int = when (w) {
+    WheelStyle.ROAD_35 -> R.string.indoor_app_garage_wheel_road_35
+    WheelStyle.AERO_CARBON_60 -> R.string.indoor_app_garage_wheel_aero_carbon_60
+    WheelStyle.GRAVEL_TANWALL -> R.string.indoor_app_garage_wheel_gravel_tanwall
+    WheelStyle.TRAIL_KNOBBY -> R.string.indoor_app_garage_wheel_trail_knobby
+}
+
+@StringRes
+private fun accessoryName(a: BikeAccessory): Int = when (a) {
+    BikeAccessory.FRAME_BAG -> R.string.indoor_app_garage_acc_frame_bag
+    BikeAccessory.SADDLE_BAG -> R.string.indoor_app_garage_acc_saddle_bag
+    BikeAccessory.DUAL_BOTTLES -> R.string.indoor_app_garage_acc_dual_bottles
+    BikeAccessory.AERO_BARS -> R.string.indoor_app_garage_acc_aero_bars
+    BikeAccessory.RADAR_LIGHT -> R.string.indoor_app_garage_acc_radar_light
+    BikeAccessory.MUDGUARDS -> R.string.indoor_app_garage_acc_mudguards
+}
+
+private fun accessoryIcon(a: BikeAccessory): ImageVector = when (a) {
+    BikeAccessory.FRAME_BAG -> Icons.Filled.Layers
+    BikeAccessory.SADDLE_BAG -> Icons.Filled.FolderZip
+    BikeAccessory.DUAL_BOTTLES -> Icons.Filled.WaterDrop
+    BikeAccessory.AERO_BARS -> Icons.Filled.Air
+    BikeAccessory.RADAR_LIGHT -> Icons.Outlined.LightMode
+    BikeAccessory.MUDGUARDS -> Icons.Filled.Build
 }
 
 @StringRes

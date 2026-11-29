@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import de.trailscape.app.indoor.render.loadOwnAvatar
-import de.trailscape.core.garage.RiderLook
 import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.RenderDeviceInfo
 import de.trailscape.core.indoor.world.RenderFailure
@@ -128,9 +127,7 @@ internal class GodotWorldRenderer(
     }
 
     private fun pushAvatarColors() {
-        val avatar = loadOwnAvatar(appContext)
-        val map = RiderLook.zoneColors(avatar).entries.associate { (zone, srgb) -> zone.materialName to srgb }
-        GodotWorldBridge.enqueueAvatar(map)
+        GodotWorldBridge.enqueueAvatar(loadOwnAvatar(appContext))
     }
 
     override fun unloadWorld() {

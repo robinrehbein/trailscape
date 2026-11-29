@@ -77,6 +77,22 @@ object RiderLook {
                 RiderZone.JERSEY_LOW to p, RiderZone.JERSEY_MID to acc, RiderZone.JERSEY_BAND to p,
                 RiderZone.JERSEY_UP to acc, RiderZone.JERSEY_YOKE to p, RiderZone.JERSEY_SIDE to dark,
             )
+            JerseyPattern.PRO_STRIPE -> mapOf(
+                RiderZone.JERSEY_LOW to p, RiderZone.JERSEY_MID to p, RiderZone.JERSEY_BAND to acc,
+                RiderZone.JERSEY_UP to p, RiderZone.JERSEY_YOKE to p, RiderZone.JERSEY_SIDE to dark,
+            )
+            JerseyPattern.DIAGONAL_BLOCK -> mapOf(
+                RiderZone.JERSEY_LOW to p, RiderZone.JERSEY_MID to mix(0.35), RiderZone.JERSEY_BAND to acc,
+                RiderZone.JERSEY_UP to acc, RiderZone.JERSEY_YOKE to p, RiderZone.JERSEY_SIDE to dark,
+            )
+            JerseyPattern.TERRA_CAMO -> mapOf(
+                RiderZone.JERSEY_LOW to p, RiderZone.JERSEY_MID to mix(0.4), RiderZone.JERSEY_BAND to acc,
+                RiderZone.JERSEY_UP to mix(0.25), RiderZone.JERSEY_YOKE to p, RiderZone.JERSEY_SIDE to dark,
+            )
+            JerseyPattern.HI_VIS_REFLEX -> mapOf(
+                RiderZone.JERSEY_LOW to p, RiderZone.JERSEY_MID to acc, RiderZone.JERSEY_BAND to acc,
+                RiderZone.JERSEY_UP to p, RiderZone.JERSEY_YOKE to acc, RiderZone.JERSEY_SIDE to dark,
+            )
         }
         val out = LinkedHashMap<RiderZone, Int>()
         out[RiderZone.SKIN] = GaragePalettes.SKIN[a.skin]
