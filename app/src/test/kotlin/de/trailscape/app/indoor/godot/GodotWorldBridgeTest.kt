@@ -8,10 +8,12 @@ import de.trailscape.core.indoor.world.WorldState
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -80,5 +82,46 @@ class GodotWorldBridgeTest {
         assertTrue(json.contains("\"ghost\""))
         assertTrue(json.contains("\"pacer\""))
         assertTrue(json.contains("\"pack\""))
+    }
+
+    @Test
+    fun worldStateEncodesTelemetryAndEnvironmentContext() {
+        val state = WorldState(
+            timeMs = 2000L,
+            rider = ActorState(distM = 100.0, speedMps = 8.5, cadenceRpm = 90.0),
+            powerW = 245,
+            hrBpm = 152,
+            ftpW = 260.0,
+            draftSavingsPct = 12,
+            surface = "GRAVEL",
+            gradePct = 4.5,
+        )
+        val obj = Json.parseToJsonElement(GodotWorldBridge.encodeWorldState(state)).jsonObject
+        assertEquals(245, obj["powerW"]?.jsonPrimitive?.int)
+        assertEquals(152, obj["hrBpm"]?.jsonPrimitive?.int)
+        assertEquals(260.0, obj["ftpW"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(true, obj["drafting"]?.jsonPrimitive?.boolean)
+        assertEquals(12, obj["draftSavingsPct"]?.jsonPrimitive?.int)
+        assertEquals("GRAVEL", obj["surface"]?.jsonPrimitive?.content)
+        assertEquals(4.5, obj["gradePct"]!!.jsonPrimitive.double, 1e-9)
+
+        val thresholdObj = Json.parseToJsonElement(
+            GodotWorldBridge.encodeWorldState(state.copy(draftSavingsPct = 5)),
+        ).jsonObject
+        assertEquals(true, thresholdObj["drafting"]?.jsonPrimitive?.boolean)
+
+        val noDraftOrSensorsObj = Json.parseToJsonElement(
+            GodotWorldBridge.encodeWorldState(
+                WorldState(
+                    timeMs = 2100L,
+                    rider = ActorState(distM = 108.5, speedMps = 8.5, cadenceRpm = 90.0),
+                    draftSavingsPct = 4,
+                ),
+            ),
+        ).jsonObject
+        assertFalse("powerW" in noDraftOrSensorsObj)
+        assertFalse("hrBpm" in noDraftOrSensorsObj)
+        assertEquals(false, noDraftOrSensorsObj["drafting"]?.jsonPrimitive?.boolean)
+        assertEquals(4, noDraftOrSensorsObj["draftSavingsPct"]?.jsonPrimitive?.int)
     }
 }

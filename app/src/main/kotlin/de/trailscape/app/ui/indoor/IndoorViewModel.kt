@@ -2237,10 +2237,12 @@ class IndoorViewModel(
         } else {
             0.0
         }
+        val prof = profile()
         if (pSim != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
             pState = pSim.step(dtS, sess.distM, sess.speedMps)
             latestPacerState = pState
             activeRuntime?.setDraftFactor(pState.draftFactor)
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = pState.draftSavingsPct)
             activeRuntime?.setPacerActors(
                 pacer = de.trailscape.core.indoor.world.PacerWorldActor(
                     distM = pState.pacerDistM,
@@ -2257,8 +2259,9 @@ class IndoorViewModel(
                     )
                 },
             )
-        } else if (pSim == null) {
-            activeRuntime?.setPacerActors(null, emptyList())
+        } else {
+            if (pSim == null) activeRuntime?.setPacerActors(null, emptyList())
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = pState?.draftSavingsPct ?: 0)
         }
         // Power-Up ticken + an jedem 2-km-Bogen ein neues Power-Up + +30 XP vergeben
         val puCtrl = powerUpController
@@ -2311,7 +2314,6 @@ class IndoorViewModel(
             de.trailscape.app.indoor.IndoorGameAudio.playLevelUpFanfare()
             de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
         }
-        val prof = profile()
         val nearby = if (pSim != null && pState != null && sess != null) {
             pSim.nearbyList(
                 state = pState,
