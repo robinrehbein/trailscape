@@ -83,7 +83,8 @@ func _ready() -> void:
 		pack_rigs.append(rig)
 
 	_setup_particles()
-	if bridge != null and bridge.has_method("notifyEngineReady"):
+	print("TrailscapeGodot: _ready complete, bridge=", bridge != null, " hasPoll=", bridge != null and bridge.has_method("pollCommandJson"))
+	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
 func _process(delta: float) -> void:
@@ -94,46 +95,48 @@ func _process(delta: float) -> void:
 	_update_stats()
 
 func _poll_commands() -> void:
-	if bridge == null or not bridge.has_method("pollCommandJson"):
+	if bridge == null:
 		return
-	var raw: String = bridge.call("pollCommandJson")
-	if raw.is_empty():
-		return
-	var parsed = JSON.parse_string(raw)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-	var kind: String = str(parsed.get("type", ""))
-	match kind:
-		"LOAD_WORLD":
-			_load_world(str(parsed.get("dir", "")))
-		"LOAD_TEST_SCENE":
-			_load_test_scene()
-		"CAMERA":
-			camera_mode = str(parsed.get("mode", "CHASE"))
-			cam_snapped = true
-		"SKY":
-			_apply_sky(float(parsed.get("hour", 15.5)), float(parsed.get("haze", 0.3)))
-		"CONFETTI":
-			if confetti_particles != null:
-				confetti_particles.global_position = player_rig.global_position + Vector3(0.0, 3.2, 0.0)
-				confetti_particles.restart()
-				confetti_particles.emitting = true
-		"RIDE_ON":
-			if rideon_particles != null:
-				rideon_particles.global_position = player_rig.global_position + Vector3(0.0, 2.2, 0.0)
-				rideon_particles.restart()
-				rideon_particles.emitting = true
-		"TRON":
-			tron_enabled = bool(parsed.get("enabled", false))
-			_apply_tron_visual(tron_enabled)
-		"WEATHER":
-			rain_enabled = bool(parsed.get("rain", false))
-			gravel_enabled = bool(parsed.get("gravel", false))
+	for _i in range(8):
+		var raw: String = str(bridge.call("pollCommandJson"))
+		if raw.is_empty():
+			return
+		var parsed = JSON.parse_string(raw)
+		if typeof(parsed) != TYPE_DICTIONARY:
+			continue
+		var kind: String = str(parsed.get("type", ""))
+		print("TrailscapeGodot: cmd=", kind)
+		match kind:
+			"LOAD_WORLD":
+				_load_world(str(parsed.get("dir", "")))
+			"LOAD_TEST_SCENE":
+				_load_test_scene()
+			"CAMERA":
+				camera_mode = str(parsed.get("mode", "CHASE"))
+				cam_snapped = true
+			"SKY":
+				_apply_sky(float(parsed.get("hour", 15.5)), float(parsed.get("haze", 0.3)))
+			"CONFETTI":
+				if confetti_particles != null:
+					confetti_particles.global_position = player_rig.global_position + Vector3(0.0, 3.2, 0.0)
+					confetti_particles.restart()
+					confetti_particles.emitting = true
+			"RIDE_ON":
+				if rideon_particles != null:
+					rideon_particles.global_position = player_rig.global_position + Vector3(0.0, 2.2, 0.0)
+					rideon_particles.restart()
+					rideon_particles.emitting = true
+			"TRON":
+				tron_enabled = bool(parsed.get("enabled", false))
+				_apply_tron_visual(tron_enabled)
+			"WEATHER":
+				rain_enabled = bool(parsed.get("rain", false))
+				gravel_enabled = bool(parsed.get("gravel", false))
 
 func _poll_state(delta: float) -> void:
-	if bridge == null or not bridge.has_method("pollStateJson"):
+	if bridge == null:
 		return
-	var raw: String = bridge.call("pollStateJson")
+	var raw: String = str(bridge.call("pollStateJson"))
 	if raw.is_empty():
 		return
 	var s = JSON.parse_string(raw)
@@ -163,6 +166,7 @@ func _poll_state(delta: float) -> void:
 	if (rider_world - floating_origin).length() > 1500.0:
 		floating_origin = Vector3(roundf(rider_world.x / 256.0) * 256.0, 0.0, roundf(rider_world.z / 256.0) * 256.0)
 		world_root.position = -floating_origin
+		arch_root.position = -floating_origin
 
 	# Place player with cornering lean & standing-climb rock
 	var lane_r: float = 0.9
@@ -235,14 +239,17 @@ func _load_world(dir_path: String) -> void:
 	world_dir = dir_path
 	_clear_tiles()
 	var manifest_path := dir_path.path_join("manifest.json")
+	print("TrailscapeGodot: _load_world ", manifest_path)
 	if not FileAccess.file_exists(manifest_path):
-		if bridge != null and bridge.has_method("notifyFailure"):
+		print("TrailscapeGodot: manifest missing at ", manifest_path)
+		if bridge != null:
 			bridge.call("notifyFailure", "BAD_WORLD", "manifest.json fehlt: " + manifest_path)
 		return
 	var f := FileAccess.open(manifest_path, FileAccess.READ)
 	var data = JSON.parse_string(f.get_as_text())
 	f.close()
 	if typeof(data) != TYPE_DICTIONARY or not data.has("track"):
+		print("TrailscapeGodot: invalid manifest JSON")
 		return
 	var tr: Dictionary = data["track"]
 	track_length_m = float(tr.get("lengthM", 0.0))
@@ -252,10 +259,17 @@ func _load_world(dir_path: String) -> void:
 	track_n = PackedFloat32Array(tr.get("n", []))
 	track_u = PackedFloat32Array(tr.get("u", []))
 	tiles_meta = data.get("tiles", [])
+	print("TrailscapeGodot: loaded track pts=", track_e.size(), " tiles=", tiles_meta.size())
+	if track_e.size() >= 2:
+		var start_pose := _pose_at(0.0)
+		var sw: Vector3 = start_pose["pos"]
+		floating_origin = Vector3(roundf(sw.x / 256.0) * 256.0, 0.0, roundf(sw.z / 256.0) * 256.0)
+		world_root.position = -floating_origin
+		arch_root.position = -floating_origin
 	cam_snapped = true
 	_place_route_arches()
 	_stream_tiles(0.0)
-	if bridge != null and bridge.has_method("notifyWorldReady"):
+	if bridge != null:
 		bridge.call("notifyWorldReady")
 
 func _load_test_scene() -> void:
@@ -276,7 +290,7 @@ func _load_test_scene() -> void:
 	tiles_meta = []
 	cam_snapped = true
 	_place_route_arches()
-	if bridge != null and bridge.has_method("notifyWorldReady"):
+	if bridge != null:
 		bridge.call("notifyWorldReady")
 
 func _stream_tiles(dist_m: float) -> void:
@@ -301,11 +315,14 @@ func _stream_tiles(dist_m: float) -> void:
 				node.queue_free()
 			loaded_tiles.erase(tid)
 
-	# Load at most 1 new GLB tile per frame to keep 60 FPS smooth
+	# Load up to 4 tiles per frame initially, then 1 per frame to keep 60 FPS smooth
+	var max_per_frame := 4 if loaded_tiles.size() < 4 else 1
+	var loaded_now := 0
 	for tid in needed.keys():
 		if not loaded_tiles.has(tid):
 			var t: Dictionary = needed[tid]
-			var glb_path := world_dir.path_join("tiles").path_join(tid + ".glb")
+			var rel_file: String = str(t.get("file", "tiles/" + tid + ".glb"))
+			var glb_path := world_dir.path_join(rel_file)
 			if FileAccess.file_exists(glb_path):
 				var doc := GLTFDocument.new()
 				var state := GLTFState.new()
@@ -316,10 +333,17 @@ func _stream_tiles(dist_m: float) -> void:
 						var anchor_e := float(t.get("anchorE", 0.0))
 						var anchor_n := float(t.get("anchorN", 0.0))
 						var anchor_u := float(t.get("anchorU", 0.0))
+						var anchor_arr = t.get("anchor", null)
+						if typeof(anchor_arr) == TYPE_ARRAY and anchor_arr.size() >= 3:
+							anchor_e = float(anchor_arr[0])
+							anchor_n = float(anchor_arr[1])
+							anchor_u = float(anchor_arr[2])
 						scene_node.position = Vector3(anchor_e, anchor_u, -anchor_n)
 						world_root.add_child(scene_node)
 						loaded_tiles[tid] = scene_node
-			break
+						loaded_now += 1
+						if loaded_now >= max_per_frame:
+							break
 
 func _clear_tiles() -> void:
 	for node in loaded_tiles.values():
@@ -405,17 +429,19 @@ func _apply_sky(hour: float, haze: float) -> void:
 	var warm := clampf(1.0 - (sun_elev - 10.0) / 30.0, 0.0, 1.0)
 	if is_night:
 		sun_light.light_color = Color(0.28, 0.36, 0.58)
-		sun_light.light_energy = 0.22
+		sun_light.light_energy = 0.25
 	else:
-		sun_light.light_color = Color(1.0, lerpf(0.97, 0.78, warm), lerpf(0.92, 0.56, warm))
-		sun_light.light_energy = 1.25
+		sun_light.light_color = Color(1.0, lerpf(0.98, 0.84, warm), lerpf(0.94, 0.68, warm))
+		sun_light.light_energy = 1.65
 	if headlight != null:
 		headlight.visible = is_night
 	if taillight != null:
 		taillight.visible = is_night
 	if world_env.environment != null:
-		world_env.environment.fog_density = lerpf(0.00008, 0.00055, clampf(haze, 0.0, 1.0))
-		world_env.environment.ambient_light_energy = 0.20 if is_night else 0.75
+		world_env.environment.fog_density = lerpf(0.00005, 0.00045, clampf(haze, 0.0, 1.0))
+		world_env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		world_env.environment.ambient_light_color = Color(0.20, 0.26, 0.42) if is_night else Color(0.96, 0.97, 0.99)
+		world_env.environment.ambient_light_energy = 0.25 if is_night else 0.85
 
 func _place_route_arches() -> void:
 	if track_length_m < 200.0:
@@ -662,5 +688,5 @@ func _update_stats() -> void:
 		var fps := float(frame_count) * 1000.0 / maxf(float(now - last_stats_ms), 1.0)
 		frame_count = 0
 		last_stats_ms = now
-		if bridge != null and bridge.has_method("notifyStats"):
+		if bridge != null:
 			bridge.call("notifyStats", fps, loaded_tiles.size())
