@@ -137,7 +137,9 @@ import de.trailscape.app.ui.theme.M3Transitions
 import de.trailscape.app.ui.theme.OverlayGap
 import de.trailscape.app.ui.theme.OverlayScreenPadding
 import de.trailscape.app.ui.theme.WindowLayoutClass
-import de.trailscape.app.voice.VoiceAnnouncer
+import de.trailscape.app.navigation.OutdoorVoiceNavigator
+import de.trailscape.app.navigation.TurnInstruction
+import de.trailscape.app.navigation.VoiceNavigationState
 import de.trailscape.app.voice.vibriereOffRoute
 import de.trailscape.core.AscentPreference
 import de.trailscape.core.ExplorerSquare
@@ -153,7 +155,6 @@ import de.trailscape.core.RouteTargetSource
 import de.trailscape.core.RoutingSource
 import de.trailscape.core.SessionIntensity
 import de.trailscape.core.TrackPoint
-import de.trailscape.core.TurnAnnouncer
 import de.trailscape.core.Waypoint
 import de.trailscape.core.buildGpx
 import de.trailscape.core.computeStats
@@ -782,6 +783,13 @@ fun MapScreen(appViewModel: AppViewModel) {
     // Navigation frisch ein, falls der Schalter zwischenzeitlich unter Mehr
     // umgelegt wurde.
     var sprachansagenAn by remember { mutableStateOf(sprachansagenAktiviert(context)) }
+    val voiceNavigator = remember(context) { OutdoorVoiceNavigator(context) }
+    DisposableEffect(voiceNavigator) {
+        onDispose { voiceNavigator.close() }
+    }
+    LaunchedEffect(sprachansagenAn) {
+        if (!sprachansagenAn) voiceNavigator.stopSpeaking()
+    }
 
     var liveAscentM by remember { mutableStateOf(0.0) }
     var hoverPoint by remember { mutableStateOf<TrackPoint?>(null) }
@@ -1282,11 +1290,10 @@ fun MapScreen(appViewModel: AppViewModel) {
         navTempoKmh = null
 
         // Abbiegehinweise aus der Routengeometrie (`:core`, dort getestet) —
-        // dieselben `turnHints`, die auch die Anzeige speisen. Je Effekt-Lauf
-        // eine frische Announcer-Instanz — das IST der geforderte Reset bei
-        // Routenwechsel; bereits ueberfahrene Hinweise verfallen im Announcer
-        // selbst still.
-        val turnAnnouncer = TurnAnnouncer(turnHints)
+        // dieselben `turnHints`, die auch die Anzeige speisen. Reset bei jedem
+        // Routenwechsel und saubere Deduplizierung je Kurve & Stufe im
+        // `OutdoorVoiceNavigator`.
+        voiceNavigator.reset()
 
         // Laeuft eine Aufzeichnung, kommen die Positionen von dort — ein
         // zweiter GPS-Abonnent braeuchte nur Strom fuer dieselben Punkte.
@@ -1301,102 +1308,106 @@ fun MapScreen(appViewModel: AppViewModel) {
         var vorherLat: Double? = null
         var vorherLon: Double? = null
         var vorherZeitMs = 0L
-        positions.collect { (lat, lon) ->
-            val state = navigator.update(lat, lon)
-            navState = state
-            navPosition = lat to lon
+        try {
+            positions.collect { (lat, lon) ->
+                val state = navigator.update(lat, lon)
+                navState = state
+                navPosition = lat to lon
 
-            // Tempo: bevorzugt aus der laufenden Aufzeichnung, ohne sie aus
-            // dem Weg zwischen den letzten beiden Fixes — Zoom und
-            // Kurs-Einfrieren der Navi-Kamera brauchen in beiden Faellen
-            // eine Zahl. Fuer die Restzeit im HUD wie bisher gleitend
-            // gemittelt (`glaetteTempo`).
-            val jetztMs = System.currentTimeMillis()
-            val vLat = vorherLat
-            val vLon = vorherLon
-            val schrittM = if (vLat != null && vLon != null) {
-                haversineM(TrackPoint(lat = vLat, lon = vLon), TrackPoint(lat = lat, lon = lon))
-            } else {
-                null
-            }
-            val schrittS = (jetztMs - vorherZeitMs) / 1000.0
-            val tempoRohKmh = RecordingRepository.speedKmh.value
-                ?: schrittM?.takeIf { vorherZeitMs > 0L && schrittS > 0.0 }
-                    ?.let { it / schrittS * 3.6 }
-            navTempoKmh = glaetteTempo(navTempoKmh, tempoRohKmh)
-
-            // Der Fahrkurs kommt aus den letzten beiden Fixes
-            // (Aufzeichnungspunkte tragen keinen GPS-Kurs); unterhalb weniger
-            // Meter Schritt ist die Richtung reines Rauschen und bleibt
-            // draussen. Daempfung samt Wraparound und Einfrieren im Stand in
-            // `:core` (`daempfeKurs`), ebenso der Tempo-Zoom.
-            val kursRoh = if (vLat != null && vLon != null &&
-                schrittM != null && schrittM >= NAV_KURS_MIN_SCHRITT_M
-            ) {
-                kursZwischen(vLat, vLon, lat, lon)
-            } else {
-                null
-            }
-            navKurs = daempfeKurs(navKurs, kursRoh, tempoRohKmh)
-            navZoom = glaetteZoom(navZoom, zoomFuerTempo(navTempoKmh))
-            vorherLat = lat
-            vorherLon = lon
-            vorherZeitMs = jetztMs
-
-            // `followMe` (und die uebrigen Kamera-Zustaende) werden hier bei
-            // jedem Punkt frisch gelesen (kein Effekt-Schluessel): Der
-            // Navigator soll beim Umschalten weiterlaufen, nur die Kamera
-            // haelt sich zurueck.
-            if (followMe) {
-                val anker = target.points.getOrNull(state.nearestIndex)
-                if (state.offRoute && anker != null) {
-                    // Abseits: so weit heraus, dass Position UND der naechste
-                    // Routenpunkt gemeinsam im Bild stehen (Zoomgrenzen und
-                    // Klemmung in `:core`); wieder auf der Route uebernimmt
-                    // die normale Navi-Kamera.
-                    controller.frameOffRoute(lat, lon, anker.lat, anker.lon)
+                // Tempo: bevorzugt aus der laufenden Aufzeichnung, ohne sie aus
+                // dem Weg zwischen den letzten beiden Fixes — Zoom und
+                // Kurs-Einfrieren der Navi-Kamera brauchen in beiden Faellen
+                // eine Zahl. Fuer die Restzeit im HUD wie bisher gleitend
+                // gemittelt (`glaetteTempo`).
+                val jetztMs = System.currentTimeMillis()
+                val vLat = vorherLat
+                val vLon = vorherLon
+                val schrittM = if (vLat != null && vLon != null) {
+                    haversineM(TrackPoint(lat = vLat, lon = vLon), TrackPoint(lat = lat, lon = lon))
                 } else {
-                    controller.moveToNavCamera(
-                        lat = lat,
-                        lon = lon,
-                        zoom = navZoom ?: NAV_ZOOM_NAH,
-                        bearingGrad = if (navCourseUp) navKurs ?: 0.0 else 0.0,
-                        versatz = navCourseUp,
-                    )
+                    null
                 }
-            }
-            if (state.offRoute && !wasOffRoute) {
-                appViewModel.showMessage(UiText.Res(R.string.map_screen_off_route_status))
-                // Die Snackbar ist im Fahrmodus (eigenes Dialog-Fenster)
-                // unsichtbar und mit dem Telefon in der Tasche sowieso —
-                // deshalb je Off-Route-Episode zusaetzlich einmal Vibration
-                // (README-Zusage, eigener Schalter) und Sprachansage.
-                vibriereOffRoute(context)
-                VoiceAnnouncer.sagAn(context) { it.offRoute() }
-            }
-            if (!state.offRoute && wasOffRoute) {
-                VoiceAnnouncer.sagAn(context) { it.backOnRoute() }
-            }
-            wasOffRoute = state.offRoute
+                val schrittS = (jetztMs - vorherZeitMs) / 1000.0
+                val tempoRohKmh = RecordingRepository.speedKmh.value
+                    ?: schrittM?.takeIf { vorherZeitMs > 0L && schrittS > 0.0 }
+                        ?.let { it / schrittS * 3.6 }
+                navTempoKmh = glaetteTempo(navTempoKmh, tempoRohKmh)
 
-            if (!state.offRoute) {
-                // Abbiegehinweise nur auf der Route: Abseits stimmt der
-                // projizierte Fortschritt nicht, und eine Ansage „In 100
-                // Metern links" auf fremdem Weg waere eine Falschauskunft.
-                // Das Tempo kommt aus der laufenden Aufzeichnung; ohne sie
-                // nimmt der Announcer sein Standardtempo an.
-                if (abbiegehinweiseAktiviert(context)) {
-                    turnAnnouncer.melde(state.doneKm * 1000, RecordingRepository.speedKmh.value)
-                        ?.let { ansage -> VoiceAnnouncer.sagAn(context) { it.turn(ansage.richtung, ansage.abstandM) } }
+                // Der Fahrkurs kommt aus den letzten beiden Fixes
+                // (Aufzeichnungspunkte tragen keinen GPS-Kurs); unterhalb weniger
+                // Meter Schritt ist die Richtung reines Rauschen und bleibt
+                // draussen. Daempfung samt Wraparound und Einfrieren im Stand in
+                // `:core` (`daempfeKurs`), ebenso der Tempo-Zoom.
+                val kursRoh = if (vLat != null && vLon != null &&
+                    schrittM != null && schrittM >= NAV_KURS_MIN_SCHRITT_M
+                ) {
+                    kursZwischen(vLat, vLon, lat, lon)
+                } else {
+                    null
                 }
-                if (!zielGemeldet && state.remainingKm <= ZIEL_ERREICHT_KM && state.doneKm > ZIEL_ERREICHT_KM) {
+                navKurs = daempfeKurs(navKurs, kursRoh, tempoRohKmh)
+                navZoom = glaetteZoom(navZoom, zoomFuerTempo(navTempoKmh))
+                vorherLat = lat
+                vorherLon = lon
+                vorherZeitMs = jetztMs
+
+                // `followMe` (und die uebrigen Kamera-Zustaende) werden hier bei
+                // jedem Punkt frisch gelesen (kein Effekt-Schluessel): Der
+                // Navigator soll beim Umschalten weiterlaufen, nur die Kamera
+                // haelt sich zurueck.
+                if (followMe) {
+                    val anker = target.points.getOrNull(state.nearestIndex)
+                    if (state.offRoute && anker != null) {
+                        // Abseits: so weit heraus, dass Position UND der naechste
+                        // Routenpunkt gemeinsam im Bild stehen (Zoomgrenzen und
+                        // Klemmung in `:core`); wieder auf der Route uebernimmt
+                        // die normale Navi-Kamera.
+                        controller.frameOffRoute(lat, lon, anker.lat, anker.lon)
+                    } else {
+                        controller.moveToNavCamera(
+                            lat = lat,
+                            lon = lon,
+                            zoom = navZoom ?: NAV_ZOOM_NAH,
+                            bearingGrad = if (navCourseUp) navKurs ?: 0.0 else 0.0,
+                            versatz = navCourseUp,
+                        )
+                    }
+                }
+                if (state.offRoute && !wasOffRoute) {
+                    appViewModel.showMessage(UiText.Res(R.string.map_screen_off_route_status))
+                    // Die Snackbar ist im Fahrmodus (eigenes Dialog-Fenster)
+                    // unsichtbar und mit dem Telefon in der Tasche sowieso —
+                    // deshalb je Off-Route-Episode zusaetzlich einmal Vibration
+                    // (README-Zusage, eigener Schalter).
+                    vibriereOffRoute(context)
+                }
+                wasOffRoute = state.offRoute
+
+                if (!state.offRoute && state.remainingKm <= ZIEL_ERREICHT_KM && state.doneKm > ZIEL_ERREICHT_KM) {
                     // Einmal je Effekt-Lauf; die Mindest-Fahrstrecke davor
                     // verhindert die Zielansage direkt am Start einer Runde,
                     // deren Ziel neben dem Start liegt.
                     zielGemeldet = true
-                    VoiceAnnouncer.sagAn(context) { it.destinationReached() }
                 }
+
+                val nextHintInfo = if (!state.offRoute && abbiegehinweiseAktiviert(context)) {
+                    naechsteKurve(turnHints, state.doneKm * 1000)
+                } else {
+                    null
+                }
+                voiceNavigator.onStateUpdate(
+                    VoiceNavigationState(
+                        nextTurnInstruction = nextHintInfo?.first?.let { TurnInstruction(it.index, it.richtung) },
+                        distanceToTurnM = nextHintInfo?.second,
+                        offRoute = state.offRoute,
+                        arrived = zielGemeldet,
+                        muted = !sprachansagenAn,
+                    ),
+                    nowMs = jetztMs,
+                )
             }
+        } finally {
+            voiceNavigator.stopSpeaking()
         }
     }
 
@@ -1456,6 +1467,7 @@ fun MapScreen(appViewModel: AppViewModel) {
      * ihrer Route.
      */
     fun stopNavigation() {
+        voiceNavigator.reset()
         navTarget = null
         navState = null
         navTotalKm = 0.0

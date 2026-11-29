@@ -31,6 +31,7 @@
     <!-- %1$s = technische Ursache (Fremdtext) -->
     <string name="wear_error_callback">Callback nicht registriert: %1$s</string>
     <string name="wear_error_capabilities">Fähigkeiten nicht abrufbar: %1$s</string>
+    <string name="wear_error_foreground_service">Aufzeichnung im Vordergrund nicht erlaubt oder Berechtigung fehlt</string>
 
     <!-- glance/GlanceTexts.kt, tile/WochenTileService.kt, complication/WochenComplicationService.kt -->
     <string name="wear_tile_label">Serie &amp; Wochenziel</string>

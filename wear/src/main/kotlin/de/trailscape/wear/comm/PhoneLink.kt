@@ -79,17 +79,26 @@ object PhoneLink {
      * — Grundlage der stillen Verbindungs-Unterzeile auf dem Startbildschirm.
      */
     fun verbindungsFluss(context: Context): Flow<Boolean> = callbackFlow {
-        val client = Wearable.getCapabilityClient(context.applicationContext)
+        val app = context.applicationContext
+        val client = runCatching { Wearable.getCapabilityClient(app) }.getOrNull()
+        if (client == null) {
+            trySend(false)
+            close()
+            return@callbackFlow
+        }
         val zuhoerer = CapabilityClient.OnCapabilityChangedListener { info ->
             trySend(info.nodes.isNotEmpty())
         }
-        client.addListener(zuhoerer, FAEHIGKEIT_TELEFON)
+        val listenerAdded = runCatching {
+            client.addListener(zuhoerer, FAEHIGKEIT_TELEFON)
+            true
+        }.getOrDefault(false)
         // `addListener` meldet erst die NAECHSTE Aenderung, nicht den
         // aktuellen Stand — ohne diese Abfrage bliebe die Unterzeile bis zur
         // ersten Verbindungsaenderung leer, obwohl das Telefon laengst da ist.
         launch {
             val anfangsstand = try {
-                Wearable.getCapabilityClient(context.applicationContext)
+                client
                     .getCapability(FAEHIGKEIT_TELEFON, CapabilityClient.FILTER_REACHABLE)
                     .await()
                     .nodes
@@ -99,6 +108,10 @@ object PhoneLink {
             }
             trySend(anfangsstand)
         }
-        awaitClose { client.removeListener(zuhoerer, FAEHIGKEIT_TELEFON) }
+        awaitClose {
+            if (listenerAdded) {
+                runCatching { client.removeListener(zuhoerer, FAEHIGKEIT_TELEFON) }
+            }
+        }
     }.distinctUntilChanged()
 }

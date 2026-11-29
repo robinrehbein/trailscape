@@ -39,9 +39,6 @@ class WearListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         when (messageEvent.path) {
-            PFAD_SENSOR, PFAD_BEFEHL_AN_TELEFON -> WearBridge.merkeUhrNachricht()
-        }
-        when (messageEvent.path) {
             PFAD_SENSOR -> verarbeiteSensorBatch(messageEvent.data)
             PFAD_BEFEHL_AN_TELEFON -> verarbeiteBefehl(messageEvent.data)
         }
@@ -54,6 +51,7 @@ class WearListenerService : WearableListenerService() {
             DiagLog.shared.log(DiagEvent.WEAR_BAD_SENSOR_PACKET, error = e)
             return
         }
+        WearBridge.merkeUhrNachricht()
         batch.samples.forEach { RecordingRepository.offerWatchSample(it) }
     }
 
@@ -75,6 +73,7 @@ class WearListenerService : WearableListenerService() {
             DiagLog.shared.log(DiagEvent.WEAR_BAD_COMMAND, error = e)
             return
         }
+        WearBridge.merkeUhrNachricht()
         when (befehl.cmd) {
             Befehl.START -> RecordingRepository.start(applicationContext)
             Befehl.PAUSE -> RecordingRepository.pause()

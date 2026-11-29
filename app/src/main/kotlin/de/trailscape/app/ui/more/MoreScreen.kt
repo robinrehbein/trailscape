@@ -701,17 +701,27 @@ private fun SettingsPageContent(
             // fuers netzlose Fahren herunter, meinen aber Verschiedenes — die
             // beiden Abschnittstitel sagen den Unterschied.
             SettingsPage.OFFLINE -> {
+                var storageRefreshTick by remember { mutableIntStateOf(0) }
+                val handleOfflineChanged: () -> Unit = {
+                    storageRefreshTick++
+                    onOfflineChanged()
+                }
+                SettingsSection(label = stringResource(R.string.map_offline_storage_title)) {
+                    de.trailscape.app.ui.map.OfflineStorageSummaryCardContent(
+                        refreshKey = storageRefreshTick,
+                    )
+                }
                 SettingsSection(label = stringResource(R.string.more_offline_section_maps)) {
                     OfflineMapsCardContent(
                         onMessage = appViewModel::showMessage,
                         onOpenMap = { appViewModel.requestTab(AppTab.MAP) },
-                        onRegionsChanged = onOfflineChanged,
+                        onRegionsChanged = handleOfflineChanged,
                     )
                 }
                 SettingsSection(label = stringResource(R.string.more_offline_section_routing)) {
                     OfflineRoutingCardContent(
                         appViewModel = appViewModel,
-                        onSegmentsChanged = onOfflineChanged,
+                        onSegmentsChanged = handleOfflineChanged,
                     )
                 }
             }
