@@ -288,9 +288,11 @@ fun IndoorRideScreen(
 private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
     ui: IndoorRideUi,
     session: IndoorSessionState,
+    showWorld: Boolean,
     chromeHidden: Boolean,
     actions: HudActions,
 ) {
+    if (!showWorld || session.phase == IndoorPhase.PAUSED) return
     // Oben mittig: Zwift Level/XP/Drops-Leiste + Windschatten-Badge + XP/Ride-On/Level-Up-Banner
     Column(
         modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
@@ -630,7 +632,7 @@ private fun PortraitHud(
                     }
                 }
             }
-            ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
+            ZwiftHudOverlays(ui = ui, session = session, showWorld = showWorld, chromeHidden = chromeHidden, actions = actions)
             if (ui.start == null) {
                 val cardModifier = if (showWorld) {
                     // Mit Welt oben in der Mitte: frei von der Knopfspalte unten rechts.
@@ -768,7 +770,7 @@ private fun LandscapeHud(
                         }
                     }
                 }
-                ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
+                ZwiftHudOverlays(ui = ui, session = session, showWorld = showWorld, chromeHidden = chromeHidden, actions = actions)
                 if (ui.start == null) {
                     val dayEnd = ui.dayEnd
                     if (dayEnd != null) {
@@ -788,7 +790,7 @@ private fun LandscapeHud(
                         Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 340.dp)) {
                             DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                         }
-                        ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
+                        ZwiftHudOverlays(ui = ui, session = session, showWorld = showWorld, chromeHidden = chromeHidden, actions = actions)
                         if (ui.start == null) {
                             val dayEnd = ui.dayEnd
                             if (dayEnd != null) {
@@ -816,7 +818,7 @@ private fun LandscapeHud(
                                 }
                             }
                         }
-                        ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
+                        ZwiftHudOverlays(ui = ui, session = session, showWorld = showWorld, chromeHidden = chromeHidden, actions = actions)
                         if (ui.start == null) {
                             val dayEnd = ui.dayEnd
                             if (dayEnd != null) {
