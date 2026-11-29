@@ -2,8 +2,6 @@ package de.trailscape.app.indoor.godot
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.View
-import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,16 +11,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
 import de.trailscape.app.MainActivity
-import org.godotengine.godot.GodotFragment
 
 /**
- * Bettet das Godot-4-[GodotFragment] ueber eine [FragmentContainerView] direkt
- * in die Compose-Oberflaeche ein (hinter dem Zwift-HUD).
+ * Steuert die im [MainActivity]-Fenster liegende Godot-4-Ebene (`GodotFragment`)
+ * hinter dem Compose-HUD.
  *
- * Wenn keine [FragmentActivity] vorliegt (z. B. in Robolectric-Tests oder
+ * Wenn keine [MainActivity] vorliegt (z. B. in Robolectric-Tests oder
  * Vorschauen), wird sauber eine dunkle Platzhalterflaeche gezeichnet, ohne
  * native Bibliotheken anzufassen.
  */
@@ -39,7 +35,7 @@ internal fun GodotWorldSurface(
         return
     }
 
-    DisposableEffect(mainActivity) {
+    DisposableEffect(mainActivity, renderer) {
         mainActivity.showGodotWorld()
         onDispose {
             mainActivity.hideGodotWorld()
