@@ -274,4 +274,22 @@ class TrainingTextTest {
             en(UiText.Plural(R.plurals.training_prognosis_rides_body_used_count, 1)),
         )
     }
+
+    @Test
+    fun `Trainingslast- und eFTP-Texte stimmen auf Deutsch und Englisch`() {
+        assertEquals("Trainingslast & Form", XmlStrings.string(R.string.training_load_form_title, AppLanguage.DE))
+        assertEquals("Training load & form", XmlStrings.string(R.string.training_load_form_title, AppLanguage.EN))
+        assertEquals("eFTP übernehmen", XmlStrings.string(R.string.training_eftp_apply_action, AppLanguage.DE))
+        assertEquals("Apply eFTP", XmlStrings.string(R.string.training_eftp_apply_action, AppLanguage.EN))
+
+        val oneDe = de(UiText.Plural(R.plurals.training_eftp_source_count, 1, listOf(1, "13.06.")))
+        val manyEn = en(UiText.Plural(R.plurals.training_eftp_source_count, 3, listOf(3, "13 Jun")))
+        assertEquals("Aus 1 Tour (90 Tage) · 13.06.", oneDe)
+        assertEquals("From 3 rides (90 days) · 13 Jun", manyEn)
+
+        val appliedDe = de(UiText.Res(R.string.training_eftp_applied_status, listOf(285)))
+        val appliedEn = en(UiText.Res(R.string.training_eftp_applied_status, listOf(285)))
+        assertEquals("FTP im Profil auf 285 W aktualisiert.", appliedDe)
+        assertEquals("Profile FTP updated to 285 W.", appliedEn)
+    }
 }
