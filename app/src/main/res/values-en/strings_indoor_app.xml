@@ -258,6 +258,8 @@
     <string name="indoor_app_hud_gear_harder_cd">One gear harder</string>
     <string name="indoor_app_hud_camera_cd">Switch camera, currently %1$s</string>
     <string name="indoor_app_hud_atmosphere_cd">Switch atmosphere, currently %1$s</string>
+    <string name="indoor_app_hud_sound_on_cd">Mute sound</string>
+    <string name="indoor_app_hud_sound_off_cd">Unmute sound</string>
     <string name="indoor_app_hud_ghost_default">Companion</string>
     <string name="indoor_app_hud_ghost_ahead">%1$s · %2$s ahead</string>
     <string name="indoor_app_hud_ghost_behind">%1$s · %2$s behind</string>

@@ -825,6 +825,7 @@ private fun RideStage(vm: IndoorViewModel) {
         onFinish = vm::finishRide,
         onCameraChange = vm::setCamera,
         onCycleAtmosphere = vm::cycleAtmosphere,
+        onToggleSound = vm::toggleSound,
         onDemoPower = vm::setDemoPower,
         onDemoCadence = vm::setDemoCadence,
         onErgAdjust = vm::adjustErg,
