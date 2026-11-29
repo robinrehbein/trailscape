@@ -26,6 +26,9 @@ import org.godotengine.godot.GodotFragment
  * Vorschauen), wird sauber eine dunkle Platzhalterflaeche gezeichnet, ohne
  * native Bibliotheken anzufassen.
  */
+private const val GODOT_FRAGMENT_TAG = "trailscape_godot_singleton"
+private const val GODOT_CONTAINER_ID = 0x54534744 // "TSGD"
+
 @Composable
 internal fun GodotWorldSurface(
     renderer: GodotWorldRenderer,
@@ -33,23 +36,22 @@ internal fun GodotWorldSurface(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
-    val containerId = remember { View.generateViewId() }
-    val fragmentTag = remember(containerId) { "trailscape_godot_$containerId" }
 
     if (activity == null) {
         Box(modifier = modifier.fillMaxSize().background(Color(0xFF0E1726)))
         return
     }
 
-    DisposableEffect(activity, fragmentTag) {
+    DisposableEffect(activity) {
         onDispose {
             runCatching {
                 val fm = activity.supportFragmentManager
-                val existing = fm.findFragmentByTag(fragmentTag)
-                if (existing != null && !fm.isStateSaved) {
-                    fm.beginTransaction().remove(existing).commitAllowingStateLoss()
+                val existing = fm.findFragmentByTag(GODOT_FRAGMENT_TAG)
+                if (existing != null && !existing.isDetached && !fm.isStateSaved) {
+                    // Detach statt Remove: haelt die native Godot-4-Engine im Prozess am Leben
+                    // fuer spaetere Fahrten, ohne einen zweiten onInitNativeLayer-Absturz auszuloesen.
+                    fm.beginTransaction().detach(existing).commitAllowingStateLoss()
                 }
-                (activity as? MainActivity)?.attachGodot(null)
             }
         }
     }
@@ -58,18 +60,30 @@ internal fun GodotWorldSurface(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             FrameLayout(ctx).apply {
-                id = containerId
+                id = GODOT_CONTAINER_ID
                 post {
                     runCatching {
                         val fm = activity.supportFragmentManager
-                        if (fm.findFragmentByTag(fragmentTag) == null && !fm.isStateSaved) {
-                            val frag = GodotFragment()
-                            fm.beginTransaction()
-                                .replace(containerId, frag, fragmentTag)
-                                .commitAllowingStateLoss()
-                            fm.executePendingTransactions()
+                        if (!fm.isStateSaved) {
+                            val existing = fm.findFragmentByTag(GODOT_FRAGMENT_TAG) as? GodotFragment
+                            val frag = if (existing != null) {
+                                if (existing.isDetached) {
+                                    fm.beginTransaction().attach(existing).commitAllowingStateLoss()
+                                    fm.executePendingTransactions()
+                                }
+                                existing
+                            } else {
+                                GodotFragment().also { created ->
+                                    fm.beginTransaction()
+                                        .replace(GODOT_CONTAINER_ID, created, GODOT_FRAGMENT_TAG)
+                                        .commitAllowingStateLoss()
+                                    fm.executePendingTransactions()
+                                }
+                            }
                             (activity as? MainActivity)?.attachGodot(frag.godot)
                         }
+                    }.onFailure { err ->
+                        GodotWorldBridge.onFailure("INTERNAL", "Godot init failed: ${err.message ?: err.javaClass.simpleName}")
                     }
                 }
             }

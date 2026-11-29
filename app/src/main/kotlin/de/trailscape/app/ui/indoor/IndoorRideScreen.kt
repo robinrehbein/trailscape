@@ -360,18 +360,18 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
         }
     }
 
-    // Unten links: Power-Up-Slot & Ride-On 👍 (waehrend der Fahrt)
+    // Rechts mittig/unten: Power-Up-Slot & Ride-On 👍 (frei von Demo-Reglern links)
     if (!chromeHidden && ui.start == null && ui.progression != null) {
         ZwiftActionCluster(
             powerUp = ui.powerUp,
             onActivatePowerUp = actions.onActivatePowerUp,
             onRideOn = actions.onRideOn,
             rideOnActive = ui.rideOnActive,
-            modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 56.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 52.dp),
         )
     }
 
-    // Unten mittig: ERG-Intervallprofil oder Live-Leistungs-Zonenband
+    // Unten mittig: ERG-Intervallprofil oder Live-Leistungs-Zonenband (ohne Demo-Regler-Ueberlappung)
     val ergWkt = ui.ergWorkout
     val ergSt = session.erg
     if (ui.start == null) {
@@ -386,7 +386,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                     onSkipStep = actions.onSkipErgStep,
                     ergStar = ui.ergStar,
                 )
-            } else if (!chromeHidden && ui.powerHistoryW.size >= 4) {
+            } else if (!chromeHidden && ui.demoPowerW == null && ui.powerHistoryW.size >= 4) {
                 ZwiftPowerTimelineGraph(
                     powerHistoryW = ui.powerHistoryW,
                     hrHistoryBpm = ui.hrHistoryBpm,

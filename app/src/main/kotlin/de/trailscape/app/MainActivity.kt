@@ -34,8 +34,6 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     }
 
     override fun getCommandLine(): MutableList<String> = mutableListOf(
-        "--path",
-        "godot",
         "--rendering-driver",
         "opengl3",
     )

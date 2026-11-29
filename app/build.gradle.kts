@@ -204,6 +204,7 @@ android {
     // fuehrten auf einem franzoesischen Geraet zu Mischtexten in Systemdialogen.
     androidResources {
         localeFilters += setOf("de", "en")
+        ignoreAssetsPattern = "!.svn:!.git:!.gitignore:!.ds_store:!*.scc:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }
 
     compileOptions {
