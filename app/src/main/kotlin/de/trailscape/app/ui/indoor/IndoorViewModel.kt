@@ -34,6 +34,7 @@ import de.trailscape.app.indoor.indoorRideToRide
 import de.trailscape.app.indoor.problemOf
 import de.trailscape.app.indoor.technicalDetailOf
 import de.trailscape.app.indoor.godot.GodotWorldRenderer
+import de.trailscape.app.indoor.sound.*
 import de.trailscape.app.indoor.world.WorldLibrary
 import de.trailscape.app.indoor.worldRouteOf
 import de.trailscape.app.sensors.indoor.IndoorDeviceRef
@@ -205,6 +206,7 @@ class IndoorViewModel(
     var onPlanRoute: (RouteTarget) -> Unit = {},
     protocolStore: IndoorProtocolStore? = null,
     roomDeps: IndoorRoomDeps? = null,
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     private val scope: CoroutineScope = scope ?: viewModelScope
@@ -494,6 +496,9 @@ class IndoorViewModel(
     private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
     private var lastCountdownSec: Int = -1
     private var lastKnownLevel: Int = 1
+    private val soundEngineLazy = lazy { appContext?.let(::IndoorSoundEngine) }
+    private val soundEngine: IndoorSoundEngine? get() = soundEngineLazy.value
+    private var lastChimeSector: Int = 0
 
     private val _riderProgression = MutableStateFlow(de.trailscape.core.indoor.RiderProgression())
     val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
@@ -563,6 +568,8 @@ class IndoorViewModel(
         val minimapPoints: List<Pair<Float, Float>> = emptyList(),
         /** Aktive Atmosphaere-/Wetter-Voreinstellung in der 3D-Ansicht. */
         val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
+        /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
+        val soundEnabled: Boolean = true,
     )
 
     init {
@@ -2009,6 +2016,7 @@ class IndoorViewModel(
         ergStarTracker.reset()
         lastCountdownSec = -1
         lastKnownLevel = _riderProgression.value.level
+        lastChimeSector = 0
         atmosphereManualOverride = false
         rideStatic = RideStatic(
             routeName = routeName,
@@ -2030,6 +2038,7 @@ class IndoorViewModel(
             routeLengthM = route.lengthM,
             routeIsLoop = route.isLoop,
             minimapPoints = minimapPointsOf(route),
+            soundEnabled = soundEngine?.isEnabled() ?: true,
         )
         _stage.value = IndoorStage.RIDE
 
@@ -2184,6 +2193,7 @@ class IndoorViewModel(
         publishRide(runtime.state.value)
         rideCollectJob = scope.launch { runtime.state.collect { publishRide(it) } }
         runtime.start()
+        soundEngine?.resume()
         if (calibrationRequested) {
             // Abgleich: gleich los (keine Startpunkt-Karte) und in den Gang, der bei ~85 U/min moderate Leistung ergibt.
             val shift = indoorCatching(IndoorPart.CORE) { calibrationGearShift(rider) }.getOrDefault(0)
@@ -2193,6 +2203,7 @@ class IndoorViewModel(
     }
 
     private fun showStartProblem(problem: IndoorProblem) {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         val st = rideStatic ?: return
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
@@ -2212,6 +2223,7 @@ class IndoorViewModel(
             attribution = st.attribution,
             startProblem = problem,
             atmosphere = st.atmosphere,
+            soundEnabled = st.soundEnabled,
         )
     }
 
@@ -2330,6 +2342,28 @@ class IndoorViewModel(
         } else {
             emptyList()
         }
+        val startUi = startUiOf(rs, st)
+        if (sess != null) {
+            soundEngine?.update(
+                SoundTelemetry(
+                    speedMps = sess.speedMps,
+                    cadenceRpm = (sess.cadenceRpm ?: 0).toDouble(),
+                    surface = roadSurfaceSoundOf(sess.surface.name),
+                    paused = finishing || sess.phase == IndoorPhase.PAUSED || sess.phase == IndoorPhase.FINISHED || startUi != null,
+                ),
+            )
+            val sector = (sess.routeDistM / 2500.0).toInt()
+            if (startUi != null || sess.phase == IndoorPhase.READY) {
+                lastChimeSector = sector
+            } else if (sess.phase == IndoorPhase.RUNNING) {
+                if (sector > lastChimeSector) {
+                    lastChimeSector = sector
+                    soundEngine?.triggerArchChime()
+                } else if (sector < lastChimeSector) {
+                    lastChimeSector = sector
+                }
+            }
+        }
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
             session = rs.session,
@@ -2348,7 +2382,7 @@ class IndoorViewModel(
             attribution = st.attribution,
             runtimeProblem = rs.problem,
             ghostOutdoor = st.ghostOutdoor,
-            start = startUiOf(rs, st),
+            start = startUi,
             dayEnd = dayEndOf(rs, st),
             trail = trailLive,
             room = if (st.roomRide) roomController?.ride?.value else null,
@@ -2366,7 +2400,17 @@ class IndoorViewModel(
             rideOnActive = rideOnNow,
             ergStar = ergStarState,
             atmosphere = st.atmosphere,
+            soundEnabled = st.soundEnabled,
         )
+    }
+
+    private fun roadSurfaceSoundOf(surfaceName: String): RoadSurfaceSound {
+        val upper = surfaceName.uppercase()
+        return when {
+            "GRAVEL" in upper || "DIRT" in upper || "UNPAVED" in upper || "COMPACTED" in upper -> RoadSurfaceSound.GRAVEL
+            "COBBLE" in upper || "PAVING" in upper || "SETT" in upper -> RoadSurfaceSound.COBBLE
+            else -> RoadSurfaceSound.ASPHALT
+        }
     }
 
     /** Einheit und Strecke enden nicht gleichzeitig ([dayRideEnd]); `null` = nichts anzubieten. */
@@ -2476,10 +2520,21 @@ class IndoorViewModel(
 
     fun pauseRide() {
         activeRuntime?.pause()
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
     }
 
     fun resumeRide() {
         activeRuntime?.resume()
+        if (soundEngineLazy.isInitialized()) soundEngine?.resume()
+    }
+
+    /** Schaltet die prozedurale Fahrgeraeusch-Synthese um. */
+    fun toggleSound() {
+        val st = rideStatic ?: return
+        val next = !(soundEngine?.isEnabled() ?: st.soundEnabled)
+        soundEngine?.setEnabled(next)
+        rideStatic = st.copy(soundEnabled = next)
+        republishRide()
     }
 
     fun dismissNotice() {
@@ -2587,10 +2642,12 @@ class IndoorViewModel(
     fun onAppBackground() {
         activeRuntime?.onAppBackground()
         activePreview?.onAppBackground()
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
     }
 
     fun onAppForeground() {
         activeRuntime?.onAppForeground()
+        if (activeRuntime != null && soundEngineLazy.isInitialized()) soundEngine?.resume()
     }
 
     /**
@@ -2598,6 +2655,7 @@ class IndoorViewModel(
      * Auswertung. Ohne laufende Fahrt (Start scheiterte) zurueck zu „Welt laden".
      */
     fun finishRide() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         val runtime = activeRuntime
         if (runtime == null) {
             calibrationRequested = false
@@ -2616,6 +2674,7 @@ class IndoorViewModel(
             rideCollectJob?.cancel()
             rideCollectJob = null
             publishRide(runtime.state.value)
+            if (soundEngineLazy.isInitialized()) soundEngine?.pause()
             destroyRenderer()
             _summary.value = summaryOf(record, runtime.state.value)
             activeRuntime = null
@@ -2800,6 +2859,7 @@ class IndoorViewModel(
 
     /** Gibt eine Fahrt frei, die nie einen Sitzungszustand lieferte, und kehrt zu „Welt laden" zurueck. */
     private fun abortRideStart() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         feelController.endRide()
         feelController.endCalibration()
         calibrationRequested = false
@@ -2827,6 +2887,7 @@ class IndoorViewModel(
 
     /** Gibt alles frei; eine laufende Fahrt wird ohne Aufzeichnung verworfen. */
     fun release() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.release()
         // Der Raum endet mit dem Ablauf: Platz freigeben, Verbindung schliessen.
         roomController?.close()
         feelController.endRide()
@@ -2959,6 +3020,7 @@ class IndoorViewModel(
     }
 
     override fun onCleared() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.release()
         release()
         super.onCleared()
     }
@@ -3080,6 +3142,7 @@ class IndoorViewModel(
                         http = { AppServices.httpClient },
                         syncConfig = { de.trailscape.core.getSyncConfig(AppServices.keyValueStore) },
                     ),
+                    appContext = app,
                 ) as T
             }
         }

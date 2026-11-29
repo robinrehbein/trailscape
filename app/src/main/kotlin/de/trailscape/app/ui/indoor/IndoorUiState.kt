@@ -503,6 +503,8 @@ data class IndoorRideUi(
     val ergStar: de.trailscape.core.indoor.ErgStarState = de.trailscape.core.indoor.ErgStarState(),
     /** Aktive Atmosphaere-/Wetter-Voreinstellung in der 3D-Ansicht. */
     val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
+    /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
+    val soundEnabled: Boolean = true,
 )
 
 // ---------------------------------------------------------------------------
