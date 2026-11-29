@@ -346,7 +346,8 @@ internal class TreeInstancer(
         val materialsGlb = loadedLibrary.materialsGlb
         try {
             // Eigener Lader: der gemeinsame fuehrt gerade vielleicht eine Kachel (asynchron, eine Ladung zugleich).
-            val asset = core.assetLoader.createAsset(LoadedAsset.direct(materialsGlb)) ?: throw IllegalStateException("gltfio las die Material-GLB nicht")
+            val materialBuf = LoadedAsset.direct(materialsGlb).also { GlbPatch.neutralizeSpecular(it) }
+            val asset = core.assetLoader.createAsset(materialBuf) ?: throw IllegalStateException("gltfio las die Material-GLB nicht")
             val loaded = LoadedAsset(core, asset)
             materials = loaded
             val loader = ResourceLoader(core.engine)

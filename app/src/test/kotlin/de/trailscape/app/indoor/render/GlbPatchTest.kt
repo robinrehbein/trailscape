@@ -46,4 +46,22 @@ class GlbPatchTest {
         junk.putInt(0, 0x46546C67).putInt(12, 1_000_000).putInt(16, 0x4E4F534A)
         assertEquals(0, GlbPatch.neutralizeSpecular(junk))
     }
+
+    @Test
+    fun `alle gltfio createAsset-Aufrufer entschaerfen KHR_materials_specular`() {
+        val dir = listOf(
+            java.io.File("src/main/kotlin/de/trailscape/app/indoor/render"),
+            java.io.File("app/src/main/kotlin/de/trailscape/app/indoor/render"),
+        ).firstOrNull { it.isDirectory }
+            ?: error("Render-Quellverzeichnis nicht gefunden")
+        val callers = dir.listFiles { f -> f.isFile && f.extension == "kt" }.orEmpty()
+            .filter { it.readText().contains(".createAsset(") }
+        assertTrue("Mindestens ein createAsset-Aufrufer erwartet", callers.isNotEmpty())
+        for (file in callers) {
+            assertTrue(
+                "${file.name} ruft createAsset() ohne GlbPatch.neutralizeSpecular() auf (Issue #106/#154)",
+                file.readText().contains("GlbPatch.neutralizeSpecular("),
+            )
+        }
+    }
 }
