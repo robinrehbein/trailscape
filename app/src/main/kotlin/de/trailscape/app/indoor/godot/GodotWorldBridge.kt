@@ -3,6 +3,7 @@ package de.trailscape.app.indoor.godot
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.garage.RiderLook
 import de.trailscape.core.indoor.world.CameraMode
@@ -156,31 +157,52 @@ internal object GodotWorldBridge {
 
     fun enqueueAvatar(avatar: RiderAvatar) {
         val map = RiderLook.zoneColors(avatar).entries.associate { (zone, srgb) -> zone.materialName to srgb }
-        enqueueAvatar(map)
+        commands.add(encodeAvatarCommand(map, avatar))
     }
 
     fun enqueueAvatar(zoneColorsSrgb: Map<String, Int>) {
-        commands.add(
-            buildJsonObject {
-                put("type", "AVATAR")
-                put(
-                    "colors",
-                    buildJsonObject {
-                        for ((matName, srgb) in zoneColorsSrgb) {
-                            put(
-                                matName,
-                                buildJsonArray {
-                                    add(((srgb shr 16) and 0xFF) / 255.0)
-                                    add(((srgb shr 8) and 0xFF) / 255.0)
-                                    add((srgb and 0xFF) / 255.0)
-                                },
-                            )
-                        }
-                    },
-                )
-            }.toString(),
-        )
+        commands.add(encodeAvatarCommand(zoneColorsSrgb, avatar = null))
     }
+
+    private fun encodeAvatarCommand(zoneColorsSrgb: Map<String, Int>, avatar: RiderAvatar?): String = buildJsonObject {
+        put("type", "AVATAR")
+        put(
+            "colors",
+            buildJsonObject {
+                for ((matName, srgb) in zoneColorsSrgb) {
+                    put(
+                        matName,
+                        buildJsonArray {
+                            add(((srgb shr 16) and 0xFF) / 255.0)
+                            add(((srgb shr 8) and 0xFF) / 255.0)
+                            add((srgb and 0xFF) / 255.0)
+                        },
+                    )
+                }
+            },
+        )
+        if (avatar != null) {
+            put("bikeModelId", avatar.bikeModelId)
+            put("framePattern", avatar.framePattern.id)
+            put("framePatternType", avatar.framePattern.shaderPatternType)
+            put("frameAccentHex", RiderAvatar.hex(avatar.frameAccent))
+            put("frameTertiaryHex", RiderAvatar.hex(GarageCatalog.frameTertiaryHex(avatar)))
+            put("helmetModelId", avatar.helmetModelId)
+            put("helmetStyle", avatar.helmetStyle.id)
+            put("jerseyModelId", avatar.jerseyModelId)
+            put("jerseyPattern", avatar.pattern.id)
+            put("jerseyPatternType", avatar.pattern.shaderPatternType)
+            put("jerseyAccentHex", RiderAvatar.hex(avatar.jerseyAccent))
+            put("jerseyTertiaryHex", RiderAvatar.hex(GarageCatalog.jerseyTertiaryHex(avatar)))
+            put("wheelStyle", avatar.wheelStyle.id)
+            put(
+                "accessories",
+                buildJsonArray {
+                    avatar.accessories.sortedBy { it.ordinal }.forEach { add(it.id) }
+                },
+            )
+        }
+    }.toString()
 
     fun pushState(state: WorldState) {
         latestStateJson.set(encodeWorldState(state))
