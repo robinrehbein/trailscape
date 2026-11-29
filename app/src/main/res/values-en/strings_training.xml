@@ -231,4 +231,13 @@
     <string name="training_vitals_vo2_body">Your maximum oxygen uptake at full effort, estimated from rides with heart rate and elevation — so a range, not a measurement.</string>
     <string name="training_vitals_vo2_unavailable">Can’t be estimated yet.</string>
     <string name="training_vitals_done_action">Got it</string>
+    <!-- Training calendar & yearly recap -->
+    <string name="training_calendar_title">Training calendar</string>
+    <string name="training_calendar_summary">%1$d rides · %2$d km this month</string>
+    <string name="training_recap_title">Year in sport %1$d</string>
+    <string name="training_recap_distance">Distance</string>
+    <string name="training_recap_ascent">Elevation</string>
+    <string name="training_recap_time">Moving time</string>
+    <string name="training_recap_rides">Rides</string>
+    <string name="training_recap_split">%1$d outdoor · %2$d indoor · %3$d active days</string>
 </resources>

@@ -1,0 +1,207 @@
+package de.trailscape.app.indoor.godot
+
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import de.trailscape.core.indoor.world.CameraMode
+import de.trailscape.core.indoor.world.RenderDeviceInfo
+import de.trailscape.core.indoor.world.RenderFailure
+import de.trailscape.core.indoor.world.RenderStats
+import de.trailscape.core.indoor.world.SkySetting
+import de.trailscape.core.indoor.world.WorldRendererListener
+import de.trailscape.core.indoor.world.WorldState
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * Thread-sichere Bruecke zwischen `GodotWorldRenderer` (Kotlin/Compose) und
+ * `TrailscapeGodotPlugin` (Godot 4 GDScript-Thread).
+ *
+ * GDScript pollt Befehle (`pollCommandJson`) und Fahrzustand (`pollStateJson`)
+ * im 60-Hz-`_process`-Takt — dadurch gibt es keinerlei JNI-Thread-Konflikte.
+ */
+internal object GodotWorldBridge {
+    private val commands = ConcurrentLinkedQueue<String>()
+    private val latestStateJson = AtomicReference("")
+    private val listenerRef = AtomicReference<WorldRendererListener?>(null)
+    private val gpuAdapter = AtomicReference("Godot 4 GLES3")
+    private val mainHandler: Handler? by lazy {
+        runCatching { Looper.getMainLooper()?.let(::Handler) }.getOrNull()
+    }
+
+    fun setListener(listener: WorldRendererListener?) {
+        listenerRef.set(listener)
+    }
+
+    fun clear() {
+        commands.clear()
+        latestStateJson.set("")
+    }
+
+    fun enqueueLoadWorld(worldDir: File) {
+        commands.add(
+            buildJsonObject {
+                put("type", "LOAD_WORLD")
+                put("dir", worldDir.absolutePath)
+            }.toString(),
+        )
+    }
+
+    fun enqueueLoadTestScene() {
+        commands.add(buildJsonObject { put("type", "LOAD_TEST_SCENE") }.toString())
+    }
+
+    fun enqueueCamera(mode: CameraMode) {
+        commands.add(
+            buildJsonObject {
+                put("type", "CAMERA")
+                put("mode", mode.name)
+            }.toString(),
+        )
+    }
+
+    fun enqueueSky(sky: SkySetting) {
+        commands.add(
+            buildJsonObject {
+                put("type", "SKY")
+                put("hour", sky.hourOfDay)
+                put("haze", sky.haze)
+            }.toString(),
+        )
+    }
+
+    fun enqueueConfetti() {
+        commands.add(buildJsonObject { put("type", "CONFETTI") }.toString())
+    }
+
+    fun enqueueRideOn() {
+        commands.add(buildJsonObject { put("type", "RIDE_ON") }.toString())
+    }
+
+    fun enqueueTronMode(enabled: Boolean, accentHex: Long = 0xFF00F0FFL) {
+        commands.add(
+            buildJsonObject {
+                put("type", "TRON")
+                put("enabled", enabled)
+                put("accent", accentHex)
+            }.toString(),
+        )
+    }
+
+    fun enqueueWeather(rain: Boolean, gravel: Boolean) {
+        commands.add(
+            buildJsonObject {
+                put("type", "WEATHER")
+                put("rain", rain)
+                put("gravel", gravel)
+            }.toString(),
+        )
+    }
+
+    fun pushState(state: WorldState) {
+        latestStateJson.set(encodeWorldState(state))
+    }
+
+    fun pollCommandJson(): String = commands.poll() ?: ""
+
+    fun pollStateJson(): String = latestStateJson.get()
+
+    fun onEngineReady(adapter: String) {
+        if (adapter.isNotBlank()) gpuAdapter.set(adapter)
+    }
+
+    fun onWorldReady() {
+        val info = RenderDeviceInfo(
+            deviceModel = Build.MODEL ?: "",
+            androidVersion = Build.VERSION.RELEASE ?: "",
+            backend = "Godot 4.4 (GLES3)",
+            glVendor = "Godot Engine",
+            glRenderer = gpuAdapter.get(),
+            glVersion = "OpenGL ES 3.0",
+            filamentVersion = "Godot 4.4.1",
+        )
+        postMain { it.onReady(info) }
+    }
+
+    fun onFailure(kind: String, detail: String) {
+        val failure = runCatching { RenderFailure.valueOf(kind) }.getOrDefault(RenderFailure.INTERNAL)
+        postMain { it.onFailure(failure, detail) }
+    }
+
+    fun onStats(fps: Double, loadedTiles: Int) {
+        val frameMs = if (fps > 1.0) 1000.0 / fps else 0.0
+        val stats = RenderStats(
+            fps = fps,
+            frameMsP95 = frameMs,
+            resolutionScale = 1.0,
+            loadedTiles = loadedTiles,
+            pendingTiles = 0,
+            textureBytes = 0L,
+            triangles = 0,
+        )
+        postMain { it.onStats(stats) }
+    }
+
+    private fun postMain(block: (WorldRendererListener) -> Unit) {
+        val h = mainHandler
+        if (h != null) {
+            h.post { listenerRef.get()?.let { l -> runCatching { block(l) } } }
+        } else {
+            listenerRef.get()?.let { l -> runCatching { block(l) } }
+        }
+    }
+
+    /** Reine JSON-Serialisierung fuer [WorldState] (auch im JVM-Unit-Test pruefbar). */
+    internal fun encodeWorldState(state: WorldState): String = buildJsonObject {
+        put("timeMs", state.timeMs)
+        put("paused", state.paused)
+        put(
+            "rider",
+            buildJsonObject {
+                put("distM", state.rider.distM)
+                put("speedMps", state.rider.speedMps)
+                put("cadenceRpm", state.rider.cadenceRpm)
+            },
+        )
+        state.ghost?.let { g ->
+            put(
+                "ghost",
+                buildJsonObject {
+                    put("distM", g.distM)
+                    put("speedMps", g.speedMps)
+                    put("cadenceRpm", g.cadenceRpm)
+                },
+            )
+        }
+        state.pacer?.let { p ->
+            put(
+                "pacer",
+                buildJsonObject {
+                    put("distM", p.distM)
+                    put("speedMps", p.speedMps)
+                    put("cadenceRpm", p.cadenceRpm)
+                    put("color", p.badgeColorHex)
+                },
+            )
+        }
+        if (state.packRiders.isNotEmpty()) {
+            put(
+                "pack",
+                buildJsonArray {
+                    for (b in state.packRiders) {
+                        add(
+                            buildJsonObject {
+                                put("distM", b.distM)
+                                put("speedMps", b.speedMps)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }.toString()
+}

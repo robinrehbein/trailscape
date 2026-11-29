@@ -28,7 +28,12 @@ import de.trailscape.core.indoor.world.RenderStats
 import de.trailscape.core.indoor.world.WorldRenderer
 import de.trailscape.core.indoor.world.WorldRendererListener
 import de.trailscape.core.indoor.world.WorldState
+import de.trailscape.core.indoor.PowerUpModifiers
+import de.trailscape.core.indoor.applyDraftFactor
+import de.trailscape.core.indoor.applyPowerUpModifiers
 import de.trailscape.core.indoor.moveStartTo
+import de.trailscape.core.indoor.skipCurrentErgStep
+import de.trailscape.core.indoor.world.PacerWorldActor
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineDispatcher
@@ -354,6 +359,24 @@ class IndoorRideRuntime(
     /** ERG-Ziel dauerhaft um [deltaPct] Prozentpunkte verschieben. */
     fun adjustErg(deltaPct: Int) = enqueue(replayBeforeStart = true) { it.adjustErg(deltaPct) }
 
+    /** Ueberspringt im ERG-Modus sofort den laufenden Intervall-Abschnitt. */
+    fun skipErgStep() = enqueue { it.skipCurrentErgStep() }
+
+    @Volatile private var latestPacerActor: PacerWorldActor? = null
+    @Volatile private var latestPackActors: List<PacerWorldActor> = emptyList()
+
+    /** Setzt den wirksamen Windschatten-Faktor (`0.70..1.0`) fuer die Fahrphysik. */
+    fun setDraftFactor(factor: Double) = enqueue { it.applyDraftFactor(factor) }
+
+    /** Setzt aktive Power-Up-Physikmodifikatoren (Federgewicht, Aero, Amboss, Draft). */
+    fun setPowerUpModifiers(modifiers: PowerUpModifiers) = enqueue { it.applyPowerUpModifiers(modifiers) }
+
+    /** Aktualisiert 3D-Positionen von Tempomacher & Peloton fuer die Darstellung. */
+    fun setPacerActors(pacer: PacerWorldActor?, pack: List<PacerWorldActor>) {
+        latestPacerActor = pacer
+        latestPackActors = pack
+    }
+
     /** Reglerstand des Demo-Trainers. Ohne Demo-Trainer ohne Wirkung. */
     fun setDemoInput(powerW: Int, cadenceRpm: Int) {
         val demo = demoTrainer ?: return
@@ -568,6 +591,8 @@ class IndoorRideRuntime(
             rider = ActorState(distM = s.distM, speedMps = s.speedMps, cadenceRpm = cadence),
             ghost = ghost,
             paused = paused,
+            pacer = latestPacerActor,
+            packRiders = latestPackActors,
         )
     }
 

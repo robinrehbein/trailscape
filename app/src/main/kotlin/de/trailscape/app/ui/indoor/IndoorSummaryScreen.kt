@@ -60,6 +60,7 @@ fun IndoorSummaryScreen(
     onDiscard: () -> Unit,
     onDone: () -> Unit,
     onOpenTour: (() -> Unit)? = null,
+    onApplyFtp: ((Int) -> Unit)? = null,
 ) {
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val saved = ui.savedRideId != null
@@ -144,6 +145,9 @@ fun IndoorSummaryScreen(
         }
 
         SummaryFacts(ui)
+        ui.lootSummary?.let { loot ->
+            de.trailscape.app.ui.components.PostRideLootCard(loot = loot)
+        }
         if (ui.challengeOpponent != null) {
             // Gegen eine geteilte Herausforderung: „x s vor/hinter <Name>" (docs/herausforderung.md).
             ChallengeResultCard(opponent = ui.challengeOpponent, gapS = ui.ghostGapS)
@@ -163,6 +167,29 @@ fun IndoorSummaryScreen(
             )
         }
         IndoorTrailClimbs(ui.climbs)
+        ui.ftpTestResult?.let { ftp ->
+            var applied by rememberSaveable(ftp.estimatedFtpW) { mutableStateOf(false) }
+            NoticeBox(
+                icon = Icons.Filled.CheckCircle,
+                color = LocalSignalColors.current.good,
+                title = stringResource(R.string.indoor_app_ftp_result_title, ftp.estimatedFtpW),
+                text = "Best 1 min: ${ftp.peakWindowPowerW} W · 75 % = ${ftp.estimatedFtpW} W",
+                action = if (onApplyFtp != null && !applied) {
+                    {
+                        TextButton(
+                            onClick = {
+                                onApplyFtp(ftp.estimatedFtpW)
+                                applied = true
+                            },
+                        ) {
+                            Text(stringResource(R.string.indoor_app_ftp_result_apply))
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     if (confirmDiscard) {

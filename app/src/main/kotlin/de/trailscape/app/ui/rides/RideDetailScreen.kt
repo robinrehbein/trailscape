@@ -532,6 +532,48 @@ internal fun RideDetailScreen(
                 }
 
                 if (allValues) {
+                    if (!ride.planned) {
+                        val ctx = LocalContext.current
+                        val gearStore = remember(ctx) { de.trailscape.app.data.GearAndNotesStore(ctx) }
+                        var rideMeta by remember(ride.id) { mutableStateOf(gearStore.loadRideMeta(ride.id)) }
+                        val bikes = remember(ctx) { gearStore.loadBikes() }
+                        val trainingProfile = insights.profile
+                        val ftpW = insights.eftp.watts.takeIf { it > 40.0 } ?: 220.0
+                        val maxHr = trainingProfile.hrMaxOverride?.roundToInt() ?: (208 - (0.7 * trainingProfile.ageYears)).roundToInt()
+                        val pZones = remember(ride.id, ftpW) {
+                            de.trailscape.core.RideZoneSummary.powerZones(ride.points, ftpW)
+                        }
+                        val hZones = remember(ride.id, maxHr) {
+                            de.trailscape.core.RideZoneSummary.hrZones(ride.points, maxHr)
+                        }
+                        val pCurve = remember(ride.id, trainingProfile.weightKg) {
+                            de.trailscape.core.PowerCurve.forRide(ride.points, riderMassKg = trainingProfile.weightKg, rideId = ride.id)
+                        }
+                        val rideLoot = remember(ride.id) {
+                            val prog = de.trailscape.app.data.GameMetaStore(ctx).loadProgression()
+                            de.trailscape.core.GameQuestsAndShop.computeRideLoot(
+                                distanceKm = ride.stats.distanceKm,
+                                ascentM = ride.stats.ascentM,
+                                newTilesCount = 0,
+                                before = prog,
+                            )
+                        }
+                        de.trailscape.app.ui.components.PostRideLootCard(loot = rideLoot)
+                        RideZonesAndPowerCard(
+                            powerZones = pZones,
+                            hrZones = hZones,
+                            powerCurve = pCurve,
+                            newPrDurations = emptySet(),
+                        )
+                        RideNotesAndRpeCard(
+                            meta = rideMeta,
+                            bikes = bikes,
+                            onMetaChange = { updated ->
+                                rideMeta = updated
+                                gearStore.saveRideMeta(ride.id, updated)
+                            },
+                        )
+                    }
                     AllValues(
                         ride = ride,
                         load = load,

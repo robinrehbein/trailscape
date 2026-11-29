@@ -287,4 +287,14 @@
     <string name="rides_route_effort_this">%1$s · this ride</string>
     <string name="rides_route_effort_open_cd">Open ride</string>
     <string name="rides_route_caption">Compares whole rides on (nearly) the same route by moving time – stops at traffic lights don’t count.</string>
+    <!-- Zones, power curve, RPE & notes -->
+    <string name="rides_zones_power_title">Time in power zones</string>
+    <string name="rides_zones_hr_title">Time in heart rate zones</string>
+    <string name="rides_power_curve_title">Power curve (best efforts)</string>
+    <string name="rides_meta_title">Perceived effort, bike &amp; notes</string>
+    <string name="rides_meta_rpe_value">Perceived effort: %1$d / 10</string>
+    <string name="rides_meta_rpe_unset">Perceived effort not logged yet</string>
+    <string name="rides_meta_bike_label">Bike</string>
+    <string name="rides_meta_notes_label">Ride notes</string>
+    <string name="rides_meta_notes_placeholder">How did the legs feel?</string>
 </resources>

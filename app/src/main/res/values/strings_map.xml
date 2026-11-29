@@ -475,4 +475,5 @@
     <string name="map_highlight_challenge_long_ride">Monats-Challenge geschafft: Tour über %1$s&#160;km</string>
     <!-- %1$s = Name der Stufe, z. B. „1000 km gesamt" -->
     <string name="map_highlight_milestone">Meilenstein erreicht: %1$s</string>
+    <string name="map_outdoor_climb_boss">BOSS-ANSTIEG</string>
 </resources>
