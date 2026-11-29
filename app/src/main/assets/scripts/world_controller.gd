@@ -126,6 +126,10 @@ var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
 var garage_mode: bool = false
 var garage_orbit_deg: float = 28.0
 var garage_target_orbit_deg: float = 28.0
+var garage_offset_x: float = 0.0
+var garage_target_offset_x: float = 0.0
+var garage_offset_y: float = 0.0
+var garage_target_offset_y: float = 0.0
 var garage_dark_theme: bool = false
 var garage_snapped: bool = true
 var garage_frames_rendered: int = 0
@@ -294,11 +298,23 @@ func _poll_commands() -> void:
 			"UNLOAD_WORLD":
 				_unload_world()
 			"GARAGE_MODE":
-				var enabled := bool(parsed.get("enabled", false))
-				var orbit_deg := float(parsed.get("orbitDeg", 28.0))
-				var dark_theme := bool(parsed.get("darkTheme", false))
+				var enabled: bool = bool(parsed.get("enabled", false))
+				var orbit_deg: float = float(parsed.get("orbitDeg", 28.0))
+				var dark_theme: bool = bool(parsed.get("darkTheme", false))
+				var raw_ox: Variant = parsed.get("offsetX", 0.0)
+				var raw_oy: Variant = parsed.get("offsetY", 0.0)
+				var offset_x: float = float(raw_ox) if (raw_ox is float or raw_ox is int) else 0.0
+				var offset_y: float = float(raw_oy) if (raw_oy is float or raw_oy is int) else 0.0
+				if is_nan(offset_x) or is_inf(offset_x):
+					offset_x = 0.0
+				if is_nan(offset_y) or is_inf(offset_y):
+					offset_y = 0.0
+				offset_x = clampf(offset_x, -0.45, 0.45)
+				offset_y = clampf(offset_y, -0.45, 0.45)
 				if enabled:
 					garage_target_orbit_deg = orbit_deg
+					garage_target_offset_x = offset_x
+					garage_target_offset_y = offset_y
 					if not garage_mode:
 						garage_dark_theme = dark_theme
 						_enter_garage_mode()
@@ -4196,6 +4212,8 @@ func _enter_garage_mode() -> void:
 	garage_frames_rendered = 0
 	garage_ready_notified = false
 	garage_orbit_deg = garage_target_orbit_deg
+	garage_offset_x = garage_target_offset_x
+	garage_offset_y = garage_target_offset_y
 
 	if get_viewport() != null:
 		get_viewport().scaling_3d_scale = 1.0
@@ -4273,33 +4291,47 @@ func _update_garage_camera(delta: float, snap: bool) -> void:
 		return
 	if snap:
 		garage_orbit_deg = garage_target_orbit_deg
+		garage_offset_x = garage_target_offset_x
+		garage_offset_y = garage_target_offset_y
 	else:
-		var diff := wrapf(garage_target_orbit_deg - garage_orbit_deg, -180.0, 180.0)
-		garage_orbit_deg += diff * clampf(1.0 - exp(-delta / 0.07), 0.0, 1.0)
+		var smooth: float = clampf(1.0 - exp(-delta / 0.07), 0.0, 1.0)
+		var diff: float = wrapf(garage_target_orbit_deg - garage_orbit_deg, -180.0, 180.0)
+		garage_orbit_deg += diff * smooth
+		garage_offset_x += (garage_target_offset_x - garage_offset_x) * smooth
+		garage_offset_y += (garage_target_offset_y - garage_offset_y) * smooth
 
-	var aspect := 1.0
+	var aspect: float = 1.0
 	if get_viewport() != null:
-		var vp_size := get_viewport().get_visible_rect().size
+		var vp_size: Vector2 = get_viewport().get_visible_rect().size
 		if vp_size.x > 0.0 and vp_size.y > 0.0:
 			aspect = clampf(vp_size.x / vp_size.y, 0.35, 2.5)
 
-	var fov_deg := 42.0
-	var half_tan_v := tan(deg_to_rad(fov_deg * 0.5))
-	var dist_v := (1.85 * 0.5) / half_tan_v * 1.28
-	var dist_h := (2.30 * 0.5) / (half_tan_v * aspect) * 1.12
-	var dist := clampf(maxf(dist_v, dist_h), 3.0, 7.2)
+	var fov_deg: float = 42.0
+	var half_tan_v: float = tan(deg_to_rad(fov_deg * 0.5))
+	var pane_frac_x: float = clampf(1.0 - absf(garage_offset_x) * 1.6, 0.44, 1.0)
+	var pane_frac_y: float = clampf(1.0 - absf(garage_offset_y) * 2.4, 0.34, 1.0)
+	var inline_margin: float = 1.48 if (absf(garage_offset_x) > 0.05 or absf(garage_offset_y) > 0.05) else 1.28
+	var dist_v: float = (1.85 * 0.5) / (half_tan_v * pane_frac_y) * inline_margin
+	var dist_h: float = (2.30 * 0.5) / (half_tan_v * aspect * pane_frac_x) * 1.12
+	var dist: float = clampf(maxf(dist_v, dist_h), 3.0, 9.2)
 
-	var yaw_rad := deg_to_rad(garage_orbit_deg)
-	var pitch_rad := deg_to_rad(14.0)
-	var horiz := dist * cos(pitch_rad)
-	var target := Vector3(0.0, 0.82, 0.02)
-	var eye := target + Vector3(-horiz * cos(yaw_rad), dist * sin(pitch_rad), horiz * sin(yaw_rad))
+	var yaw_rad: float = deg_to_rad(garage_orbit_deg)
+	var pitch_rad: float = deg_to_rad(14.0)
+	var horiz: float = dist * cos(pitch_rad)
+	var base_target: Vector3 = Vector3(0.0, 0.82, 0.02)
+	var offset_vec: Vector3 = Vector3(-horiz * cos(yaw_rad), dist * sin(pitch_rad), horiz * sin(yaw_rad))
+	var cam_forward: Vector3 = (-offset_vec).normalized()
+	var cam_right: Vector3 = cam_forward.cross(Vector3.UP).normalized()
+	if cam_right.length_squared() < 0.0001:
+		cam_right = Vector3.RIGHT
+	var cam_target: Vector3 = base_target - (cam_right * garage_offset_x * dist * 0.95) - (Vector3.UP * garage_offset_y * dist * 0.65)
+	var eye: Vector3 = cam_target + offset_vec
 
 	camera.fov = fov_deg
 	camera.near = 0.1
 	camera.far = 60.0
 	camera.position = eye
-	camera.look_at(target, Vector3.UP)
+	camera.look_at(cam_target, Vector3.UP)
 
 func _exit_garage_mode() -> void:
 	if not garage_mode:
@@ -4307,6 +4339,10 @@ func _exit_garage_mode() -> void:
 	garage_mode = false
 	garage_frames_rendered = 0
 	garage_ready_notified = false
+	garage_offset_x = 0.0
+	garage_target_offset_x = 0.0
+	garage_offset_y = 0.0
+	garage_target_offset_y = 0.0
 
 	if garage_studio_root != null and is_instance_valid(garage_studio_root):
 		garage_studio_root.visible = false
