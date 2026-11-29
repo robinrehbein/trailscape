@@ -28,8 +28,15 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     private var godotInstance: org.godotengine.godot.Godot? = null
     private var godotHostContainer: android.widget.FrameLayout? = null
     private var godotFragmentRef: org.godotengine.godot.GodotFragment? = null
+    private var isGodotGarageMode: Boolean = false
     internal var isGodotVisible by androidx.compose.runtime.mutableStateOf(false)
         private set
+
+    override fun setRequestedOrientation(requestedOrientation: Int) {
+        // Im Garagen-Studio-Modus darf Godot nicht beim ersten Start ins Querformat zwingen.
+        if (isGodotGarageMode) return
+        super.setRequestedOrientation(requestedOrientation)
+    }
 
     override fun getActivity(): android.app.Activity = this
 
@@ -49,7 +56,8 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
      * Compose-HUD. Da die `GLSurfaceView` nie aus dem Fenster entfernt wird,
      * startet sie bei Fahrt #2, #3 ... sofort wieder ohne schwarzes Bild.
      */
-    internal fun showGodotWorld() {
+    internal fun showGodotWorld(garageMode: Boolean = false) {
+        isGodotGarageMode = garageMode
         val container = godotHostContainer ?: return
         container.visibility = android.view.View.VISIBLE
         isGodotVisible = true
@@ -91,6 +99,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
 
     internal fun hideGodotWorld() {
         isGodotVisible = false
+        isGodotGarageMode = false
         findGodotFragment()?.let { frag ->
             runCatching { frag.godot?.onPause(frag) }
         }
