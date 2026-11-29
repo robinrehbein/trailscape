@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalCoreTexts
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.TagPill
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalSignalColors
@@ -39,7 +39,7 @@ fun FitnessCard(assessment: FitnessAssessment) {
     val formats = LocalAppFormats.current
     val levelColor = LocalSignalColors.current.accentGreen
 
-    Card {
+    AtlasCard {
         Column(modifier = Modifier.padding(CardPadding)) {
             Text(stringResource(R.string.training_fitness_title), style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(12.dp))

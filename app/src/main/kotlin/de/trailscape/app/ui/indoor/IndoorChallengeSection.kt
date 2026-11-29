@@ -82,35 +82,50 @@ fun IndoorChallengeSection(
     }
     var askDelete by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Keine Ueberschrift: Das Segment darueber heisst schon „Herausforderungen".
+    // Keine Ueberschrift: Die Abschnittsueberschrift „Herausforderungen" steht darueber.
     AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             if (ui.items.isEmpty()) {
-                MutedText(
-                    text = stringResource(R.string.spiel3_section_empty),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-            ui.items.forEachIndexed { i, item ->
-                if (i > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                ChallengeRow(
-                    item = item,
-                    selected = ui.selectedId == item.id,
-                    onRide = { routeName -> onRide(item.id, routeName) },
-                    onDownload = { item.catalogId?.let(onDownload) },
-                    onDelete = { askDelete = item.id },
-                )
-            }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            TextButton(
-                onClick = { picker.launch(arrayOf("*/*")) },
-                modifier = Modifier.padding(horizontal = 8.dp),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Text(
-                    text = stringResource(R.string.spiel3_section_pick_file),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(IndoorCardPadding),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MutedText(text = stringResource(R.string.spiel3_section_empty))
+                    TrailscapeSecondaryButton(
+                        onClick = { picker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(
+                            text = stringResource(R.string.spiel3_section_pick_file),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            } else {
+                ui.items.forEachIndexed { i, item ->
+                    if (i > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = IndoorCardPadding))
+                    ChallengeRow(
+                        item = item,
+                        selected = ui.selectedId == item.id,
+                        onRide = { routeName -> onRide(item.id, routeName) },
+                        onDownload = { item.catalogId?.let(onDownload) },
+                        onDelete = { askDelete = item.id },
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = IndoorCardPadding))
+                TrailscapeSecondaryButton(
+                    onClick = { picker.launch(arrayOf("*/*")) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(IndoorCardPadding),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text(
+                        text = stringResource(R.string.spiel3_section_pick_file),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
         }
     }

@@ -3,7 +3,6 @@ package de.trailscape.app.ui.today
 import de.trailscape.app.ui.training.fitnessTestWeek
 import de.trailscape.app.ui.training.goalTitleParts
 import de.trailscape.app.ui.training.planSessionTargets
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +63,6 @@ import de.trailscape.app.ui.rememberWeekTarget
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.ContentMaxWidth
-import de.trailscape.app.ui.theme.LocalAtlasColors
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
@@ -333,11 +331,6 @@ fun TodayScreen(appViewModel: AppViewModel) {
     val context = LocalContext.current
     val layoutClass = LocalWindowLayoutClass.current
     val showSettingsInHeader = !useNavigationRail(layoutClass)
-    val progressCardModifier = Modifier.border(
-        width = 1.dp,
-        color = LocalAtlasColors.current.cardBorder,
-        shape = MaterialTheme.shapes.medium,
-    )
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(appViewModel) {
@@ -428,7 +421,7 @@ fun TodayScreen(appViewModel: AppViewModel) {
         } else {
             recap?.let { lastWeek ->
                 item(key = "sec-rueckblick") { SectionEyebrow(stringResource(R.string.progress_recap_eyebrow)) }
-                item(key = "rueckblick") { WeeklyRecapCard(lastWeek, modifier = progressCardModifier) }
+                item(key = "rueckblick") { WeeklyRecapCard(lastWeek) }
             }
             item(key = "sec-woche") { SectionEyebrow(stringResource(R.string.today_week_eyebrow)) }
             item(key = "woche") {
@@ -465,7 +458,6 @@ fun TodayScreen(appViewModel: AppViewModel) {
                 item(key = "bestweite") {
                     ChallengeCard(
                         challenge = stretch,
-                        modifier = progressCardModifier,
                         onBuild = {
                             val speed = planningSpeedKmh(SessionIntensity.GRUNDLAGE, insights.profile, rides)
                             appViewModel.requestRouteGeneration(
@@ -491,7 +483,6 @@ fun TodayScreen(appViewModel: AppViewModel) {
                     milestone = milestone,
                     onYearGoal = { showYearGoal = true },
                     onOpenProgress = { appViewModel.requestProgress() },
-                    modifier = progressCardModifier,
                     challenge = nextChallenge,
                 )
             }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,8 +20,9 @@ import de.trailscape.app.R
 import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.MoreSection
 import de.trailscape.app.ui.components.EmptyState
-import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.SectionEyebrow
+import de.trailscape.app.ui.components.TrailscapePrimaryButton
+import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.components.screenContentPadding
 import de.trailscape.app.ui.localOfEpochMs
 import de.trailscape.app.ui.progress.ChallengesCard
@@ -255,8 +255,8 @@ private fun ProgressEmptyState(onRecord: () -> Unit, onImport: () -> Unit) {
         title = stringResource(R.string.training_screen_empty_title),
         body = stringResource(R.string.training_screen_empty_body),
         actions = {
-            Button(onClick = onRecord) { Text(stringResource(R.string.training_screen_empty_record_action)) }
-            NeutralButton(onClick = onImport) { Text(stringResource(R.string.training_screen_empty_import_action)) }
+            TrailscapePrimaryButton(onClick = onRecord) { Text(stringResource(R.string.training_screen_empty_record_action)) }
+            TrailscapeSecondaryButton(onClick = onImport) { Text(stringResource(R.string.training_screen_empty_import_action)) }
         },
     )
 }

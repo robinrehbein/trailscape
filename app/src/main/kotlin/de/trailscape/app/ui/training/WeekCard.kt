@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.ui.TrainingInsights
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.core.formatHours
@@ -97,7 +97,7 @@ fun WeekCard(insights: TrainingInsights, onOpenMore: () -> Unit) {
         )
     }
 
-    Card {
+    AtlasCard {
         Column(modifier = Modifier.padding(CardPadding)) {
             Text(stringResource(R.string.training_week_title), style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(12.dp))

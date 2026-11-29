@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
+import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.core.RideInfo
 import de.trailscape.core.YearlyRecap
 import de.trailscape.core.formatDuration
@@ -66,7 +67,7 @@ internal fun TrainingCalendarCard(
     val monthCount = ridesByDay.values.sumOf { it.size }
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -174,7 +175,7 @@ internal fun YearlyRecapCard(
     if (recap.totalRides == 0) return
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Eyebrow(stringResource(R.string.training_recap_title, year))
             Row(
                 modifier = Modifier.fillMaxWidth(),

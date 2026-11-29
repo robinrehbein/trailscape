@@ -16,7 +16,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.core.FITNESS_MOVE_PCT
@@ -88,7 +88,7 @@ internal fun FitnessTrendCard(trend: FitnessComparison, modifier: Modifier = Mod
         stringResource(R.string.progress_fitness_window, trend.windowDays / 7)
     }
 
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column {
             Row(
                 modifier = Modifier.padding(CardPadding),

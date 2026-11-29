@@ -82,13 +82,22 @@ fun Eyebrow(
  * durchzugehen.
  */
 @Composable
-fun SectionEyebrow(text: String, modifier: Modifier = Modifier) {
+fun SectionEyebrow(
+    text: String,
+    modifier: Modifier = Modifier,
+    first: Boolean = false,
+) {
     Eyebrow(
         text = text,
         modifier = modifier
             .semantics { heading() }
             .fillMaxWidth()
-            .padding(start = CardPadding, end = CardPadding, top = SectionEyebrowTopGap, bottom = 2.dp),
+            .padding(
+                start = CardPadding,
+                end = CardPadding,
+                top = if (first) SectionEyebrowFirstTopGap else SectionEyebrowTopGap,
+                bottom = 2.dp,
+            ),
     )
 }
 
@@ -131,3 +140,6 @@ fun CoachCard(
  * zwischen zwei Karten desselben Abschnitts.
  */
 private val SectionEyebrowTopGap = 16.dp
+
+/** Kleinerer Kopfabstand fuer die erste Abschnittsueberschrift direkt unter Segmenten. */
+private val SectionEyebrowFirstTopGap = 4.dp

@@ -423,22 +423,25 @@ fun IndoorDayCard(
     onRideGenerated: () -> Unit = {},
     onPathChange: (IndoorDayPath) -> Unit = {},
     primary: Boolean = true,
+    showEyebrow: Boolean = true,
 ) {
     val formats = LocalAppFormats.current
     AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.DirectionsBike,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.indoor_app_day_eyebrow),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            if (showEyebrow) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.DirectionsBike,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.indoor_app_day_eyebrow),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             when (ui) {
                 IndoorDayUi.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
