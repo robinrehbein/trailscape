@@ -79,11 +79,15 @@ var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
 var road_materials: Array = []
+var terrain_materials: Array = []
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
 var foliage_shader: Shader = null
 var road_shader: Shader = null
+var terrain_shader: Shader = null
+var terrain_textures: Dictionary = {} # key -> ImageTexture
+var fallback_white_tex: ImageTexture = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
 
 func _ready() -> void:
@@ -92,6 +96,8 @@ func _ready() -> void:
 
 	foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
+	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
+	_load_terrain_assets()
 	_load_tree_library()
 
 	# Load real 3D cyclist & bike models
@@ -168,7 +174,7 @@ func _ready() -> void:
 	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null)
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -387,18 +393,14 @@ func _poll_state(delta: float) -> void:
 		if gravel_mat != null and spray_active:
 			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
 
-	# Smoothly transition road wetness for rain reflections
+	# Smoothly transition road & terrain wetness for rain reflections
 	var target_wet := 1.0 if rain_enabled else 0.0
 	if absf(current_wetness - target_wet) > 0.005:
 		current_wetness = lerpf(current_wetness, target_wet, clampf(delta * 1.4, 0.0, 1.0))
 		if absf(current_wetness - target_wet) <= 0.005:
 			current_wetness = target_wet
-		var alive_mats: Array = []
-		for rm in road_materials:
-			if is_instance_valid(rm):
-				(rm as ShaderMaterial).set_shader_parameter("wetness", current_wetness)
-				alive_mats.append(rm)
-		road_materials = alive_mats
+		road_materials = _sync_shader_wetness(road_materials, current_wetness)
+		terrain_materials = _sync_shader_wetness(terrain_materials, current_wetness)
 
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
@@ -566,6 +568,7 @@ func _clear_tiles() -> void:
 			node.queue_free()
 	loaded_tiles.clear()
 	road_materials.clear()
+	terrain_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
 	for child in arch_root.get_children():
@@ -606,7 +609,72 @@ func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Mate
 	sh.set_shader_parameter("grain_scale", 24.0 if is_asphalt else (12.0 if is_gravel else 9.0))
 	sh.set_shader_parameter("grain_strength", 0.08 if is_asphalt else 0.13)
 	sh.set_shader_parameter("wetness", current_wetness)
-	road_materials.append(sh)
+	road_materials.append(weakref(sh))
+	return sh
+
+func _sync_shader_wetness(refs: Array, wetness_val: float) -> Array:
+	var alive: Array = []
+	for wr in refs:
+		if wr is WeakRef:
+			var ref: Variant = (wr as WeakRef).get_ref()
+			if ref is ShaderMaterial and is_instance_valid(ref):
+				(ref as ShaderMaterial).set_shader_parameter("wetness", wetness_val)
+				alive.append(wr)
+	return alive
+
+func _load_image_texture_res(res_path: String, is_jpg: bool) -> ImageTexture:
+	var bytes := FileAccess.get_file_as_bytes(res_path)
+	if bytes.is_empty():
+		print("TrailscapeGodot: terrain texture missing at ", res_path)
+		return null
+	var img := Image.new()
+	var err := img.load_jpg_from_buffer(bytes) if is_jpg else img.load_png_from_buffer(bytes)
+	if err != OK:
+		print("TrailscapeGodot: terrain texture decode failed ", res_path, " err=", err)
+		return null
+	if img.get_format() != Image.FORMAT_RGBA8:
+		img.convert(Image.FORMAT_RGBA8)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _load_terrain_assets() -> void:
+	fallback_white_tex = ImageTexture.create_from_image(
+		Image.create_from_data(2, 2, false, Image.FORMAT_RGBA8, PackedByteArray([
+			255, 255, 255, 255, 255, 255, 255, 255,
+			255, 255, 255, 255, 255, 255, 255, 255,
+		]))
+	)
+	var specs := {
+		"field_albedo": ["res://textures/terrain/field_albedo.jpg", true],
+		"field_normal": ["res://textures/terrain/field_normal.png", false],
+		"meadow_albedo": ["res://textures/terrain/meadow_albedo.jpg", true],
+		"meadow_normal": ["res://textures/terrain/meadow_normal.png", false],
+		"forest_albedo": ["res://textures/terrain/forest_albedo.jpg", true],
+		"forest_normal": ["res://textures/terrain/forest_normal.png", false],
+		"rock_albedo": ["res://textures/terrain/rock_albedo.jpg", true],
+		"rock_normal": ["res://textures/terrain/rock_normal.png", false],
+	}
+	for key in specs.keys():
+		var entry: Array = specs[key]
+		var tex := _load_image_texture_res(str(entry[0]), bool(entry[1]))
+		if tex != null:
+			terrain_textures[key] = tex
+
+func _make_terrain_detail_material(orig: StandardMaterial3D) -> Material:
+	if terrain_shader == null or terrain_textures.size() < 8:
+		orig.roughness = 0.92
+		orig.metallic = 0.0
+		return orig
+	var sh := ShaderMaterial.new()
+	sh.shader = terrain_shader
+	var has_tex := orig.albedo_texture != null
+	sh.set_shader_parameter("has_albedo_tex", has_tex)
+	sh.set_shader_parameter("albedo_tex", orig.albedo_texture if has_tex else fallback_white_tex)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	for key in terrain_textures.keys():
+		sh.set_shader_parameter(key, terrain_textures[key])
+	sh.set_shader_parameter("wetness", current_wetness)
+	terrain_materials.append(weakref(sh))
 	return sh
 
 func _load_tree_library() -> void:
@@ -682,9 +750,8 @@ func _enhance_tile_materials(node: Node) -> void:
 					mi.set_surface_override_material(s, _make_wind_foliage_material(sm))
 				elif mname == "mat_tree_trunk":
 					sm.roughness = 0.90
-				elif mname == "mat_terrain":
-					sm.roughness = 0.92
-					sm.metallic = 0.0
+				elif mname == "mat_terrain" or ("terrain" in nlow and mname.is_empty()):
+					mi.set_surface_override_material(s, _make_terrain_detail_material(sm))
 				elif "building" in mname or "roof" in mname:
 					sm.roughness = 0.84
 					sm.metallic = 0.04

@@ -9,6 +9,7 @@ uniform float grain_strength : hint_range(0.0, 0.3) = 0.09;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
+varying vec3 v_world_normal;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -29,34 +30,53 @@ float value_noise(vec2 p) {
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 void fragment() {
 	vec4 tex = texture(albedo_tex, UV);
 	vec3 col = tex.rgb * albedo_color.rgb * COLOR.rgb;
+	vec3 n_geo = normalize(v_world_normal);
 
-	// Distance-faded procedural micro-grain so near asphalt/gravel looks crisp & tactile
+	// Distance-faded procedural micro-grain & relief so near asphalt/gravel looks crisp & tactile
 	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
 	float near_w = 1.0 - smoothstep(10.0, 38.0, cam_dist);
 	float rough = base_roughness;
+	vec2 micro_n = vec2(0.0);
 	if (near_w > 0.01) {
-		float n1 = value_noise(v_world_pos.xz * grain_scale);
-		float n2 = value_noise(v_world_pos.xz * (grain_scale * 2.7));
+		vec2 p1 = v_world_pos.xz * grain_scale;
+		vec2 p2 = v_world_pos.xz * (grain_scale * 2.7);
+		float n1 = value_noise(p1);
+		float n2 = value_noise(p2);
 		float grain = (n1 * 0.65 + n2 * 0.35) - 0.5;
 		col *= (1.0 + grain * grain_strength * near_w);
-		rough = clamp(base_roughness - grain * 0.16 * near_w, 0.55, 0.98);
+		rough = clamp(base_roughness - grain * 0.18 * near_w, 0.52, 0.98);
+		float n1x = value_noise(p1 + vec2(0.18, 0.0)) - n1;
+		float n1z = value_noise(p1 + vec2(0.0, 0.18)) - n1;
+		float n2x = value_noise(p2 + vec2(0.24, 0.0)) - n2;
+		float n2z = value_noise(p2 + vec2(0.0, 0.24)) - n2;
+		micro_n = vec2(n1x * 0.65 + n2x * 0.35, n1z * 0.65 + n2z * 0.35) * (grain_strength * 14.0 * near_w);
 	}
 
 	// Wet asphalt & reflective rain puddles
+	float puddle = 0.0;
 	if (wetness > 0.01) {
 		float p1 = value_noise(v_world_pos.xz * 0.16);
 		float p2 = value_noise(v_world_pos.xz * 0.42 + vec2(11.3, 7.1));
-		float puddle = smoothstep(0.46, 0.72, p1 * 0.65 + p2 * 0.35);
+		puddle = smoothstep(0.46, 0.72, p1 * 0.65 + p2 * 0.35);
 		float wet_dark = mix(1.0, 0.56, wetness * (0.65 + 0.35 * puddle));
 		col *= wet_dark;
 		float wet_rough = mix(0.24, 0.07, puddle);
 		rough = mix(rough, wet_rough, wetness);
 		SPECULAR = mix(0.50, 0.94, wetness);
+	}
+
+	if (near_w > 0.01) {
+		micro_n *= (1.0 - puddle * 0.80 * wetness);
+		vec3 p_vec = vec3(-micro_n.x, 0.0, -micro_n.y);
+		p_vec -= dot(p_vec, n_geo) * n_geo;
+		vec3 n_world = normalize(n_geo + p_vec);
+		NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
 	}
 
 	ALBEDO = col;
