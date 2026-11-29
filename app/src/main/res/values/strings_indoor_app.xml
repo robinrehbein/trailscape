@@ -614,4 +614,6 @@
     <string name="indoor_app_garage_studio_theme_cd">Studio-Licht wechseln</string>
     <string name="indoor_app_garage_studio_cd">Interaktive 3D-Studio-Ansicht deines Fahrers</string>
     <string name="indoor_app_garage_studio_failed">3D-Studio auf diesem Gerät nicht verfügbar.</string>
+    <!-- Godot 4 3D-Ansicht -->
+    <string name="indoor_app_godot_loading">3D-Ansicht wird gestartet …</string>
 </resources>
