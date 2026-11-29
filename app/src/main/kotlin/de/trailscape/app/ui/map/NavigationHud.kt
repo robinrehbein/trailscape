@@ -182,7 +182,10 @@ internal fun NavigationHud(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onToggleSprachansagen) {
+            IconButton(
+                onClick = onToggleSprachansagen,
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(
                     imageVector = if (sprachansagenAn) {
                         Icons.AutoMirrored.Filled.VolumeUp

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.Icon
@@ -102,6 +103,15 @@ fun RecordingScreen() {
         RecordingStatus.ladeFaehigkeiten(context)
     }
 
+    LifecycleResumeEffect(Unit) {
+        val aktuell = alleErteilt(context, benoetigteRechte)
+        if (aktuell != rechteVollstaendig) {
+            rechteVollstaendig = aktuell
+            scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
+        }
+        onPauseOrDispose { }
+    }
+
     // `remember(context)` haelt den Flow (und seinen CapabilityClient-
     // Zuhoerer) ueber Rekompositionen hinweg am Leben — ohne das wuerde jede
     // Rekomposition dieses Bildschirms einen neuen Zuhoerer anmelden.
@@ -122,10 +132,10 @@ fun RecordingScreen() {
                 kannStarten = rechteVollstaendig && bericht?.radfahrenUnterstuetzt == true,
                 fehler = fehler,
                 onStart = {
-                    if (!rechteVollstaendig) {
-                        rechteAnfragen.launch(benoetigteRechte)
-                    } else {
-                        RecordingStatus.start(context)
+                    when {
+                        !rechteVollstaendig -> rechteAnfragen.launch(benoetigteRechte)
+                        bericht == null -> scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
+                        bericht?.radfahrenUnterstuetzt == true -> RecordingStatus.start(context)
                     }
                 },
             )

@@ -182,10 +182,35 @@ object RecordingStatus {
      */
     internal fun wendeFerncodeAn(context: Context, befehl: Befehl) {
         when (befehl.cmd) {
-            Befehl.START -> starteLokal(context)
-            Befehl.PAUSE -> sendeKommandoLokal(context, RecordingService.ACTION_PAUSE)
-            Befehl.WEITER -> sendeKommandoLokal(context, RecordingService.ACTION_RESUME)
-            Befehl.STOPP -> sendeKommandoLokal(context, RecordingService.ACTION_STOP)
+            Befehl.START -> {
+                if (_phase.value != Phase.VORBEREITEN &&
+                    _phase.value != Phase.LAEUFT &&
+                    _phase.value != Phase.PAUSIERT
+                ) {
+                    starteLokal(context)
+                }
+            }
+
+            Befehl.PAUSE -> {
+                if (_phase.value == Phase.LAEUFT) {
+                    sendeKommandoLokal(context, RecordingService.ACTION_PAUSE)
+                }
+            }
+
+            Befehl.WEITER -> {
+                if (_phase.value == Phase.PAUSIERT) {
+                    sendeKommandoLokal(context, RecordingService.ACTION_RESUME)
+                }
+            }
+
+            Befehl.STOPP -> {
+                if (_phase.value == Phase.VORBEREITEN ||
+                    _phase.value == Phase.LAEUFT ||
+                    _phase.value == Phase.PAUSIERT
+                ) {
+                    sendeKommandoLokal(context, RecordingService.ACTION_STOP)
+                }
+            }
 
             // Tour am Telefon regulaer beendet: Ob das diese Aufzeichnung
             // betrifft, entscheidet `telefonEndeBeendetUhr` (`:core`, dort die
@@ -210,12 +235,16 @@ object RecordingStatus {
 
     /** Uebernimmt Dauer/Distanz/HF aus dem periodischen Telefon-Zustand (siehe Klassen-KDoc). */
     internal fun wendeTelefonZustandAn(zustand: AufzeichnungsZustand) {
-        _laufzeitMs.value = zustand.dauerMs
-        _distanzKm.value = zustand.distanzKm
+        if (!zustand.laeuft) return
+        if (_phase.value == Phase.BEENDET || _phase.value == Phase.FEHLER) return
+        if (zustand.dauerMs >= 0L) _laufzeitMs.value = zustand.dauerMs
+        if (zustand.distanzKm.isFinite() && zustand.distanzKm >= 0.0) {
+            _distanzKm.value = zustand.distanzKm
+        }
         // Jeder Zustand bringt den ganzen Snapshot mit (oder keinen): Der
         // letzte gilt, auch ein fehlender.
         _zielSnapshot.value = zustand.ziel
-        zustand.hf?.let {
+        zustand.hf?.takeIf { it in 20..260 }?.let {
             _letzteHfBpm.value = it
             hfVomTelefonMs = SystemClock.elapsedRealtime()
         }
@@ -227,17 +256,26 @@ object RecordingStatus {
     }
 
     private fun starteLokal(context: Context) {
-        ContextCompat.startForegroundService(
-            context.applicationContext,
-            Intent(context.applicationContext, RecordingService::class.java)
-                .setAction(RecordingService.ACTION_START),
-        )
+        val app = context.applicationContext
+        try {
+            ContextCompat.startForegroundService(
+                app,
+                Intent(app, RecordingService::class.java)
+                    .setAction(RecordingService.ACTION_START),
+            )
+        } catch (_: Exception) {
+            _fehler.value = app.localized().getString(R.string.wear_error_foreground_service)
+            _phase.value = Phase.FEHLER
+        }
     }
 
     private fun sendeKommandoLokal(context: Context, aktion: String) {
-        context.applicationContext.startService(
-            Intent(context.applicationContext, RecordingService::class.java).setAction(aktion),
-        )
+        val app = context.applicationContext
+        runCatching {
+            app.startService(
+                Intent(app, RecordingService::class.java).setAction(aktion),
+            )
+        }
     }
 
     // --- Nur der Service schreibt. ---------------------------------------------
