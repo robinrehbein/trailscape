@@ -203,7 +203,7 @@ fun IndoorRideScreen(
                 .fillMaxSize()
                 .then(
                     if (showWorld) {
-                        Modifier.background(Color.Black)
+                        Modifier
                     } else {
                         Modifier.background(cockpit.background)
                     },

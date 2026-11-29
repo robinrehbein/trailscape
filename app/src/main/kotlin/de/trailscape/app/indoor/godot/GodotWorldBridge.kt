@@ -28,12 +28,26 @@ internal object GodotWorldBridge {
     private val commands = ConcurrentLinkedQueue<String>()
     private val latestStateJson = AtomicReference("")
     private val listenerRef = AtomicReference<WorldRendererListener?>(null)
+    private val ownerRef = AtomicReference<Any?>(null)
     private val gpuAdapter = AtomicReference("Godot 4 GLES3")
     private val mainHandler: Handler? by lazy {
         runCatching { Looper.getMainLooper()?.let(::Handler) }.getOrNull()
     }
 
-    fun setListener(listener: WorldRendererListener?) {
+    fun claimOwner(owner: Any) {
+        ownerRef.set(owner)
+    }
+
+    fun releaseOwner(owner: Any) {
+        if (ownerRef.compareAndSet(owner, null)) {
+            listenerRef.set(null)
+            commands.clear()
+            latestStateJson.set("")
+        }
+    }
+
+    fun setListener(listener: WorldRendererListener?, owner: Any? = null) {
+        if (owner != null) ownerRef.set(owner)
         listenerRef.set(listener)
     }
 
