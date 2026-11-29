@@ -8,6 +8,9 @@ config_version=5
 config/name="Trailscape3D"
 run/main_scene="res://scenes/indoor_world.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
+boot_splash/bg_color=Color(0.06, 0.08, 0.11, 1)
+boot_splash/show_image=false
+boot_splash/fullsize=false
 
 [display]
 

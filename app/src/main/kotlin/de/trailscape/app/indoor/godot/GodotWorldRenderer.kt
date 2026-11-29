@@ -7,8 +7,10 @@ import androidx.compose.runtime.setValue
 import de.trailscape.app.indoor.render.loadOwnAvatar
 import de.trailscape.core.garage.RiderLook
 import de.trailscape.core.indoor.world.CameraMode
+import de.trailscape.core.indoor.world.RenderDeviceInfo
 import de.trailscape.core.indoor.world.RenderFailure
 import de.trailscape.core.indoor.world.RenderSettings
+import de.trailscape.core.indoor.world.RenderStats
 import de.trailscape.core.indoor.world.SkySetting
 import de.trailscape.core.indoor.world.WorldManifest
 import de.trailscape.core.indoor.world.WorldRenderer
@@ -38,6 +40,13 @@ internal class GodotWorldRenderer(
     var failure: RenderFailure? by mutableStateOf(null)
         private set
 
+    var engineReady: Boolean by mutableStateOf(false)
+        private set
+
+    var worldReady: Boolean by mutableStateOf(false)
+        private set
+
+    @Volatile private var externalListener: WorldRendererListener? = null
     @Volatile private var lastState: WorldState? = null
     @Volatile private var lastCamera: CameraMode? = null
     @Volatile private var lastSky: SkySetting? = null
@@ -46,16 +55,54 @@ internal class GodotWorldRenderer(
     @Volatile private var lastSettings: RenderSettings? = null
     @Volatile private var destroyed = false
 
+    private val bridgeListener = object : WorldRendererListener {
+        override fun onReady(info: RenderDeviceInfo) {
+            if (destroyed) return
+            engineReady = true
+            worldReady = true
+            externalListener?.onReady(info)
+        }
+
+        override fun onLoading(loadedTiles: Int, neededTiles: Int) {
+            if (destroyed) return
+            engineReady = true
+            externalListener?.onLoading(loadedTiles, neededTiles)
+        }
+
+        override fun onTileFailed(tileId: String, detail: String) {
+            if (destroyed) return
+            externalListener?.onTileFailed(tileId, detail)
+        }
+
+        override fun onFailure(failure: RenderFailure, detail: String) {
+            if (destroyed) return
+            this@GodotWorldRenderer.failure = failure
+            externalListener?.onFailure(failure, detail)
+        }
+
+        override fun onStats(stats: RenderStats) {
+            if (destroyed) return
+            engineReady = true
+            externalListener?.onStats(stats)
+        }
+    }
+
     init {
         GodotWorldBridge.claimOwner(this)
+        GodotWorldBridge.setListener(bridgeListener, owner = this)
     }
 
     override fun setListener(listener: WorldRendererListener?) {
-        GodotWorldBridge.setListener(listener, owner = this)
+        externalListener = listener
+        if (!destroyed) {
+            GodotWorldBridge.setListener(bridgeListener, owner = this)
+        }
     }
 
     override fun loadWorld(worldDir: File, manifest: WorldManifest) {
         if (destroyed) return
+        worldReady = false
+        failure = null
         fallbackTrack = manifest.track
         pushAvatarColors()
         GodotWorldBridge.enqueueLoadWorld(worldDir)
@@ -64,6 +111,8 @@ internal class GodotWorldRenderer(
 
     override fun loadTestScene() {
         if (destroyed) return
+        worldReady = false
+        failure = null
         pushAvatarColors()
         GodotWorldBridge.enqueueLoadTestScene()
         replayVisualState()
@@ -86,6 +135,7 @@ internal class GodotWorldRenderer(
 
     override fun unloadWorld() {
         if (destroyed) return
+        worldReady = false
         fallbackTrack = null
         lastState = null
         GodotWorldBridge.clear()
@@ -139,6 +189,7 @@ internal class GodotWorldRenderer(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
+        externalListener = null
         lastState = null
         GodotWorldBridge.releaseOwner(this)
     }

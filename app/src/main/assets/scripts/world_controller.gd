@@ -122,6 +122,26 @@ var garage_key_light: DirectionalLight3D = null
 var garage_fill_light: DirectionalLight3D = null
 var garage_rim_light: DirectionalLight3D = null
 
+const STREETLIGHT_POOL_SIZE: int = 6
+const STREETLIGHT_MAX_DIST_M: float = 115.0
+const STREETLIGHT_FADE_START_M: float = 80.0
+const STREETLIGHT_PEAK_ENERGY: float = 5.2
+const STREETLIGHT_OMNI_RANGE: float = 19.0
+
+var streetlight_root: Node3D = null
+var streetlight_pool: Array = [] # Array of OmniLight3D (max STREETLIGHT_POOL_SIZE)
+var streetlight_head_mat: StandardMaterial3D = null
+var streetlight_head_mesh: SphereMesh = null
+var streetlight_pole_mat: StandardMaterial3D = null
+var streetlight_pole_mesh: CylinderMesh = null
+var streetlight_tile_lamps: Dictionary = {} # tile_id -> Array of Vector3 (world_root space)
+var streetlight_all_lamps: PackedVector3Array = PackedVector3Array()
+var streetlight_dirty: bool = false
+var streetlight_lights_enabled: bool = false # false for STANDARD (emissive heads only), true for HIGH/ULTRA
+var streetlight_pool_active: bool = false
+var last_rider_scene_pos: Vector3 = Vector3.ZERO
+var has_rider_scene_pos: bool = false
+
 func _ready() -> void:
 	if Engine.has_singleton("TrailscapeBridge"):
 		bridge = Engine.get_singleton("TrailscapeBridge")
@@ -210,6 +230,7 @@ func _ready() -> void:
 
 	_setup_birds()
 	_setup_particles()
+	_setup_streetlights()
 	_apply_sky(15.5, 0.25)
 	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null and ghost_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
@@ -311,6 +332,7 @@ func _poll_commands() -> void:
 				if new_veg_q != vegetation_quality:
 					vegetation_quality = new_veg_q
 					_update_vegetation_quality()
+				_sync_streetlight_quality(new_veg_q)
 
 func _poll_state(delta: float) -> void:
 	if bridge == null:
@@ -465,9 +487,12 @@ func _poll_state(delta: float) -> void:
 		if grass_material != null and is_instance_valid(grass_material):
 			grass_material.set_shader_parameter("wetness", current_wetness)
 
+	last_rider_scene_pos = p_pos
+	has_rider_scene_pos = true
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
 	_stream_tiles(rider_dist)
+	_update_streetlights(p_pos)
 
 # ==============================================================================
 # World & Tile Streaming + Visual Enhancement
@@ -513,6 +538,13 @@ func _load_world(dir_path: String) -> void:
 	_place_route_arches()
 	_place_roadside_posts()
 	_stream_tiles(0.0)
+	if track_e.size() >= 2:
+		var sp := _pose_at(0.0)
+		var sp_right := Vector3(cos(deg_to_rad(float(sp["heading"]))), 0.0, sin(deg_to_rad(float(sp["heading"]))))
+		var start_p_pos := ((sp["pos"] as Vector3) + sp_right * 0.85) - floating_origin
+		last_rider_scene_pos = start_p_pos
+		has_rider_scene_pos = true
+		_update_streetlights(start_p_pos)
 	if bridge != null:
 		bridge.call("notifyWorldReady")
 
@@ -598,6 +630,9 @@ func _stream_tiles(dist_m: float) -> void:
 			if is_instance_valid(node):
 				node.queue_free()
 			loaded_tiles.erase(tid)
+			if streetlight_tile_lamps.has(tid):
+				streetlight_tile_lamps.erase(tid)
+				streetlight_dirty = true
 			tiles_changed = true
 
 	# Prioritize L0 near tiles first, then L1, then L2
@@ -632,6 +667,7 @@ func _stream_tiles(dist_m: float) -> void:
 							_upgrade_tile_trees(scene_node)
 							if vegetation_quality > 0:
 								_spawn_roadside_vegetation(scene_node, t)
+							_register_tile_streetlights(scene_node, t, str(tid))
 						world_root.add_child(scene_node)
 						loaded_tiles[tid] = scene_node
 						tiles_changed = true
@@ -667,6 +703,7 @@ func _update_coarse_terrain_subs() -> void:
 
 func _clear_tiles() -> void:
 	_clear_roadside_vegetation()
+	_clear_streetlights()
 	track_surfaces.clear()
 	track_seg_grid.clear()
 	for node in loaded_tiles.values():
@@ -1631,6 +1668,7 @@ func _apply_atmosphere() -> void:
 		dusk_w = maxf(dusk_w, 0.30)
 	current_building_night = dusk_w
 	_sync_building_night()
+	_sync_streetlight_atmosphere()
 
 	if world_env.environment != null:
 		var env := world_env.environment
@@ -3421,6 +3459,506 @@ func _exit_garage_mode() -> void:
 		_apply_tron_visual(true)
 	_apply_atmosphere()
 	cam_snapped = true
+
+# ==============================================================================
+# Village Night Streetlights (Emissive Lamp Heads + Pooled OmniLight3D)
+# ==============================================================================
+
+func _setup_streetlights() -> void:
+	streetlight_root = Node3D.new()
+	streetlight_root.name = "VillageStreetlights"
+	add_child(streetlight_root)
+
+	streetlight_head_mat = StandardMaterial3D.new()
+	streetlight_head_mat.albedo_color = Color(0.32, 0.32, 0.30)
+	streetlight_head_mat.roughness = 0.35
+	streetlight_head_mat.emission_enabled = true
+	streetlight_head_mat.emission = Color(1.0, 0.74, 0.34)
+	streetlight_head_mat.emission_energy_multiplier = 0.0
+
+	streetlight_head_mesh = SphereMesh.new()
+	streetlight_head_mesh.radius = 0.21
+	streetlight_head_mesh.height = 0.11
+	streetlight_head_mesh.radial_segments = 8
+	streetlight_head_mesh.rings = 4
+	streetlight_head_mesh.material = streetlight_head_mat
+
+	streetlight_pole_mat = StandardMaterial3D.new()
+	streetlight_pole_mat.albedo_color = Color(0.28, 0.29, 0.31)
+	streetlight_pole_mat.roughness = 0.65
+	streetlight_pole_mat.metallic = 0.35
+
+	streetlight_pole_mesh = CylinderMesh.new()
+	streetlight_pole_mesh.top_radius = 0.045
+	streetlight_pole_mesh.bottom_radius = 0.075
+	streetlight_pole_mesh.height = 6.1
+	streetlight_pole_mesh.radial_segments = 6
+	streetlight_pole_mesh.material = streetlight_pole_mat
+
+	streetlight_pool.clear()
+	for i in range(STREETLIGHT_POOL_SIZE):
+		var light := OmniLight3D.new()
+		light.name = "StreetlightPool_%d" % i
+		light.light_color = Color(1.0, 0.74, 0.36)
+		light.light_energy = 0.0
+		light.omni_range = STREETLIGHT_OMNI_RANGE
+		light.omni_attenuation = 1.45
+		light.shadow_enabled = false
+		light.visible = false
+		streetlight_root.add_child(light)
+		streetlight_pool.append(light)
+
+func _sync_streetlight_atmosphere() -> void:
+	var night_w := clampf(current_building_night, 0.0, 1.0)
+	if streetlight_head_mat != null and is_instance_valid(streetlight_head_mat):
+		if night_w <= 0.01:
+			streetlight_head_mat.albedo_color = Color(0.32, 0.32, 0.30)
+			streetlight_head_mat.emission_energy_multiplier = 0.0
+		else:
+			streetlight_head_mat.albedo_color = Color(0.32, 0.32, 0.30).lerp(Color(1.0, 0.85, 0.56), night_w)
+			streetlight_head_mat.emission = Color(1.0, 0.70, 0.28).lerp(Color(1.0, 0.76, 0.38), night_w)
+			streetlight_head_mat.emission_energy_multiplier = lerpf(0.0, 3.6, night_w)
+	if has_rider_scene_pos:
+		_update_streetlights(last_rider_scene_pos)
+
+func _sync_streetlight_quality(tier: int) -> void:
+	var want_lights := (tier >= 1)
+	if want_lights == streetlight_lights_enabled:
+		return
+	streetlight_lights_enabled = want_lights
+	if not streetlight_lights_enabled:
+		_hide_streetlight_pool()
+	elif has_rider_scene_pos:
+		_update_streetlights(last_rider_scene_pos)
+
+func _hide_streetlight_pool() -> void:
+	for item in streetlight_pool:
+		var light: OmniLight3D = item as OmniLight3D
+		if light != null and is_instance_valid(light):
+			light.visible = false
+			light.light_energy = 0.0
+	streetlight_pool_active = false
+
+func _clear_streetlights() -> void:
+	streetlight_tile_lamps.clear()
+	streetlight_all_lamps = PackedVector3Array()
+	streetlight_dirty = false
+	has_rider_scene_pos = false
+	_hide_streetlight_pool()
+
+func _rebuild_streetlight_cache() -> void:
+	var packed := PackedVector3Array()
+	for tid in streetlight_tile_lamps.keys():
+		var arr: Variant = streetlight_tile_lamps[tid]
+		if typeof(arr) == TYPE_ARRAY:
+			for pos_raw in (arr as Array):
+				if pos_raw is Vector3:
+					packed.append(pos_raw as Vector3)
+	streetlight_all_lamps = packed
+	streetlight_dirty = false
+
+func _update_streetlights(p_pos: Vector3) -> void:
+	if streetlight_dirty:
+		_rebuild_streetlight_cache()
+
+	var night_w := clampf(current_building_night, 0.0, 1.0)
+	if not streetlight_lights_enabled or night_w <= 0.01 or streetlight_all_lamps.is_empty():
+		if streetlight_pool_active:
+			_hide_streetlight_pool()
+		return
+
+	var rider_world_pos := p_pos + floating_origin
+	var max_dist_sq := STREETLIGHT_MAX_DIST_M * STREETLIGHT_MAX_DIST_M
+	var best_pos: Array[Vector3] = []
+	var best_dist_sq: Array[float] = []
+
+	for i in range(streetlight_all_lamps.size()):
+		var lp: Vector3 = streetlight_all_lamps[i]
+		var dx := lp.x - rider_world_pos.x
+		var dz := lp.z - rider_world_pos.z
+		var d2 := dx * dx + dz * dz
+		if d2 > max_dist_sq:
+			continue
+		var inserted := false
+		for j in range(best_dist_sq.size()):
+			if d2 < best_dist_sq[j]:
+				best_dist_sq.insert(j, d2)
+				best_pos.insert(j, lp)
+				inserted = true
+				break
+		if not inserted and best_dist_sq.size() < STREETLIGHT_POOL_SIZE:
+			best_dist_sq.append(d2)
+			best_pos.append(lp)
+		if best_dist_sq.size() > STREETLIGHT_POOL_SIZE:
+			best_dist_sq.resize(STREETLIGHT_POOL_SIZE)
+			best_pos.resize(STREETLIGHT_POOL_SIZE)
+
+	var found := best_pos.size()
+	for i in range(streetlight_pool.size()):
+		var light: OmniLight3D = streetlight_pool[i] as OmniLight3D
+		if light == null or not is_instance_valid(light):
+			continue
+		if i < found:
+			var dist := sqrt(best_dist_sq[i])
+			var dist_fade := clampf(
+				1.0 - (dist - STREETLIGHT_FADE_START_M) / maxf(STREETLIGHT_MAX_DIST_M - STREETLIGHT_FADE_START_M, 1.0),
+				0.0,
+				1.0,
+			)
+			var energy := STREETLIGHT_PEAK_ENERGY * night_w * dist_fade
+			light.position = best_pos[i] - floating_origin
+			light.light_energy = energy
+			light.visible = energy > 0.02
+		else:
+			light.visible = false
+			light.light_energy = 0.0
+	streetlight_pool_active = (found > 0)
+
+func _register_tile_streetlights(tile_root: Node3D, tile_meta: Dictionary, tid: String) -> void:
+	var anchor := _tile_anchor_enu(tile_meta)
+	var local_heads: Array[Vector3] = []
+	var tile_lamps: Array[Vector3] = []
+	var pole_xforms: Array[Transform3D] = []
+
+	_scan_tile_lamp_nodes(tile_root, tile_root, anchor, local_heads, tile_lamps)
+	_detect_props_lamps(tile_root, anchor, local_heads, tile_lamps)
+	if tile_lamps.is_empty():
+		_collect_fallback_village_lamps(tile_root, anchor, local_heads, tile_lamps, pole_xforms)
+
+	if not local_heads.is_empty() and streetlight_head_mesh != null:
+		var head_xforms: Array[Transform3D] = []
+		head_xforms.resize(local_heads.size())
+		for i in range(local_heads.size()):
+			head_xforms[i] = Transform3D(Basis.IDENTITY, local_heads[i])
+		_spawn_tile_multimesh(tile_root, "village_streetlight_heads", streetlight_head_mesh, head_xforms)
+
+	if not pole_xforms.is_empty() and streetlight_pole_mesh != null:
+		_spawn_tile_multimesh(tile_root, "village_streetlight_poles", streetlight_pole_mesh, pole_xforms)
+
+	if not tile_lamps.is_empty():
+		streetlight_tile_lamps[tid] = tile_lamps
+		streetlight_dirty = true
+
+func _spawn_tile_multimesh(parent: Node3D, node_name: String, mesh: Mesh, xforms: Array[Transform3D]) -> void:
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+
+func _is_lamp_node_name(nlow: String) -> bool:
+	if "clamp" in nlow:
+		return false
+	return (
+		"street_lamp" in nlow
+		or "streetlight" in nlow
+		or "lantern" in nlow
+		or nlow.begins_with("lamp")
+		or "_lamp" in nlow
+	)
+
+func _has_nearby_lamp(existing: Array[Vector3], cand: Vector3, xz_tol: float, y_tol: float) -> bool:
+	for p in existing:
+		if absf(p.x - cand.x) < xz_tol and absf(p.z - cand.z) < xz_tol and absf(p.y - cand.y) < y_tol:
+			return true
+	return false
+
+func _scan_tile_lamp_nodes(
+	node: Node,
+	tile_root: Node3D,
+	anchor: Vector3,
+	local_heads: Array[Vector3],
+	tile_lamps: Array[Vector3],
+) -> void:
+	var tile_origin := Vector3(anchor.x, anchor.z, -anchor.y)
+	if node != tile_root and node is Node3D:
+		var nlow := node.name.to_lower()
+		if _is_lamp_node_name(nlow):
+			var xf := _relative_transform_to(node as Node3D, tile_root)
+			var local_pos := xf.origin
+			if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+				var aabb := (node as MeshInstance3D).mesh.get_aabb()
+				var top_y := aabb.position.y + aabb.size.y
+				var head_local := xf * Vector3(aabb.get_center().x, top_y - 0.12 if aabb.size.y > 1.5 else aabb.get_center().y, aabb.get_center().z)
+				local_pos = head_local
+			if not _has_nearby_lamp(local_heads, local_pos, 1.2, 0.8):
+				local_heads.append(local_pos)
+				tile_lamps.append(tile_origin + local_pos + Vector3(0.0, -0.20, 0.0))
+	for c in node.get_children():
+		_scan_tile_lamp_nodes(c, tile_root, anchor, local_heads, tile_lamps)
+
+func _detect_props_lamps(
+	tile_root: Node3D,
+	anchor: Vector3,
+	local_heads: Array[Vector3],
+	tile_lamps: Array[Vector3],
+) -> void:
+	var tile_origin := Vector3(anchor.x, anchor.z, -anchor.y)
+	var props_meshes: Array = []
+	_collect_tile_props_meshes(tile_root, props_meshes)
+	for item in props_meshes:
+		var mi: MeshInstance3D = item as MeshInstance3D
+		var mesh := mi.mesh
+		if mesh == null:
+			continue
+		var rel_xf := _relative_transform_to(mi, tile_root)
+		var has_xf := rel_xf != Transform3D.IDENTITY
+
+		for s in range(mesh.get_surface_count()):
+			if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays := mesh.surface_get_arrays(s)
+			if arrays.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if not (raw_verts is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = raw_verts
+			if verts.is_empty():
+				continue
+			var raw_nrms: Variant = arrays[Mesh.ARRAY_NORMAL] if arrays.size() > Mesh.ARRAY_NORMAL else null
+			var nrms: PackedVector3Array = raw_nrms if (raw_nrms is PackedVector3Array) else PackedVector3Array()
+			var has_nrms := nrms.size() == verts.size()
+			var raw_cols: Variant = arrays[Mesh.ARRAY_COLOR] if arrays.size() > Mesh.ARRAY_COLOR else null
+			var cols: PackedColorArray = raw_cols if (raw_cols is PackedColorArray) else PackedColorArray()
+			var has_cols := cols.size() == verts.size()
+			var raw_idx: Variant = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX else null
+			var has_idx := (raw_idx is PackedInt32Array) and (raw_idx as PackedInt32Array).size() >= 3
+			var indices: PackedInt32Array = raw_idx if has_idx else PackedInt32Array()
+			var tri_total := indices.size() if has_idx else verts.size()
+
+			var k := 0
+			while k + 2 < tri_total:
+				var i0 := indices[k] if has_idx else k
+				var i1 := indices[k + 1] if has_idx else (k + 1)
+				var i2 := indices[k + 2] if has_idx else (k + 2)
+				k += 3
+
+				if has_cols:
+					var c0 := cols[i0]
+					if c0.r < 0.65 or c0.g < 0.65 or c0.b < 0.55 or c0.b > c0.r + 0.08:
+						continue
+
+				var v0 := (rel_xf * verts[i0]) if has_xf else verts[i0]
+				var v1 := (rel_xf * verts[i1]) if has_xf else verts[i1]
+				var v2 := (rel_xf * verts[i2]) if has_xf else verts[i2]
+
+				var dy_span := maxf(v0.y, maxf(v1.y, v2.y)) - minf(v0.y, minf(v1.y, v2.y))
+				if dy_span > 0.08:
+					continue
+				var dx_span := maxf(v0.x, maxf(v1.x, v2.x)) - minf(v0.x, minf(v1.x, v2.x))
+				var dz_span := maxf(v0.z, maxf(v1.z, v2.z)) - minf(v0.z, minf(v1.z, v2.z))
+				if dx_span > 0.85 or dz_span > 0.85:
+					continue
+
+				if has_nrms:
+					var n0 := (rel_xf.basis * nrms[i0]).normalized() if has_xf else nrms[i0]
+					if n0.y > -0.85:
+						continue
+				else:
+					var tri_n := (v1 - v0).cross(v2 - v0)
+					if tri_n.length_squared() < 1e-8 or tri_n.normalized().y > -0.85:
+						continue
+
+				var center := (v0 + v1 + v2) / 3.0
+				var world_e := anchor.x + center.x
+				var world_n := anchor.y - center.z
+				var world_u := anchor.z + center.y
+				var track_hit := _nearest_track_height(world_e, world_n)
+				if not bool(track_hit["ok"]):
+					continue
+				var height_above_track := world_u - float(track_hit["u"])
+				if height_above_track < 2.5 or height_above_track > 9.5:
+					continue
+
+				var head_local := center + Vector3(0.0, -0.04, 0.0)
+				if _has_nearby_lamp(local_heads, head_local, 1.2, 0.6):
+					continue
+				local_heads.append(head_local)
+				tile_lamps.append(tile_origin + center + Vector3(0.0, -0.20, 0.0))
+
+func _collect_tile_props_meshes(node: Node, out: Array) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var p := mi.get_parent()
+		if "props" in mi.name.to_lower() or (p != null and "props" in p.name.to_lower()):
+			out.append(mi)
+	for c in node.get_children():
+		_collect_tile_props_meshes(c, out)
+
+func _collect_fallback_village_lamps(
+	tile_root: Node3D,
+	anchor: Vector3,
+	local_heads: Array[Vector3],
+	tile_lamps: Array[Vector3],
+	pole_xforms: Array[Transform3D],
+) -> void:
+	if track_seg_grid.is_empty() or track_length_m < 20.0:
+		return
+	var building_cells := _collect_tile_building_cells(tile_root)
+	var min_e := anchor.x - VEG_TILE_HALF_M
+	var max_e := anchor.x + VEG_TILE_HALF_M
+	var min_n := anchor.y - VEG_TILE_HALF_M
+	var max_n := anchor.y + VEG_TILE_HALF_M
+	var cx0 := floori((min_e - 8.0) / 16.0)
+	var cx1 := floori((max_e + 8.0) / 16.0)
+	var cz0 := floori((min_n - 8.0) / 16.0)
+	var cz1 := floori((max_n + 8.0) / 16.0)
+	var seg_set: Dictionary = {}
+	for cx in range(cx0, cx1 + 1):
+		for cz in range(cz0, cz1 + 1):
+			var key := Vector2i(cx, cz)
+			if track_seg_grid.has(key):
+				for idx_raw in (track_seg_grid[key] as Array):
+					seg_set[int(idx_raw)] = true
+	if seg_set.is_empty():
+		return
+
+	var seg_ids := seg_set.keys()
+	seg_ids.sort()
+	var tile_origin := Vector3(anchor.x, anchor.z, -anchor.y)
+	var seen_k: Dictionary = {}
+	var placed := 0
+	for s_raw in seg_ids:
+		if placed >= 14:
+			break
+		var seg_i := int(s_raw)
+		var d0 := float(seg_i) * track_step_m
+		var d1 := minf(float(seg_i + 1) * track_step_m, track_length_m)
+		var k_start := maxi(0, int(ceilf((d0 - 11.0) / 36.0)))
+		var k_end := int(floorf((d1 - 11.0) / 36.0))
+		for k in range(k_start, k_end + 1):
+			if placed >= 14:
+				break
+			if seen_k.has(k):
+				continue
+			seen_k[k] = true
+			var d := float(k) * 36.0 + 11.0
+			if d < 10.0 or d > track_length_m - 10.0 or _is_near_arch(d):
+				continue
+			var surf := _surface_info_at(d)
+			if bool(surf["is_bridge"]):
+				continue
+			var is_urban := bool(surf["is_urban"])
+			var hw := float(surf["half_width"])
+			var pose := _pose_at(d)
+			var pos: Vector3 = pose["pos"]
+			var heading_deg := float(pose["heading"])
+			var side_sign := 1.0 if k % 2 == 0 else -1.0
+			var right_e := cos(deg_to_rad(heading_deg))
+			var right_n := -sin(deg_to_rad(heading_deg))
+			var pole_off := hw + 1.35
+			var head_off := hw + 0.30
+			var pole_e := pos.x + right_e * (side_sign * pole_off)
+			var pole_n := -pos.z + right_n * (side_sign * pole_off)
+			if pole_e < min_e + 2.0 or pole_e >= max_e - 2.0 or pole_n < min_n + 2.0 or pole_n >= max_n - 2.0:
+				continue
+			if _is_near_other_track(pole_e, pole_n, d, 1.0):
+				continue
+			var pole_lx := pole_e - anchor.x
+			var pole_lz := anchor.y - pole_n
+			if not is_urban and not _has_nearby_building_cell(building_cells, pole_lx, pole_lz):
+				continue
+			var pole_cell := Vector2i(floori(pole_lx / 8.0), floori(pole_lz / 8.0))
+			if building_cells.has(pole_cell):
+				continue
+
+			var road_ly := pos.y - anchor.z
+			var head_e := pos.x + right_e * (side_sign * head_off)
+			var head_n := -pos.z + right_n * (side_sign * head_off)
+			var head_lx := head_e - anchor.x
+			var head_lz := anchor.y - head_n
+			var head_local := Vector3(head_lx, road_ly + 5.55, head_lz)
+			if _has_nearby_lamp(local_heads, head_local, 1.5, 1.5):
+				continue
+
+			pole_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pole_lx, road_ly + 2.55, pole_lz)))
+			local_heads.append(head_local)
+			tile_lamps.append(tile_origin + Vector3(head_lx, road_ly + 5.35, head_lz))
+			placed += 1
+
+func _collect_tile_building_cells(tile_root: Node3D) -> Dictionary:
+	var cells: Dictionary = {}
+	var b_meshes: Array = []
+	_collect_tile_building_meshes(tile_root, b_meshes)
+	for item in b_meshes:
+		var mi: MeshInstance3D = item as MeshInstance3D
+		var mesh := mi.mesh
+		if mesh == null:
+			continue
+		var rel_xf := _relative_transform_to(mi, tile_root)
+		var has_xf := rel_xf != Transform3D.IDENTITY
+		for s in range(mesh.get_surface_count()):
+			var arrays := mesh.surface_get_arrays(s)
+			if arrays.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if not (raw_verts is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = raw_verts
+			for vtx in verts:
+				var p := (rel_xf * vtx) if has_xf else vtx
+				var key := Vector2i(floori(p.x / 8.0), floori(p.z / 8.0))
+				cells[key] = true
+	return cells
+
+func _collect_tile_building_meshes(node: Node, out: Array) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var p := mi.get_parent()
+		if "building" in mi.name.to_lower() or (p != null and "building" in p.name.to_lower()):
+			out.append(mi)
+	for c in node.get_children():
+		_collect_tile_building_meshes(c, out)
+
+func _has_nearby_building_cell(cells: Dictionary, lx: float, lz: float) -> bool:
+	if cells.is_empty():
+		return false
+	var cx := floori(lx / 8.0)
+	var cz := floori(lz / 8.0)
+	for ox in range(cx - 4, cx + 5):
+		for oz in range(cz - 4, cz + 5):
+			if cells.has(Vector2i(ox, oz)):
+				return true
+	return false
+
+func _nearest_track_height(e: float, n: float) -> Dictionary:
+	if track_seg_grid.is_empty():
+		return {"ok": false, "u": 0.0}
+	var cx := floori(e / 16.0)
+	var cz := floori(n / 16.0)
+	var best_d2 := 1e12
+	var best_u := 0.0
+	for ox in range(cx - 2, cx + 3):
+		for oz in range(cz - 2, cz + 3):
+			var key := Vector2i(ox, oz)
+			if not track_seg_grid.has(key):
+				continue
+			for s_raw in (track_seg_grid[key] as Array):
+				var s_idx := int(s_raw)
+				var ax := track_e[s_idx]
+				var az := track_n[s_idx]
+				var bx := track_e[s_idx + 1]
+				var bz := track_n[s_idx + 1]
+				var dx := bx - ax
+				var dz := bz - az
+				var l2 := dx * dx + dz * dz
+				var t := clampf(((e - ax) * dx + (n - az) * dz) / l2, 0.0, 1.0) if l2 > 1e-8 else 0.0
+				var qx := ax + dx * t - e
+				var qz := az + dz * t - n
+				var d2 := qx * qx + qz * qz
+				if d2 < best_d2:
+					best_d2 = d2
+					best_u = lerpf(track_u[s_idx], track_u[s_idx + 1], t)
+	return {"ok": best_d2 <= 42.0 * 42.0, "u": best_u}
 
 func _update_stats() -> void:
 	var now := Time.get_ticks_msec()

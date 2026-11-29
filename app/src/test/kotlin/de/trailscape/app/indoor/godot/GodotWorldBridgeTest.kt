@@ -250,4 +250,38 @@ class GodotWorldBridgeTest {
         assertEquals(true, behindObj["ghostActive"]?.jsonPrimitive?.boolean)
         assertEquals(-2, behindObj["ghostDeltaSec"]?.jsonPrimitive?.int)
     }
+
+    @Test
+    fun projectGodotDisablesBlueBootSplashLogo() {
+        val text = readAssetText("project.godot")
+        assertTrue("boot_splash/show_image=false" in text, "boot_splash/show_image=false fehlt in project.godot")
+        assertTrue("boot_splash/fullsize=false" in text, "boot_splash/fullsize=false fehlt in project.godot")
+        assertTrue(
+            "boot_splash/bg_color=Color(0.06, 0.08, 0.11, 1)" in text,
+            "Dunkler neutraler boot_splash/bg_color fehlt in project.godot",
+        )
+    }
+
+    @Test
+    fun worldControllerDeclaresModularVillageStreetlights() {
+        val script = readAssetText("scripts/world_controller.gd")
+        assertTrue("const STREETLIGHT_POOL_SIZE: int = 6" in script)
+        assertTrue("func _setup_streetlights()" in script)
+        assertTrue("func _update_streetlights(p_pos: Vector3)" in script)
+        assertTrue("func _sync_streetlight_atmosphere()" in script)
+        assertTrue("func _sync_streetlight_quality(" in script)
+        assertTrue("func _register_tile_streetlights(" in script)
+        assertTrue("current_building_night" in script)
+        assertTrue("OmniLight3D.new()" in script)
+    }
+
+    private fun readAssetText(relPath: String): String {
+        val candidates = listOf(
+            File("src/main/assets/$relPath"),
+            File("app/src/main/assets/$relPath"),
+        )
+        val file = candidates.firstOrNull { it.isFile }
+            ?: error("Asset $relPath nicht gefunden (geprueft: ${candidates.joinToString()})")
+        return file.readText(Charsets.UTF_8)
+    }
 }
