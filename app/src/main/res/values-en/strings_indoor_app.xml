@@ -655,4 +655,20 @@
     <string name="indoor_app_garage_pattern_terra_camo">Terra Camo Kit</string>
     <string name="indoor_app_garage_pattern_hi_vis_reflex">Hi-Vis Reflex</string>
     <string name="indoor_app_garage_colors_toggle_cd">Expand or collapse custom colours</string>
+    <!-- Bike specs & Live Customiser in 3D Studio (GarageScreen.kt, GarageGodotStageHost.kt) -->
+    <string name="indoor_app_garage_specs_weight_kg">%1$s kg</string>
+    <string name="indoor_app_garage_specs_aero">Aero</string>
+    <string name="indoor_app_garage_specs_weight">Weight</string>
+    <string name="indoor_app_garage_specs_gravel">Gravel</string>
+    <string name="indoor_app_garage_specs_rating_cd">%1$s: %2$d of 5</string>
+    <string name="indoor_app_garage_studio_default_bike">Classic Road</string>
+    <string name="indoor_app_garage_studio_expand_cd">Expand customiser</string>
+    <string name="indoor_app_garage_studio_collapse_cd">Collapse customiser</string>
+    <string name="indoor_app_garage_studio_tab_bikes">Bikes</string>
+    <string name="indoor_app_garage_studio_tab_helmets">Helmets</string>
+    <string name="indoor_app_garage_studio_tab_kits">Kits</string>
+    <string name="indoor_app_garage_studio_tab_wheels">Wheels</string>
+    <string name="indoor_app_garage_studio_tab_gear">Gear</string>
+    <string name="indoor_app_garage_studio_wheel_meta">%1$d mm · %2$d mm</string>
+    <string name="indoor_app_garage_studio_acc_weight">+%1$d g</string>
 </resources>

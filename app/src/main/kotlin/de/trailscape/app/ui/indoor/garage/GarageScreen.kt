@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
+import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.indoor.godot.GarageGodotStageHost
 import de.trailscape.app.indoor.godot.GodotWorldRenderer
 import de.trailscape.app.indoor.render.GarageRider3DPreview
@@ -138,6 +139,7 @@ fun GarageScreen(
             avatar = avatar,
             darkTheme = darkTheme,
             onClose = { godotStudioOpen = false },
+            onAvatarChange = onChange,
             modifier = Modifier.fillMaxSize(),
         )
         return
@@ -266,6 +268,7 @@ private fun GaragePreviewCard(
                     Text(stringResource(R.string.indoor_app_garage_studio_action))
                 }
             }
+            BikeSpecsStrip(avatar = avatar)
         }
     }
 }
@@ -496,16 +499,34 @@ private fun BikeModelCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    Text(
+                        text = stringResource(disciplineName(bike.discipline)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
                 Text(
-                    text = stringResource(disciplineName(bike.discipline)),
+                    text = stringResource(
+                        R.string.indoor_app_garage_specs_weight_kg,
+                        LocalAppFormats.current.decimal(bike.weightKg, 1),
+                    ),
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
@@ -513,7 +534,129 @@ private fun BikeModelCard(
 }
 
 @Composable
-private fun BikeLiverySwatchBar(bike: GarageCatalog.BikeSpec, modifier: Modifier = Modifier) {
+private fun BikeSpecsStrip(avatar: RiderAvatar, modifier: Modifier = Modifier) {
+    val formats = LocalAppFormats.current
+    val specs = remember(avatar) { GarageCatalog.effectiveSpecs(avatar) }
+    val weightText = stringResource(
+        R.string.indoor_app_garage_specs_weight_kg,
+        formats.decimal(specs.weightKg, 1),
+    )
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = selectedBikeDisplayName(avatar),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = weightText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SpecMiniBar(
+                    label = stringResource(R.string.indoor_app_garage_specs_aero),
+                    rating = specs.aeroRating,
+                    modifier = Modifier.weight(1f),
+                )
+                SpecMiniBar(
+                    label = stringResource(R.string.indoor_app_garage_specs_weight),
+                    rating = specs.weightRating,
+                    modifier = Modifier.weight(1f),
+                )
+                SpecMiniBar(
+                    label = stringResource(R.string.indoor_app_garage_specs_gravel),
+                    rating = specs.gravelRating,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecMiniBar(
+    label: String,
+    rating: Int,
+    modifier: Modifier = Modifier,
+) {
+    val cd = stringResource(R.string.indoor_app_garage_specs_rating_cd, label, rating)
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = cd },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "$rating/5",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((rating.coerceIn(1, 5)) / 5f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun selectedBikeDisplayName(avatar: RiderAvatar): String =
+    remember(avatar.bikeModelId) { GarageCatalog.findBike(avatar.bikeModelId) }?.fullDisplayName
+        ?: stringResource(R.string.indoor_app_garage_studio_default_bike)
+
+@Composable
+internal fun BikeLiverySwatchBar(bike: GarageCatalog.BikeSpec, modifier: Modifier = Modifier) {
     val base = swatchColor(bike.frameHex)
     val accent = swatchColor(bike.frameAccentHex)
     val tertiary = swatchColor(bike.tertiaryHex)
@@ -654,17 +797,7 @@ private fun JerseyModelCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(50))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50)),
-                ) {
-                    Box(modifier = Modifier.weight(0.50f).fillMaxHeight().background(swatchColor(kit.baseHex)))
-                    Box(modifier = Modifier.weight(0.28f).fillMaxHeight().background(swatchColor(kit.accentHex)))
-                    Box(modifier = Modifier.weight(0.22f).fillMaxHeight().background(swatchColor(kit.tertiaryHex)))
-                }
+                JerseyLiverySwatchBar(kit = kit, modifier = Modifier.weight(1f).height(16.dp))
                 if (selected) {
                     Icon(
                         Icons.Filled.Check,
@@ -689,6 +822,19 @@ private fun JerseyModelCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+internal fun JerseyLiverySwatchBar(kit: GarageCatalog.JerseySpec, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50)),
+    ) {
+        Box(modifier = Modifier.weight(0.50f).fillMaxHeight().background(swatchColor(kit.baseHex)))
+        Box(modifier = Modifier.weight(0.28f).fillMaxHeight().background(swatchColor(kit.accentHex)))
+        Box(modifier = Modifier.weight(0.22f).fillMaxHeight().background(swatchColor(kit.tertiaryHex)))
     }
 }
 
@@ -846,7 +992,7 @@ private fun Swatch(color: Color, name: String, selected: Boolean, lockedHint: St
     }
 }
 
-private fun swatchColor(srgb: Int): Color = Color(0xFF000000.toInt() or (srgb and 0xFFFFFF))
+internal fun swatchColor(srgb: Int): Color = Color(0xFF000000.toInt() or (srgb and 0xFFFFFF))
 
 @Composable
 private fun requirementText(req: GarageRequirement): String? = when (req) {
@@ -890,14 +1036,14 @@ private fun disciplineName(d: GarageCatalog.BikeDiscipline): Int = when (d) {
 }
 
 @StringRes
-private fun helmetStyleName(s: HelmetStyle): Int = when (s) {
+internal fun helmetStyleName(s: HelmetStyle): Int = when (s) {
     HelmetStyle.ROAD -> R.string.indoor_app_garage_helmet_style_road
     HelmetStyle.AERO -> R.string.indoor_app_garage_helmet_style_aero
     HelmetStyle.TRAIL_VISOR -> R.string.indoor_app_garage_helmet_style_trail_visor
 }
 
 @StringRes
-private fun wheelStyleName(w: WheelStyle): Int = when (w) {
+internal fun wheelStyleName(w: WheelStyle): Int = when (w) {
     WheelStyle.ROAD_35 -> R.string.indoor_app_garage_wheel_road_35
     WheelStyle.AERO_CARBON_60 -> R.string.indoor_app_garage_wheel_aero_carbon_60
     WheelStyle.GRAVEL_TANWALL -> R.string.indoor_app_garage_wheel_gravel_tanwall
@@ -905,7 +1051,7 @@ private fun wheelStyleName(w: WheelStyle): Int = when (w) {
 }
 
 @StringRes
-private fun accessoryName(a: BikeAccessory): Int = when (a) {
+internal fun accessoryName(a: BikeAccessory): Int = when (a) {
     BikeAccessory.FRAME_BAG -> R.string.indoor_app_garage_acc_frame_bag
     BikeAccessory.SADDLE_BAG -> R.string.indoor_app_garage_acc_saddle_bag
     BikeAccessory.DUAL_BOTTLES -> R.string.indoor_app_garage_acc_dual_bottles
@@ -914,7 +1060,7 @@ private fun accessoryName(a: BikeAccessory): Int = when (a) {
     BikeAccessory.MUDGUARDS -> R.string.indoor_app_garage_acc_mudguards
 }
 
-private fun accessoryIcon(a: BikeAccessory): ImageVector = when (a) {
+internal fun accessoryIcon(a: BikeAccessory): ImageVector = when (a) {
     BikeAccessory.FRAME_BAG -> Icons.Filled.Layers
     BikeAccessory.SADDLE_BAG -> Icons.Filled.FolderZip
     BikeAccessory.DUAL_BOTTLES -> Icons.Filled.WaterDrop
