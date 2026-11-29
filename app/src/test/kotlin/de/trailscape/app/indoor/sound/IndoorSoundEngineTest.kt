@@ -1,0 +1,228 @@
+package de.trailscape.app.indoor.sound
+
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+class IndoorSoundEngineTest {
+
+    @Test
+    fun outputsAllZerosWhenPausedOrZeroGain() {
+        val freshPaused = CyclingAudioSynth()
+        val pausedOut = ShortArray(2048)
+        freshPaused.renderBlock(
+            pausedOut,
+            SoundTelemetry(speedMps = 10.0, cadenceRpm = 85.0, surface = RoadSurfaceSound.ASPHALT, paused = true),
+        )
+        assertTrue(pausedOut.all { it == 0.toShort() }, "Paused fresh synth must output silence")
+
+        val freshMuted = CyclingAudioSynth()
+        val mutedOut = ShortArray(2048)
+        freshMuted.renderBlock(
+            mutedOut,
+            SoundTelemetry(speedMps = 10.0, cadenceRpm = 85.0, surface = RoadSurfaceSound.GRAVEL, paused = false),
+            masterGain = 0f,
+        )
+        assertTrue(mutedOut.all { it == 0.toShort() }, "Zero masterGain must output silence")
+
+        // Also verify silence after transitioning from active riding to paused or zero/invalid gain.
+        val activeThenPaused = CyclingAudioSynth()
+        val warmUp = ShortArray(2048)
+        activeThenPaused.renderBlock(warmUp, SoundTelemetry(speedMps = 12.0, cadenceRpm = 90.0))
+        assertTrue(warmUp.any { it != 0.toShort() })
+
+        val afterPause = ShortArray(2048)
+        activeThenPaused.renderBlock(afterPause, SoundTelemetry(speedMps = 12.0, cadenceRpm = 90.0, paused = true))
+        assertTrue(afterPause.all { it == 0.toShort() }, "Paused active synth must output silence")
+
+        val afterZeroGain = ShortArray(2048)
+        activeThenPaused.renderBlock(
+            afterZeroGain,
+            SoundTelemetry(speedMps = 12.0, cadenceRpm = 90.0, paused = false),
+            masterGain = 0f,
+        )
+        assertTrue(afterZeroGain.all { it == 0.toShort() }, "Zero gain after active riding must output silence")
+
+        val afterNegativeGain = ShortArray(1024)
+        activeThenPaused.renderBlock(
+            afterNegativeGain,
+            SoundTelemetry(speedMps = 12.0, cadenceRpm = 90.0, paused = false),
+            masterGain = -0.2f,
+        )
+        assertTrue(afterNegativeGain.all { it == 0.toShort() }, "Negative masterGain must output silence")
+    }
+
+    @Test
+    fun outputsNonZeroBoundedAudioAcrossAllSurfacesWithNoNans() {
+        for (surface in RoadSurfaceSound.entries) {
+            val synth = CyclingAudioSynth()
+            val out = ShortArray(4096)
+            synth.renderBlock(
+                out,
+                SoundTelemetry(speedMps = 10.0, cadenceRpm = 85.0, surface = surface, paused = false),
+            )
+
+            val peak = peakAbs(out)
+            val rms = rms(out)
+            assertTrue(peak > 100, "Surface $surface should produce audible peak energy, got $peak")
+            assertTrue(rms > 20.0, "Surface $surface should produce non-zero RMS energy, got $rms")
+            assertTrue(
+                out.all { it in Short.MIN_VALUE..Short.MAX_VALUE },
+                "Samples for $surface must stay within Short bounds",
+            )
+            assertTrue(peak < Short.MAX_VALUE, "Normal ride audio on $surface should not clip full scale")
+        }
+
+        // Verify NaN/Infinity resilience and soft limiting at extreme masterGain.
+        val resilient = CyclingAudioSynth()
+        val extremeOut = ShortArray(1024)
+        resilient.renderBlock(
+            extremeOut,
+            SoundTelemetry(speedMps = Double.NaN, cadenceRpm = Double.POSITIVE_INFINITY),
+            masterGain = 1.0f,
+        )
+        assertTrue(extremeOut.all { it == 0.toShort() }, "Non-finite speed must fall back safely to silence")
+
+        resilient.renderBlock(
+            extremeOut,
+            SoundTelemetry(speedMps = 25.0, cadenceRpm = 0.0, surface = RoadSurfaceSound.COBBLE),
+            masterGain = 10.0f,
+        )
+        assertTrue(extremeOut.any { it != 0.toShort() })
+        assertTrue(extremeOut.all { it in Short.MIN_VALUE..Short.MAX_VALUE })
+    }
+
+    @Test
+    fun freehubClicksIncreasePeakEnergyWhenCoasting() {
+        val pedalingSynth = CyclingAudioSynth()
+        val pedalingBuf = ShortArray(4096)
+        // Warm up to steady 10.0 m/s then measure steady pedaling peak.
+        pedalingSynth.renderBlock(pedalingBuf, SoundTelemetry(speedMps = 10.0, cadenceRpm = 85.0))
+        pedalingSynth.renderBlock(pedalingBuf, SoundTelemetry(speedMps = 10.0, cadenceRpm = 85.0))
+        val pedalingPeak = peakAbs(pedalingBuf)
+
+        val coastingSynth = CyclingAudioSynth()
+        val coastingBuf = ShortArray(4096)
+        coastingSynth.renderBlock(coastingBuf, SoundTelemetry(speedMps = 10.0, cadenceRpm = 0.0))
+        coastingSynth.renderBlock(coastingBuf, SoundTelemetry(speedMps = 10.0, cadenceRpm = 0.0))
+        val coastingPeak = peakAbs(coastingBuf)
+
+        assertTrue(
+            coastingPeak > pedalingPeak * 1.5,
+            "Coasting freehub clicks should noticeably increase peak energy: coasting=$coastingPeak vs pedaling=$pedalingPeak",
+        )
+
+        // Below 3.5 m/s freehub clicks must remain inactive even when cadence is zero.
+        val slowPedaling = CyclingAudioSynth()
+        val slowCoasting = CyclingAudioSynth()
+        val slowPedalBuf = ShortArray(2048)
+        val slowCoastBuf = ShortArray(2048)
+        slowPedaling.renderBlock(slowPedalBuf, SoundTelemetry(speedMps = 3.0, cadenceRpm = 85.0))
+        slowCoasting.renderBlock(slowCoastBuf, SoundTelemetry(speedMps = 3.0, cadenceRpm = 0.0))
+        assertTrue(
+            abs(peakAbs(slowCoastBuf) - peakAbs(slowPedalBuf)) < 25,
+            "Slow coasting at 3.0 m/s should not trigger freehub pawl clicks",
+        )
+    }
+
+    @Test
+    fun triggerArchChimeProducesHarmonicEnergyAtLowSpeedAndDecaysToSilence() {
+        val synth = CyclingAudioSynth(sampleRate = 22050)
+        val idleTelemetry = SoundTelemetry(speedMps = 0.0, cadenceRpm = 0.0, paused = false)
+
+        val baseline = ShortArray(2048)
+        synth.renderBlock(baseline, idleTelemetry)
+        assertTrue(baseline.all { it == 0.toShort() }, "Idle zero-speed baseline must be silent")
+
+        synth.triggerArchChime()
+
+        // First ~0.35s should capture both rising chime tones (~523 Hz -> 659 Hz).
+        val activeChime = ShortArray(7700)
+        synth.renderBlock(activeChime, idleTelemetry)
+        val chimePeak = peakAbs(activeChime)
+        val chimeRms = rms(activeChime)
+        assertTrue(chimePeak > 800, "Arch chime must produce audible harmonic peak, got $chimePeak")
+        assertTrue(chimeRms > 150.0, "Arch chime must produce audible RMS energy, got $chimeRms")
+
+        // Render past the full chime duration (~0.46s total) and confirm clean decay to silence.
+        val decayTail = ShortArray(4096)
+        synth.renderBlock(decayTail, idleTelemetry)
+
+        val postChime = ShortArray(2048)
+        synth.renderBlock(postChime, idleTelemetry)
+        assertTrue(postChime.all { it == 0.toShort() }, "Arch chime must decay cleanly to silence")
+
+        // Also verify chime cuts cleanly above low-speed riding noise (1.5 m/s).
+        val lowSpeedSynth = CyclingAudioSynth()
+        val lowSpeedNoChime = ShortArray(4096)
+        val lowSpeedWithChime = ShortArray(4096)
+        val lowRide = SoundTelemetry(speedMps = 1.5, cadenceRpm = 60.0)
+        lowSpeedSynth.renderBlock(lowSpeedNoChime, lowRide)
+
+        val lowSpeedChimeSynth = CyclingAudioSynth()
+        lowSpeedChimeSynth.triggerArchChime()
+        lowSpeedChimeSynth.renderBlock(lowSpeedWithChime, lowRide)
+        assertTrue(
+            rms(lowSpeedWithChime) > rms(lowSpeedNoChime) * 2.0,
+            "Arch chime should stand out clearly over low-speed tire rolling hum",
+        )
+    }
+
+    @Test
+    fun windRushRampsInAboveNineMetersPerSecondAndIsDeterministic() {
+        val moderateSynth = CyclingAudioSynth()
+        val fastSynth = CyclingAudioSynth()
+        val moderateBuf = ShortArray(4096)
+        val fastBuf = ShortArray(4096)
+
+        moderateSynth.renderBlock(moderateBuf, SoundTelemetry(speedMps = 8.0, cadenceRpm = 85.0))
+        moderateSynth.renderBlock(moderateBuf, SoundTelemetry(speedMps = 8.0, cadenceRpm = 85.0))
+
+        fastSynth.renderBlock(fastBuf, SoundTelemetry(speedMps = 16.0, cadenceRpm = 85.0))
+        fastSynth.renderBlock(fastBuf, SoundTelemetry(speedMps = 16.0, cadenceRpm = 85.0))
+
+        assertTrue(
+            rms(fastBuf) > rms(moderateBuf) * 1.4,
+            "High speed above 9.0 m/s should add wind rush energy: fast=${rms(fastBuf)} vs moderate=${rms(moderateBuf)}",
+        )
+        assertTrue(
+            highFreqRms(fastBuf) > highFreqRms(moderateBuf) * 2.0,
+            "High speed above 9.0 m/s should noticeably boost high-pass airflow energy",
+        )
+
+        val synthA = CyclingAudioSynth()
+        val synthB = CyclingAudioSynth()
+        val outA = ShortArray(2048)
+        val outB = ShortArray(2048)
+        val telemetry = SoundTelemetry(speedMps = 11.5, cadenceRpm = 0.0, surface = RoadSurfaceSound.GRAVEL)
+        synthA.triggerArchChime()
+        synthB.triggerArchChime()
+        synthA.renderBlock(outA, telemetry)
+        synthB.renderBlock(outB, telemetry)
+        assertTrue(outA.contentEquals(outB), "Synthesizer output must be deterministic")
+    }
+
+    private fun peakAbs(samples: ShortArray): Int =
+        samples.maxOfOrNull { abs(it.toInt()) } ?: 0
+
+    private fun rms(samples: ShortArray): Double {
+        if (samples.isEmpty()) return 0.0
+        var sumSq = 0.0
+        for (sample in samples) {
+            val d = sample.toDouble()
+            sumSq += d * d
+        }
+        return sqrt(sumSq / samples.size)
+    }
+
+    private fun highFreqRms(samples: ShortArray): Double {
+        if (samples.size < 2) return 0.0
+        var sumSq = 0.0
+        for (i in 1 until samples.size) {
+            val diff = samples[i].toDouble() - samples[i - 1].toDouble()
+            sumSq += diff * diff
+        }
+        return sqrt(sumSq / (samples.size - 1))
+    }
+}

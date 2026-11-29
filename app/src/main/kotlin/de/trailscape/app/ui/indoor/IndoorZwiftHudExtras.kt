@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
@@ -97,25 +98,34 @@ internal fun DraftingHudBadge(
 internal fun NearbyRidersHudPanel(
     riders: List<NearbyRiderInfo>,
     modifier: Modifier = Modifier,
+    maxRows: Int = 6,
+    compact: Boolean = false,
 ) {
-    if (riders.isEmpty()) return
+    val visibleRiders = selectVisibleNearbyRiders(riders, maxRows)
+    if (visibleRiders.isEmpty()) return
     val cockpit = LocalCockpitColors.current
     Surface(
         color = cockpit.hudBar.copy(alpha = 0.82f),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, cockpit.border),
-        modifier = modifier.widthIn(min = 148.dp, max = 196.dp),
+        modifier = modifier.widthIn(
+            min = if (compact) 136.dp else 148.dp,
+            max = if (compact) 176.dp else 196.dp,
+        ),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 5.dp else 8.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         ) {
             Text(
                 text = stringResource(R.string.indoor_app_nearby_title),
                 style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), cockpit.inkMuted),
                 maxLines = 1,
             )
-            for (r in riders.take(6)) {
+            for (r in visibleRiders) {
                 val badgeHex = r.badgeColorHex
                 val accent = when {
                     r.isSelf -> cockpit.good
@@ -159,6 +169,16 @@ internal fun NearbyRidersHudPanel(
     }
 }
 
+/** Waehlt bis zu [maxRows] Fahrer um den eigenen Fahrer herum, damit „Du" nie abgeschnitten wird. */
+private fun selectVisibleNearbyRiders(riders: List<NearbyRiderInfo>, maxRows: Int): List<NearbyRiderInfo> {
+    if (maxRows <= 0) return emptyList()
+    if (riders.size <= maxRows) return riders
+    val selfIdx = riders.indexOfFirst { it.isSelf }
+    if (selfIdx < 0) return riders.take(maxRows)
+    val start = (selfIdx - maxRows / 2).coerceIn(0, riders.size - maxRows)
+    return riders.subList(start, start + maxRows)
+}
+
 /**
  * 2D-Minimap der Strecke aus normierten `(x, y)`-Punkten in `[0..1]`.
  */
@@ -169,6 +189,7 @@ internal fun IndoorRouteMinimap(
     ghostFraction: Float? = null,
     pacerFraction: Float? = null,
     pacerColor: Color = Color(0xFFF59E0B),
+    mapSize: Dp = 104.dp,
     modifier: Modifier = Modifier,
 ) {
     if (pointsXY.size < 2) return
@@ -177,7 +198,7 @@ internal fun IndoorRouteMinimap(
         color = cockpit.hudBar.copy(alpha = 0.80f),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, cockpit.border),
-        modifier = modifier.size(104.dp),
+        modifier = modifier.size(mapSize),
     ) {
         Box(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             Canvas(modifier = Modifier.fillMaxSize()) {
