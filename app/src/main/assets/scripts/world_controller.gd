@@ -74,6 +74,7 @@ var bike_light_nodes: Array = [] # LED lenses & lights toggled at dusk/night/rai
 var tron_enabled: bool = false
 var rain_enabled: bool = false
 var gravel_enabled: bool = false
+var graphics_particles_enabled: bool = true
 var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
@@ -225,6 +226,25 @@ func _poll_commands() -> void:
 				rain_enabled = bool(parsed.get("rain", false))
 				gravel_enabled = bool(parsed.get("gravel", false))
 				_apply_atmosphere()
+			"GRAPHICS":
+				if sun_light != null:
+					sun_light.shadow_enabled = bool(parsed.get("shadows", true))
+					sun_light.directional_shadow_max_distance = clampf(float(parsed.get("shadowDist", 140.0)), 40.0, 260.0)
+				if camera != null:
+					camera.far = clampf(float(parsed.get("drawDist", 1800.0)), 600.0, 3500.0)
+				var res_scale := clampf(float(parsed.get("resScale", 1.0)), 0.65, 1.0)
+				if get_viewport() != null:
+					get_viewport().scaling_3d_scale = res_scale
+				graphics_particles_enabled = bool(parsed.get("particles", true))
+				if bird_root != null:
+					bird_root.visible = graphics_particles_enabled
+				if not graphics_particles_enabled:
+					if draft_particles != null:
+						draft_particles.emitting = false
+					if rain_particles != null:
+						rain_particles.emitting = false
+					if gravel_particles != null:
+						gravel_particles.emitting = false
 
 func _poll_state(delta: float) -> void:
 	if bridge == null:
@@ -345,11 +365,11 @@ func _poll_state(delta: float) -> void:
 	# Draft slipstream, rain & surface/wet rear-wheel spray GPU particles
 	if draft_particles != null:
 		var drafting: bool = bool(s.get("drafting", false))
-		draft_particles.emitting = drafting and not paused
+		draft_particles.emitting = graphics_particles_enabled and drafting and not paused
 		draft_particles.global_position = p_pos + Vector3(0.0, 1.05, 0.0)
 		draft_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
 	if rain_particles != null:
-		rain_particles.emitting = rain_enabled and not paused
+		rain_particles.emitting = graphics_particles_enabled and rain_enabled and not paused
 		rain_particles.global_position = p_pos + Vector3(0.0, 6.5, 0.0)
 	if gravel_particles != null:
 		var surface_name: String = str(s.get("surface", "ASPHALT")).to_upper()
@@ -360,7 +380,7 @@ func _poll_state(delta: float) -> void:
 			or "COMPACTED" in surface_name
 			or "UNPAVED" in surface_name
 		)
-		var spray_active: bool = not paused and rider_speed > 3.0 and (rain_enabled or loose_surface)
+		var spray_active: bool = graphics_particles_enabled and not paused and rider_speed > 3.0 and (rain_enabled or loose_surface)
 		gravel_particles.emitting = spray_active
 		gravel_particles.global_position = p_pos - fwd_vec * 0.72 + Vector3(0.0, 0.18, 0.0)
 		gravel_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
@@ -1080,6 +1100,7 @@ func _apply_tron_visual(enabled: bool) -> void:
 
 func _setup_birds() -> void:
 	bird_root = Node3D.new()
+	bird_root.visible = graphics_particles_enabled
 	add_child(bird_root)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.14, 0.15, 0.18)
@@ -1127,7 +1148,7 @@ func _setup_birds() -> void:
 		})
 
 func _update_birds(_delta: float, anchor_pos: Vector3) -> void:
-	if bird_root == null:
+	if bird_root == null or not graphics_particles_enabled:
 		return
 	var center := anchor_pos + Vector3(0.0, 0.0, 0.0)
 	for b in birds:

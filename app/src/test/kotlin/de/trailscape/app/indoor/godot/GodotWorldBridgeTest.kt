@@ -2,7 +2,10 @@ package de.trailscape.app.indoor.godot
 
 import de.trailscape.core.indoor.world.ActorState
 import de.trailscape.core.indoor.world.CameraMode
+import de.trailscape.core.indoor.world.IndoorQuality
 import de.trailscape.core.indoor.world.PacerWorldActor
+import de.trailscape.core.indoor.world.RenderSettings
+import de.trailscape.core.indoor.world.RenderTiers
 import de.trailscape.core.indoor.world.SkySetting
 import de.trailscape.core.indoor.world.WorldState
 import java.io.File
@@ -62,6 +65,59 @@ class GodotWorldBridgeTest {
         assertEquals(22.3, obj["hour"]!!.jsonPrimitive.double, 1e-9)
         assertEquals(0.20, obj["haze"]!!.jsonPrimitive.double, 1e-9)
         assertEquals("", GodotWorldBridge.pollCommandJson())
+    }
+
+    @Test
+    fun enqueueGraphicsSerializesQualitySettings() {
+        GodotWorldBridge.clear()
+        GodotWorldBridge.enqueueGraphics(
+            shadowEnabled = true,
+            shadowMaxDistM = 160.0,
+            drawDistM = 2200.0,
+            resolutionScale = 0.85,
+            particlesEnabled = false,
+        )
+
+        val obj = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("GRAPHICS", obj["type"]?.jsonPrimitive?.content)
+        assertEquals(true, obj["shadows"]?.jsonPrimitive?.boolean)
+        assertEquals(160.0, obj["shadowDist"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(2200.0, obj["drawDist"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.85, obj["resScale"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(false, obj["particles"]?.jsonPrimitive?.boolean)
+        assertEquals("", GodotWorldBridge.pollCommandJson())
+    }
+
+    @Test
+    fun mapGraphicsSettingsHandlesQualityTiersAndClampsResolution() {
+        val low = GodotWorldRenderer.mapGraphicsSettings(RenderSettings.forQuality(IndoorQuality.LOW))
+        assertFalse(low.shadowEnabled)
+        assertEquals(0.0, low.shadowMaxDistM, 1e-9)
+        assertEquals(0.75, low.resolutionScale, 1e-9)
+        assertTrue(low.particlesEnabled)
+
+        val standard = GodotWorldRenderer.mapGraphicsSettings(RenderSettings.forQuality(IndoorQuality.MEDIUM))
+        assertTrue(standard.shadowEnabled)
+        assertEquals(95.0, standard.shadowMaxDistM, 1e-9)
+        assertEquals(1800.0, standard.drawDistM, 1e-9)
+        assertEquals(1.0, standard.resolutionScale, 1e-9)
+        assertTrue(standard.particlesEnabled)
+
+        val high = GodotWorldRenderer.mapGraphicsSettings(RenderTiers.high())
+        assertTrue(high.shadowEnabled)
+        assertEquals(160.0, high.shadowMaxDistM, 1e-9)
+        assertTrue(high.drawDistM > standard.drawDistM)
+
+        val ultra = GodotWorldRenderer.mapGraphicsSettings(RenderTiers.ultra())
+        assertTrue(ultra.shadowEnabled)
+        assertTrue(ultra.shadowMaxDistM >= high.shadowMaxDistM)
+        assertTrue(ultra.drawDistM > high.drawDistM)
+
+        val clamped = GodotWorldRenderer.mapGraphicsSettings(
+            RenderSettings.forQuality(IndoorQuality.LOW).copy(resolutionScale = 0.5),
+        )
+        assertEquals(0.65, clamped.resolutionScale, 1e-9)
+        assertFalse(clamped.particlesEnabled)
     }
 
     @Test

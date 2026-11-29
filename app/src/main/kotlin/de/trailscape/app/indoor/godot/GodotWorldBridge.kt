@@ -117,6 +117,25 @@ internal object GodotWorldBridge {
         )
     }
 
+    fun enqueueGraphics(
+        shadowEnabled: Boolean,
+        shadowMaxDistM: Double,
+        drawDistM: Double,
+        resolutionScale: Double,
+        particlesEnabled: Boolean,
+    ) {
+        commands.add(
+            buildJsonObject {
+                put("type", "GRAPHICS")
+                put("shadows", shadowEnabled)
+                put("shadowDist", shadowMaxDistM)
+                put("drawDist", drawDistM)
+                put("resScale", resolutionScale)
+                put("particles", particlesEnabled)
+            }.toString(),
+        )
+    }
+
     fun enqueueAvatar(zoneColorsSrgb: Map<String, Int>) {
         commands.add(
             buildJsonObject {

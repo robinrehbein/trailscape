@@ -37,6 +37,11 @@ internal class GodotWorldRenderer(
         private set
 
     private var lastState: WorldState? = null
+    private var lastCamera: CameraMode? = null
+    private var lastSky: SkySetting? = null
+    private var lastRain: Boolean = false
+    private var lastGravel: Boolean = false
+    private var lastSettings: RenderSettings? = null
     private var destroyed = false
 
     init {
@@ -52,12 +57,23 @@ internal class GodotWorldRenderer(
         fallbackTrack = manifest.track
         pushAvatarColors()
         GodotWorldBridge.enqueueLoadWorld(worldDir)
+        replayVisualState()
     }
 
     override fun loadTestScene() {
         if (destroyed) return
         pushAvatarColors()
         GodotWorldBridge.enqueueLoadTestScene()
+        replayVisualState()
+    }
+
+    private fun replayVisualState() {
+        lastCamera?.let { GodotWorldBridge.enqueueCamera(it) }
+        lastSky?.let { GodotWorldBridge.enqueueSky(it) }
+        lastSettings?.let { enqueueGraphics(it) }
+        if (lastRain || lastGravel) {
+            GodotWorldBridge.enqueueWeather(lastRain, lastGravel)
+        }
     }
 
     private fun pushAvatarColors() {
@@ -80,16 +96,31 @@ internal class GodotWorldRenderer(
 
     override fun setCamera(mode: CameraMode) {
         if (destroyed) return
+        lastCamera = mode
         GodotWorldBridge.enqueueCamera(mode)
     }
 
     override fun setSky(sky: SkySetting) {
         if (destroyed) return
+        lastSky = sky
         GodotWorldBridge.enqueueSky(sky)
     }
 
     override fun setSettings(settings: RenderSettings) {
-        // Godot-Qualitaet wird in project.godot / WorldEnvironment gefuehrt.
+        if (destroyed) return
+        lastSettings = settings
+        enqueueGraphics(settings)
+    }
+
+    private fun enqueueGraphics(settings: RenderSettings) {
+        val params = mapGraphicsSettings(settings)
+        GodotWorldBridge.enqueueGraphics(
+            shadowEnabled = params.shadowEnabled,
+            shadowMaxDistM = params.shadowMaxDistM,
+            drawDistM = params.drawDistM,
+            resolutionScale = params.resolutionScale,
+            particlesEnabled = params.particlesEnabled,
+        )
     }
 
     override fun pause() {
@@ -111,12 +142,49 @@ internal class GodotWorldRenderer(
     }
 
     fun setWeather(rain: Boolean, gravel: Boolean = false) {
-        if (!destroyed) GodotWorldBridge.enqueueWeather(rain, gravel)
+        if (destroyed) return
+        lastRain = rain
+        lastGravel = gravel
+        GodotWorldBridge.enqueueWeather(rain, gravel)
     }
 
     companion object {
         private const val PREFS_NAME = "trailscape.indoor.engine"
         private const val KEY_USE_GODOT = "use_godot_engine"
+
+        internal data class GraphicsParams(
+            val shadowEnabled: Boolean,
+            val shadowMaxDistM: Double,
+            val drawDistM: Double,
+            val resolutionScale: Double,
+            val particlesEnabled: Boolean,
+        )
+
+        internal fun mapGraphicsSettings(settings: RenderSettings): GraphicsParams {
+            val shadowEnabled = settings.shadows
+            val isUltra = settings.effectQuality >= 2 || settings.shadowFarM > 400.0 || settings.terrainShadows
+            val isHigh = !isUltra && (settings.effectQuality >= 1 || settings.reflections || settings.treeDetail >= 1)
+            val shadowMaxDistM = when {
+                !shadowEnabled -> 0.0
+                isUltra -> 220.0
+                isHigh -> 160.0
+                else -> 95.0
+            }
+            val drawDistM = when {
+                !settings.trees && !settings.fog -> 900.0
+                isUltra -> 3000.0
+                isHigh -> 2200.0
+                !settings.shadows || settings.resolutionScale < 0.85 -> 1200.0
+                else -> 1800.0
+            }
+            return GraphicsParams(
+                shadowEnabled = shadowEnabled,
+                shadowMaxDistM = shadowMaxDistM,
+                drawDistM = drawDistM,
+                resolutionScale = settings.resolutionScale.coerceIn(0.65, 1.0),
+                particlesEnabled = settings.resolutionScale >= 0.75,
+            )
+        }
 
         /** Standardmaessig aktiv: Godot 4 als 3D-Game-Engine (ueber Einstellungen umschaltbar). */
         fun isEnabled(context: Context): Boolean =
