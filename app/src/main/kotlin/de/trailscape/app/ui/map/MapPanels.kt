@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -33,6 +35,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,11 +49,14 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.app.i18n.UiText
+import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.components.ActionTileRow
-import de.trailscape.app.ui.components.Fact
 import de.trailscape.app.ui.components.HoldToEndButton
 import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.components.TileAction
@@ -61,6 +67,7 @@ import de.trailscape.app.ui.theme.LocalAtlasColors
 import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.OverlayCardPaddingVertical
 import de.trailscape.app.ui.theme.OverlayGap
+import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.Ride
 import de.trailscape.core.RideHighlight
 import de.trailscape.core.TrackPoint
@@ -95,7 +102,7 @@ import kotlin.math.roundToInt
  * sich im Sekundentakt hereinschiebt, ist auf dem Rad eher unruhig als schoen.
  */
 
-/** Ein grosser Wert mit Beschriftung (`_Metric` im Original) — dieselbe Stat-Grammatik wie in jedem Tab ([Fact]). */
+/** Ein grosser Wert mit Beschriftung (`_Metric` im Original), mit automatischer Schriftanpassung gegen Abschneiden. */
 @Composable
 internal fun Metric(
     value: String,
@@ -103,7 +110,44 @@ internal fun Metric(
     modifier: Modifier = Modifier,
     big: Boolean = false,
 ) {
-    Fact(label = label, value = value, modifier = modifier, compact = !big)
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val valueStyle = (if (big) {
+        MaterialTheme.typography.headlineSmall
+    } else {
+        MaterialTheme.typography.titleMedium
+    }).tabular()
+    val maxValueSp = if (big) 24.sp else 16.sp
+    val minValueSp = if (big) 13.sp else 11.sp
+    Column(modifier = modifier) {
+        BasicText(
+            text = label,
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = 9.sp,
+                maxFontSize = 12.sp,
+                stepSize = 1.sp,
+            ),
+            style = labelStyle.copy(
+                lineHeight = TextUnit.Unspecified,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        BasicText(
+            text = value,
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = minValueSp,
+                maxFontSize = maxValueSp,
+                stepSize = 1.sp,
+            ),
+            style = valueStyle.copy(
+                lineHeight = TextUnit.Unspecified,
+                color = LocalContentColor.current,
+            ),
+        )
+    }
 }
 
 /**
@@ -156,8 +200,12 @@ internal fun LiveRecordingCard(
     // Die Zielzeile („Noch 12 km bis zum Wochenziel", `LiveZielZeile.kt`),
     // `null` = keine.
     zielZeile: ZielZeile? = null,
+    // Minuten anhaltender GPS-Stille (>= 3 min), `null` = GPS aktiv oder pausiert.
+    gpsSilentMinutes: Int? = null,
 ) {
     val formats = LocalAppFormats.current
+    val gpsIssue = (gpsSilentMinutes != null && (!paused || autoPaused)) || (!paused && pointCount == 0)
+    val statusColor = if (gpsIssue) LocalSignalColors.current.caution else MaterialTheme.colorScheme.error
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -172,26 +220,26 @@ internal fun LiveRecordingCard(
             ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RecordDot(color = MaterialTheme.colorScheme.error, size = 12.dp)
+                RecordDot(color = statusColor, size = 12.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = when {
-                        paused && autoPaused -> stringResource(R.string.map_live_status_auto_paused)
-                        paused -> stringResource(R.string.map_live_status_paused)
-                        else -> stringResource(R.string.map_live_status_recording)
-                    },
+                    text = liveRecordingStatusText(paused, autoPaused, pointCount, gpsSilentMinutes).asString(),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    color = statusColor,
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = pluralStringResource(R.plurals.map_live_points_count, pointCount, pointCount),
+                    maxLines = 1,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Metric(
                     modifier = Modifier.weight(1f),
                     big = true,
@@ -255,11 +303,13 @@ internal fun LiveRecordingCard(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (paused) {
+                        text = if (paused) {
                             stringResource(R.string.map_live_resume_action)
                         } else {
                             stringResource(R.string.map_live_pause_action)
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.width(OverlayGap))
@@ -525,7 +575,7 @@ internal fun RideCard(
 /** Kennzahlen gleich breit nebeneinander (Wert, Beschriftung). */
 @Composable
 private fun MetricRow(metrics: List<Pair<String, String>>, modifier: Modifier = Modifier) {
-    Row(modifier = modifier) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         metrics.forEach { (value, label) ->
             Metric(modifier = Modifier.weight(1f), value = value, label = label)
         }
@@ -533,6 +583,21 @@ private fun MetricRow(metrics: List<Pair<String, String>>, modifier: Modifier = 
         // vollen Zeile, damit alle Blaetter auf derselben Flucht stehen.
         repeat(4 - metrics.size) { Spacer(Modifier.weight(1f)) }
     }
+}
+
+/** Statuszeile der Live-Leiste inkl. GPS-Warte-/Ausfallhinweis. */
+internal fun liveRecordingStatusText(
+    paused: Boolean,
+    autoPaused: Boolean,
+    pointCount: Int,
+    gpsSilentMinutes: Int?,
+): UiText = when {
+    gpsSilentMinutes != null && (!paused || autoPaused) ->
+        UiText.Res(R.string.map_live_status_no_gps, listOf(gpsSilentMinutes))
+    paused && autoPaused -> UiText.Res(R.string.map_live_status_auto_paused)
+    paused -> UiText.Res(R.string.map_live_status_paused)
+    pointCount == 0 -> UiText.Res(R.string.map_live_status_waiting_gps)
+    else -> UiText.Res(R.string.map_live_status_recording)
 }
 
 // Die fruehere `NavigationCard` („X km übrig / Beenden") ist durch das

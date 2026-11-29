@@ -15,6 +15,12 @@ import kotlin.math.tan
  *    im Fahrmodus.
  *  * Kilometer-XP (+20 XP/km) live waehrend der Fahrt.
  */
+/** Strukturierter Toast-Anlass des Outdoor-RPG-Loops fuer saubere i18n in der UI. */
+sealed interface OutdoorGameToast {
+    data class NewArea(val xp: Long, val areaNumber: Int) : OutdoorGameToast
+    data class DistanceMilestone(val xp: Long, val km: Int) : OutdoorGameToast
+}
+
 data class OutdoorGameState(
     val sessionXp: Long = 0L,
     val sessionDrops: Long = 0L,
@@ -24,6 +30,7 @@ data class OutdoorGameState(
     val climbGradePct: Double = 0.0,
     val recentToast: String? = null,
     val toastCounter: Int = 0,
+    val toastEvent: OutdoorGameToast? = null,
 )
 
 class OutdoorGameLoop(
@@ -37,6 +44,7 @@ class OutdoorGameLoop(
     private var climbStartEle: Double? = null
     private var climbGainM = 0.0
     private var toast: String? = null
+    private var toastEvent: OutdoorGameToast? = null
     private var toastUntilMs = 0L
     private var toastCounter = 0
 
@@ -56,6 +64,7 @@ class OutdoorGameLoop(
             sessionXp += 25L
             sessionDrops += 75L
             toast = "+25 XP · Neues Gebiet #$newTilesCount!"
+            toastEvent = OutdoorGameToast.NewArea(xp = 25L, areaNumber = newTilesCount)
             toastUntilMs = nowMs + 4000L
             toastCounter++
         }
@@ -65,10 +74,12 @@ class OutdoorGameLoop(
         if (wholeKm > lastKmAwarded) {
             val delta = wholeKm - lastKmAwarded
             lastKmAwarded = wholeKm
-            sessionXp += delta * 20L
+            val deltaXp = delta * 20L
+            sessionXp += deltaXp
             sessionDrops += delta * 45L
             if (nowMs > toastUntilMs) {
-                toast = "+${delta * 20} XP · $wholeKm km"
+                toast = "+$deltaXp XP · $wholeKm km"
+                toastEvent = OutdoorGameToast.DistanceMilestone(xp = deltaXp, km = wholeKm)
                 toastUntilMs = nowMs + 3000L
                 toastCounter++
             }
@@ -93,6 +104,7 @@ class OutdoorGameLoop(
             climbGradePct = gradePct,
             recentToast = if (nowMs <= toastUntilMs) toast else null,
             toastCounter = toastCounter,
+            toastEvent = if (nowMs <= toastUntilMs) toastEvent else null,
         )
     }
 

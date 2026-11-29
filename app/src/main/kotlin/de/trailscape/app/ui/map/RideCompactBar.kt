@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
@@ -28,17 +30,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.stringResource
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
@@ -48,6 +50,7 @@ import de.trailscape.core.LiveSensorAnzeige
 import de.trailscape.app.ui.components.HoldToEndButton
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalAtlasColors
+import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.OverlayCardPaddingVertical
 import de.trailscape.app.ui.theme.OverlayGap
 import de.trailscape.core.formatDuration
@@ -101,10 +104,13 @@ internal fun RideCompactBar(
     // Die Live-Sensorwerte — dieselbe Quelle wie im Fahrmodus; Parameter nur
     // fuer Screenshot-Tests.
     sensoren: LiveSensorAnzeige = rememberLiveSensorAnzeige(),
+    pointCount: Int = 1,
+    gpsSilentMinutes: Int? = null,
 ) {
 
     val language = LocalAppLanguage.current
     val formats = LocalAppFormats.current
+    val gpsStatus = kompaktGpsStatus(paused, autoPaused, pointCount, gpsSilentMinutes)
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -119,6 +125,29 @@ internal fun RideCompactBar(
                 vertical = OverlayCardPaddingVertical,
             ),
         ) {
+            if (gpsStatus != null) {
+                val caution = LocalSignalColors.current.caution
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = if (gpsSilentMinutes != null) Icons.Filled.GpsOff else Icons.Filled.GpsNotFixed,
+                        contentDescription = null,
+                        tint = caution,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = gpsStatus.asString(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = caution,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 CompactValue(
                     modifier = Modifier.weight(1.2f),
@@ -246,18 +275,26 @@ private fun KompaktAktion(
         contentColor = content,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
+            Spacer(Modifier.width(6.dp))
+            BasicText(
                 text = label,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                softWrap = false,
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 10.sp,
+                    maxFontSize = 14.sp,
+                    stepSize = 1.sp,
+                ),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    lineHeight = TextUnit.Unspecified,
+                    fontWeight = FontWeight.Bold,
+                    color = content,
+                ),
             )
         }
     }
@@ -304,12 +341,19 @@ private fun CompactValue(
                 color = MaterialTheme.colorScheme.onSurface,
             ),
         )
-        Text(
+        BasicText(
             text = label,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = 8.sp,
+                maxFontSize = 11.sp,
+                stepSize = 1.sp,
+            ),
+            style = MaterialTheme.typography.labelSmall.copy(
+                lineHeight = TextUnit.Unspecified,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
         )
     }
 }
@@ -361,6 +405,24 @@ internal fun kompaktTempoSpoken(
             ?.let { UiText.Res(R.string.map_compact_speed_cd, listOf(formatDecimal(it, 1, language))) }
             ?: UiText.Res(R.string.map_compact_speed_unknown_cd)
     }
+
+/**
+ * GPS-Hinweis fuer die Kompaktleiste: bei anhaltender GPS-Stille (>= 3 min, auch
+ * in Auto-Pause) oder vor dem ersten Fix waehrend laufender Aufzeichnung; `null`,
+ * sobald Punkte ankommen oder manuell pausiert wird.
+ */
+internal fun kompaktGpsStatus(
+    paused: Boolean,
+    autoPaused: Boolean,
+    pointCount: Int,
+    gpsSilentMinutes: Int?,
+): UiText? = when {
+    gpsSilentMinutes != null && (!paused || autoPaused) ->
+        UiText.Res(R.string.map_compact_gps_lost_status, listOf(gpsSilentMinutes))
+    !paused && pointCount == 0 ->
+        UiText.Res(R.string.map_compact_gps_waiting_status)
+    else -> null
+}
 
 /** Schriftgroesse der Kompaktwerte — gross genug fuer den Lenker-Blick, flach genug fuer die Karte. */
 private val CompactValueSize = 24.sp
