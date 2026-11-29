@@ -39,6 +39,11 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         godotInstance = godot
     }
 
+    private fun findGodotFragment(): org.godotengine.godot.GodotFragment? =
+        godotFragmentRef
+            ?: (supportFragmentManager.findFragmentByTag(GODOT_FRAGMENT_TAG) as? org.godotengine.godot.GodotFragment)
+                ?.also { godotFragmentRef = it }
+
     /**
      * Zeigt die dauerhaft im Fenster eingehaengte Godot-4-Ebene hinter dem
      * Compose-HUD. Da die `GLSurfaceView` nie aus dem Fenster entfernt wird,
@@ -48,19 +53,25 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         val container = godotHostContainer ?: return
         container.visibility = android.view.View.VISIBLE
         isGodotVisible = true
-        val existing = godotFragmentRef
-            ?: (supportFragmentManager.findFragmentByTag(GODOT_FRAGMENT_TAG) as? org.godotengine.godot.GodotFragment)
+        val existing = findGodotFragment()
         if (existing != null) {
-            godotFragmentRef = existing
             attachGodot(existing.godot)
             runCatching { existing.godot?.onStart(existing) }
             runCatching { existing.godot?.onResume(existing) }
             return
         }
         container.post {
+            if (!isGodotVisible || isFinishing || isDestroyed) return@post
             runCatching {
+                val already = findGodotFragment()
+                if (already != null) {
+                    attachGodot(already.godot)
+                    already.godot?.onStart(already)
+                    already.godot?.onResume(already)
+                    return@runCatching
+                }
                 val fm = supportFragmentManager
-                if (!fm.isStateSaved && fm.findFragmentByTag(GODOT_FRAGMENT_TAG) == null) {
+                if (!fm.isStateSaved) {
                     val created = org.godotengine.godot.GodotFragment()
                     fm.beginTransaction()
                         .replace(GODOT_CONTAINER_ID, created, GODOT_FRAGMENT_TAG)
@@ -80,7 +91,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
 
     internal fun hideGodotWorld() {
         isGodotVisible = false
-        godotFragmentRef?.let { frag ->
+        findGodotFragment()?.let { frag ->
             runCatching { frag.godot?.onPause(frag) }
         }
         godotHostContainer?.visibility = android.view.View.INVISIBLE
@@ -194,6 +205,27 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
             godotHostContainer?.visibility = android.view.View.VISIBLE
             godotHostContainer?.requestLayout()
         }
+    }
+
+    /**
+     * `FragmentActivity` setzt angehaengte Fragments erst in `onPostResume()` fort.
+     * Wenn Godot gerade versteckt ist (`!isGodotVisible`), wuerde das `GodotFragment`
+     * beim Rueckkehr aus dem Hintergrund sonst unsichtbar im GL-Thread weiterrendern.
+     */
+    override fun onPostResume() {
+        super.onPostResume()
+        if (!isGodotVisible) {
+            findGodotFragment()?.let { frag ->
+                runCatching { frag.godot?.onPause(frag) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        godotInstance = null
+        godotFragmentRef = null
+        godotHostContainer = null
     }
 
     override fun onNewIntent(intent: Intent) {
