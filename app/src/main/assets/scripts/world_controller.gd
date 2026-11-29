@@ -79,9 +79,11 @@ var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
 var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
+var current_building_night: float = 0.0
 var road_materials: Array = []
 var terrain_materials: Array = []
 var water_materials: Array = []
+var building_materials: Array = []
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
@@ -89,6 +91,14 @@ var foliage_shader: Shader = null
 var road_shader: Shader = null
 var terrain_shader: Shader = null
 var water_shader: Shader = null
+var building_shader: Shader = null
+var grass_shader: Shader = null
+var grass_tuft_mesh: ArrayMesh = null
+var grass_material: ShaderMaterial = null
+var vegetation_quality: int = 0 # 0 = STANDARD (disabled), 1 = HIGH (~60%), 2 = ULTRA (100%)
+var vegetation_nodes: Array = [] # Array of { "mmi": MultiMeshInstance3D, "high_count": int, "full_count": int }
+var track_surfaces: Array = []
+var track_seg_grid: Dictionary = {} # Vector2i -> Array of int segment indices
 var terrain_textures: Dictionary = {} # key -> ImageTexture
 var fallback_white_tex: ImageTexture = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
@@ -101,8 +111,11 @@ func _ready() -> void:
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
 	_load_water_shader()
+	_load_building_shader()
+	grass_shader = load("res://shaders/grass_wind.gdshader") as Shader
 	_load_terrain_assets()
 	_load_tree_library()
+	_build_grass_tuft_mesh()
 
 	# Load real 3D cyclist & bike models
 	player_actor = _setup_rider_actor(player_rig, "res://indoor/models/rider.glb", false, {})
@@ -178,7 +191,7 @@ func _ready() -> void:
 	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null, " terrainTex=", terrain_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -207,6 +220,8 @@ func _poll_commands() -> void:
 				_load_world(str(parsed.get("dir", "")))
 			"LOAD_TEST_SCENE":
 				_load_test_scene()
+			"UNLOAD_WORLD":
+				_unload_world()
 			"AVATAR":
 				var cols = parsed.get("colors", {})
 				if typeof(cols) == TYPE_DICTIONARY:
@@ -255,6 +270,10 @@ func _poll_commands() -> void:
 						rain_particles.emitting = false
 					if gravel_particles != null:
 						gravel_particles.emitting = false
+				var new_veg_q := _parse_vegetation_quality(parsed)
+				if new_veg_q != vegetation_quality:
+					vegetation_quality = new_veg_q
+					_update_vegetation_quality()
 
 func _poll_state(delta: float) -> void:
 	if bridge == null:
@@ -397,7 +416,7 @@ func _poll_state(delta: float) -> void:
 		if gravel_mat != null and spray_active:
 			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
 
-	# Smoothly transition road, terrain & water wetness for rain reflections & ripples
+	# Smoothly transition road, terrain, water & vegetation wetness for rain reflections & ripples
 	var target_wet := 1.0 if rain_enabled else 0.0
 	if absf(current_wetness - target_wet) > 0.005:
 		current_wetness = lerpf(current_wetness, target_wet, clampf(delta * 1.4, 0.0, 1.0))
@@ -406,6 +425,8 @@ func _poll_state(delta: float) -> void:
 		road_materials = _sync_shader_wetness(road_materials, current_wetness)
 		terrain_materials = _sync_shader_wetness(terrain_materials, current_wetness)
 		water_materials = _sync_shader_wetness(water_materials, current_wetness)
+		if grass_material != null and is_instance_valid(grass_material):
+			grass_material.set_shader_parameter("wetness", current_wetness)
 
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
@@ -438,6 +459,8 @@ func _load_world(dir_path: String) -> void:
 	track_e = PackedFloat32Array(tr.get("e", []))
 	track_n = PackedFloat32Array(tr.get("n", []))
 	track_u = PackedFloat32Array(tr.get("u", []))
+	var raw_surfaces: Variant = tr.get("surfaces", [])
+	track_surfaces = raw_surfaces if typeof(raw_surfaces) == TYPE_ARRAY else []
 	tiles_meta = data.get("tiles", [])
 	print("TrailscapeGodot: loaded track pts=", track_e.size(), " tiles=", tiles_meta.size())
 	if track_e.size() >= 2:
@@ -447,6 +470,7 @@ func _load_world(dir_path: String) -> void:
 		world_root.position = -floating_origin
 		arch_root.position = -floating_origin
 	cam_snapped = true
+	_build_track_seg_grid()
 	_place_route_arches()
 	_place_roadside_posts()
 	_stream_tiles(0.0)
@@ -468,12 +492,48 @@ func _load_test_scene() -> void:
 		track_e[i] = cos(a) * radius
 		track_n[i] = sin(a) * radius
 		track_u[i] = sin(a * 2.0) * 18.0
+	track_surfaces = [{"fromM": 0.0, "toM": 3000.0, "kind": "ASPHALT", "highway": "tertiary", "widthM": 5.0}]
 	tiles_meta = []
 	cam_snapped = true
+	_build_track_seg_grid()
 	_place_route_arches()
 	_place_roadside_posts()
+	if vegetation_quality > 0:
+		_spawn_roadside_vegetation()
 	if bridge != null:
 		bridge.call("notifyWorldReady")
+
+func _unload_world() -> void:
+	_clear_tiles()
+	world_dir = ""
+	track_length_m = 0.0
+	track_step_m = 5.0
+	track_loop = false
+	track_e = PackedFloat32Array()
+	track_n = PackedFloat32Array()
+	track_u = PackedFloat32Array()
+	tiles_meta = []
+	floating_origin = Vector3.ZERO
+	world_root.position = Vector3.ZERO
+	arch_root.position = Vector3.ZERO
+	ghost_rig.visible = false
+	pacer_rig.visible = false
+	for pa in pack_actors:
+		var pr: Node3D = pa.get("root") as Node3D
+		if pr != null and is_instance_valid(pr):
+			pr.visible = false
+
+func _tile_anchor_enu(t: Dictionary) -> Vector3:
+	var anchor_e := float(t.get("anchorE", 0.0))
+	var anchor_n := float(t.get("anchorN", 0.0))
+	var anchor_u := float(t.get("anchorU", 0.0))
+	var anchor_arr: Variant = t.get("anchor", null)
+	if typeof(anchor_arr) == TYPE_ARRAY and (anchor_arr as Array).size() >= 3:
+		var arr := anchor_arr as Array
+		anchor_e = float(arr[0])
+		anchor_n = float(arr[1])
+		anchor_u = float(arr[2])
+	return Vector3(anchor_e, anchor_n, anchor_u)
 
 func _stream_tiles(dist_m: float) -> void:
 	if tiles_meta.is_empty() or world_dir.is_empty():
@@ -523,18 +583,14 @@ func _stream_tiles(dist_m: float) -> void:
 				if err == OK:
 					var scene_node := doc.generate_scene(state)
 					if scene_node is Node3D:
-						var anchor_e := float(t.get("anchorE", 0.0))
-						var anchor_n := float(t.get("anchorN", 0.0))
-						var anchor_u := float(t.get("anchorU", 0.0))
-						var anchor_arr = t.get("anchor", null)
-						if typeof(anchor_arr) == TYPE_ARRAY and anchor_arr.size() >= 3:
-							anchor_e = float(anchor_arr[0])
-							anchor_n = float(anchor_arr[1])
-							anchor_u = float(anchor_arr[2])
-						scene_node.position = Vector3(anchor_e, anchor_u, -anchor_n)
+						var anchor := _tile_anchor_enu(t)
+						scene_node.position = Vector3(anchor.x, anchor.z, -anchor.y)
+						scene_node.set_meta("tile_meta", t)
 						_enhance_tile_materials(scene_node)
 						if str(tid).begins_with("L0_"):
 							_upgrade_tile_trees(scene_node)
+							if vegetation_quality > 0:
+								_spawn_roadside_vegetation(scene_node, t)
 						world_root.add_child(scene_node)
 						loaded_tiles[tid] = scene_node
 						tiles_changed = true
@@ -544,6 +600,7 @@ func _stream_tiles(dist_m: float) -> void:
 
 	if tiles_changed:
 		_update_coarse_terrain_subs()
+		_prune_vegetation_nodes()
 
 func _update_coarse_terrain_subs() -> void:
 	for tid in loaded_tiles.keys():
@@ -568,6 +625,9 @@ func _update_coarse_terrain_subs() -> void:
 					sub.visible = not loaded_tiles.has(fine_id)
 
 func _clear_tiles() -> void:
+	_clear_roadside_vegetation()
+	track_surfaces.clear()
+	track_seg_grid.clear()
 	for node in loaded_tiles.values():
 		if is_instance_valid(node):
 			node.queue_free()
@@ -575,6 +635,7 @@ func _clear_tiles() -> void:
 	road_materials.clear()
 	terrain_materials.clear()
 	water_materials.clear()
+	building_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
 	for child in arch_root.get_children():
@@ -735,6 +796,39 @@ func _sync_water_atmosphere() -> void:
 				alive.append(wr)
 	water_materials = alive
 
+func _load_building_shader() -> void:
+	building_shader = load("res://shaders/building_detail.gdshader") as Shader
+
+func _make_building_material(orig: StandardMaterial3D) -> Material:
+	if building_shader == null:
+		var sm := orig.duplicate() as StandardMaterial3D
+		sm.roughness = 0.84
+		sm.metallic = 0.04
+		return sm
+	var mname := orig.resource_name.to_lower()
+	var is_roof := "roof" in mname
+	var has_tex := orig.albedo_texture != null
+	var sh := ShaderMaterial.new()
+	sh.shader = building_shader
+	sh.set_shader_parameter("has_albedo_tex", has_tex)
+	sh.set_shader_parameter("albedo_tex", orig.albedo_texture if has_tex else fallback_white_tex)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	sh.set_shader_parameter("is_roof", is_roof)
+	sh.set_shader_parameter("has_atlas_uv", not ("aerial" in mname))
+	sh.set_shader_parameter("night_amount", current_building_night)
+	building_materials.append(weakref(sh))
+	return sh
+
+func _sync_building_night() -> void:
+	var alive: Array = []
+	for wr in building_materials:
+		if wr is WeakRef:
+			var ref: Variant = (wr as WeakRef).get_ref()
+			if ref is ShaderMaterial and is_instance_valid(ref):
+				(ref as ShaderMaterial).set_shader_parameter("night_amount", current_building_night)
+				alive.append(wr)
+	building_materials = alive
+
 func _load_tree_library() -> void:
 	var bytes := FileAccess.get_file_as_bytes("res://indoor/models/trees.glb")
 	if bytes.is_empty():
@@ -810,9 +904,8 @@ func _enhance_tile_materials(node: Node) -> void:
 					sm.roughness = 0.90
 				elif mname == "mat_terrain" or ("terrain" in nlow and mname.is_empty()):
 					mi.set_surface_override_material(s, _make_terrain_detail_material(sm))
-				elif "building" in mname or "roof" in mname:
-					sm.roughness = 0.84
-					sm.metallic = 0.04
+				elif mname == "mat_building_wall" or mname == "mat_building_roof" or mname == "x_mat_roof_aerial" or "building" in mname or "roof" in mname or ("building" in nlow and mname.is_empty()):
+					mi.set_surface_override_material(s, _make_building_material(sm))
 				elif mname.begins_with("mat_route_") or mname.begins_with("x_mat_road_"):
 					if not mname.ends_with("_edge"):
 						mi.set_surface_override_material(s, _make_road_detail_material(sm, mname))
@@ -1423,6 +1516,18 @@ func _apply_atmosphere() -> void:
 		if is_instance_valid(ln):
 			(ln as Node3D).visible = lights_on
 
+	var dusk_w := 0.0
+	if is_night:
+		dusk_w = 1.0
+	elif hour >= 6.5 and hour < 7.6:
+		dusk_w = clampf((7.6 - hour) / 1.1, 0.0, 1.0)
+	elif hour > 18.45 and hour <= 20.0:
+		dusk_w = clampf((hour - 18.45) / 1.55, 0.0, 1.0)
+	if rain_enabled:
+		dusk_w = maxf(dusk_w, 0.30)
+	current_building_night = dusk_w
+	_sync_building_night()
+
 	if world_env.environment != null:
 		var env := world_env.environment
 		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
@@ -1553,6 +1658,931 @@ func _place_roadside_posts() -> void:
 	strip_mmi.multimesh = strip_mm
 	strip_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	arch_root.add_child(strip_mmi)
+
+# ==============================================================================
+# 3D Roadside Vegetation (MultiMeshInstance3D + GLES3 Wind Grass Shader)
+# ==============================================================================
+
+const VEG_STATION_STEP_M: float = 1.15
+const VEG_TEST_STEP_M: float = 1.50
+const VEG_MAX_TUFTS_PER_TILE: int = 1600
+const VEG_MAX_TEST_TUFTS: int = 6000
+const VEG_TILE_HALF_M: float = 128.0
+const VEG_GRID_CELLS: int = 32
+const VEG_CELL_SIZE_M: float = 8.0
+
+func _veg_hash01(a: int, b: int, c: int) -> float:
+	var h: int = (a * 374761393 + b * 668265263 + c * 2147483647) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
+	h = (h ^ (h >> 16)) & 0x7fffffff
+	return float(h & 0xffff) / 65535.0
+
+func _parse_vegetation_quality(parsed: Dictionary) -> int:
+	var explicit_q: String = str(parsed.get("quality", "")).to_upper()
+	if explicit_q == "ULTRA":
+		return 2
+	if explicit_q == "HIGH":
+		return 1
+	if explicit_q == "STANDARD":
+		return 0
+	var shadows_on := bool(parsed.get("shadows", true))
+	var draw_d := float(parsed.get("drawDist", 1800.0))
+	var shadow_d := float(parsed.get("shadowDist", 140.0))
+	if not shadows_on and draw_d < 1500.0:
+		return 0
+	if draw_d >= 2600.0 or shadow_d >= 200.0:
+		return 2
+	if draw_d >= 2000.0 or shadow_d >= 140.0:
+		return 1
+	return 0
+
+func _update_vegetation_quality() -> void:
+	if vegetation_quality > 0:
+		if tiles_meta.is_empty() and vegetation_nodes.is_empty() and track_e.size() >= 2:
+			_spawn_roadside_vegetation()
+		else:
+			for tid in loaded_tiles.keys():
+				if not str(tid).begins_with("L0_"):
+					continue
+				var tile_node: Node3D = loaded_tiles[tid]
+				if is_instance_valid(tile_node) and not tile_node.has_meta("veg_spawned"):
+					var t_meta_raw: Variant = tile_node.get_meta("tile_meta", {})
+					if typeof(t_meta_raw) == TYPE_DICTIONARY:
+						_spawn_roadside_vegetation(tile_node, t_meta_raw as Dictionary)
+	_prune_vegetation_nodes()
+	for item in vegetation_nodes:
+		var entry: Dictionary = item
+		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
+		if mmi == null or not is_instance_valid(mmi) or mmi.multimesh == null:
+			continue
+		var mm := mmi.multimesh
+		if vegetation_quality == 0:
+			mmi.visible = false
+			mm.visible_instance_count = 0
+		elif vegetation_quality == 1:
+			mmi.visible = true
+			mm.visible_instance_count = int(entry.get("high_count", mm.instance_count))
+		else:
+			mmi.visible = true
+			mm.visible_instance_count = -1
+
+func _prune_vegetation_nodes() -> void:
+	var alive: Array = []
+	for item in vegetation_nodes:
+		var entry: Dictionary = item
+		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
+		if mmi != null and is_instance_valid(mmi) and not mmi.is_queued_for_deletion():
+			alive.append(entry)
+	vegetation_nodes = alive
+
+func _clear_roadside_vegetation() -> void:
+	for item in vegetation_nodes:
+		var entry: Dictionary = item
+		var mmi: MultiMeshInstance3D = entry.get("mmi") as MultiMeshInstance3D
+		if mmi != null and is_instance_valid(mmi) and not mmi.is_queued_for_deletion():
+			mmi.queue_free()
+	vegetation_nodes.clear()
+
+func _build_grass_tuft_mesh() -> ArrayMesh:
+	if grass_shader != null:
+		var sh := ShaderMaterial.new()
+		sh.shader = grass_shader
+		sh.set_shader_parameter("wind_strength", 0.095)
+		sh.set_shader_parameter("wind_speed", 1.85)
+		sh.set_shader_parameter("wetness", current_wetness)
+		sh.set_shader_parameter("fade_start", 55.0)
+		sh.set_shader_parameter("fade_end", 75.0)
+		grass_material = sh
+	else:
+		grass_material = null
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+
+	# 3 crossed curved grass blades (5 tris each = 15 tris)
+	var blade_angles := [0.08, 1.98, 4.33]
+	var blade_heights := [0.31, 0.27, 0.34]
+	var blade_roots := [0.025, 0.032, 0.028]
+	var blade_leans := [0.13, 0.16, 0.11]
+	var blade_hws := [0.028, 0.026, 0.029]
+	for b in range(3):
+		_append_grass_blade(
+			verts, normals, uvs, colors, indices,
+			float(blade_angles[b]),
+			float(blade_heights[b]),
+			float(blade_roots[b]),
+			float(blade_leans[b]),
+			float(blade_hws[b]),
+			false,
+		)
+
+	# 4th taller slender stalk (3 tris) + 4-petal wildflower cup (4 tris) = 22 tris total
+	var stalk_angle := 1.04
+	var stalk_height := 0.40
+	var stalk_root := 0.018
+	var stalk_lean := 0.075
+	_append_grass_blade(
+		verts, normals, uvs, colors, indices,
+		stalk_angle, stalk_height, stalk_root, stalk_lean, 0.018, true,
+	)
+
+	var stalk_dir := Vector3(cos(stalk_angle), 0.0, sin(stalk_angle))
+	var tip_pos := stalk_dir * (stalk_root + stalk_lean) + Vector3(0.0, stalk_height, 0.0)
+	var flower_base_idx := verts.size()
+	verts.append(tip_pos + Vector3(0.0, -0.008, 0.0))
+	normals.append(Vector3.UP)
+	uvs.append(Vector2(1.0, 0.92))
+	colors.append(Color(0.86, 0.80, 0.56))
+
+	var petal_r := 0.044
+	for p in range(4):
+		var pa := stalk_angle + 0.22 + float(p) * (TAU * 0.25)
+		var pdir := Vector3(cos(pa), 0.0, sin(pa))
+		verts.append(tip_pos + pdir * petal_r + Vector3(0.0, 0.022, 0.0))
+		normals.append((Vector3.UP + pdir * 0.45).normalized())
+		uvs.append(Vector2(1.0, 1.0))
+		colors.append(Color(1.0, 1.0, 1.0))
+
+	for p in range(4):
+		var next_p := (p + 1) % 4
+		indices.append(flower_base_idx)
+		indices.append(flower_base_idx + 1 + p)
+		indices.append(flower_base_idx + 1 + next_p)
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.custom_aabb = AABB(Vector3(-0.35, -0.05, -0.35), Vector3(0.70, 0.60, 0.70))
+	if grass_material != null:
+		mesh.surface_set_material(0, grass_material)
+	else:
+		var fallback := StandardMaterial3D.new()
+		fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
+		fallback.vertex_color_use_as_albedo = true
+		fallback.roughness = 0.85
+		mesh.surface_set_material(0, fallback)
+	grass_tuft_mesh = mesh
+	return mesh
+
+func _append_grass_blade(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	uvs: PackedVector2Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array,
+	angle: float,
+	height: float,
+	root_r: float,
+	lean: float,
+	base_hw: float,
+	two_segment: bool,
+) -> void:
+	var dir := Vector3(cos(angle), 0.0, sin(angle))
+	var side := Vector3(-sin(angle), 0.0, cos(angle))
+	var origin := dir * root_r
+	var base_idx := verts.size()
+
+	var col_root := Color(0.21, 0.24, 0.14)
+	var col_mid1 := Color(0.31, 0.38, 0.19)
+	var col_mid2 := Color(0.41, 0.48, 0.25)
+	var col_tip := Color(0.47, 0.52, 0.29)
+
+	var n_left := Vector3(dir.x * 0.35 - side.x * 0.25, 0.90, dir.z * 0.35 - side.z * 0.25).normalized()
+	var n_right := Vector3(dir.x * 0.35 + side.x * 0.25, 0.90, dir.z * 0.35 + side.z * 0.25).normalized()
+
+	var rings: Array = (
+		[[0.0, 0.0, 1.0, col_root], [0.52, 0.32, 0.62, col_mid1]]
+		if two_segment
+		else [[0.0, 0.0, 1.0, col_root], [0.36, 0.18, 0.78, col_mid1], [0.73, 0.56, 0.44, col_mid2]]
+	)
+
+	for r in rings:
+		var hf := float(r[0])
+		var af := float(r[1])
+		var wf := float(r[2])
+		var col: Color = r[3]
+		var center := origin + dir * (lean * af) + Vector3(0.0, height * hf, 0.0)
+		var hw := base_hw * wf
+		verts.append(center - side * hw)
+		normals.append(n_left)
+		uvs.append(Vector2(0.0, hf))
+		colors.append(col)
+
+		verts.append(center + side * hw)
+		normals.append(n_right)
+		uvs.append(Vector2(0.0, hf))
+		colors.append(col)
+
+	var tip_idx := verts.size()
+	verts.append(origin + dir * lean + Vector3(0.0, height, 0.0))
+	normals.append(Vector3.UP)
+	uvs.append(Vector2(0.0, 1.0))
+	colors.append(col_tip)
+
+	var ring_count := rings.size()
+	for r_idx in range(ring_count - 1):
+		var i0 := base_idx + r_idx * 2
+		var i1 := i0 + 1
+		var i2 := i0 + 2
+		var i3 := i0 + 3
+		indices.append(i0); indices.append(i1); indices.append(i2)
+		indices.append(i1); indices.append(i3); indices.append(i2)
+
+	var top_ring := base_idx + (ring_count - 1) * 2
+	indices.append(top_ring)
+	indices.append(top_ring + 1)
+	indices.append(tip_idx)
+
+func _build_track_seg_grid() -> void:
+	track_seg_grid.clear()
+	var n := track_e.size()
+	if n < 2:
+		return
+	var tmp_buckets: Dictionary = {}
+	for i in range(n - 1):
+		var e0 := track_e[i]
+		var n0 := track_n[i]
+		var e1 := track_e[i + 1]
+		var n1 := track_n[i + 1]
+		var cx0 := floori(minf(e0, e1) / 16.0)
+		var cx1 := floori(maxf(e0, e1) / 16.0)
+		var cz0 := floori(minf(n0, n1) / 16.0)
+		var cz1 := floori(maxf(n0, n1) / 16.0)
+		for cx in range(cx0, cx1 + 1):
+			for cz in range(cz0, cz1 + 1):
+				var key := Vector2i(cx, cz)
+				if not tmp_buckets.has(key):
+					tmp_buckets[key] = []
+				(tmp_buckets[key] as Array).append(i)
+	track_seg_grid = tmp_buckets
+
+func _default_surface_width(kind: String) -> float:
+	match kind:
+		"ASPHALT":
+			return 5.0
+		"COBBLESTONE":
+			return 4.0
+		"CONCRETE":
+			return 3.5
+		"WOOD":
+			return 2.5
+		"GRASS", "SAND":
+			return 2.0
+		"DIRT":
+			return 1.5
+		_:
+			return 3.0
+
+func _surface_info_at(dist_m: float) -> Dictionary:
+	if track_surfaces.is_empty():
+		return {"kind": "ASPHALT", "highway": "tertiary", "half_width": 2.5, "is_urban": false, "is_bridge": false}
+	var d := fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else clampf(dist_m, 0.0, track_length_m)
+	var lo := 0
+	var hi := track_surfaces.size() - 1
+	while lo < hi:
+		var mid := (lo + hi) >> 1
+		var s: Dictionary = track_surfaces[mid]
+		if float(s.get("toM", 0.0)) <= d:
+			lo = mid + 1
+		else:
+			hi = mid
+	var sec: Dictionary = track_surfaces[lo]
+	var kind: String = str(sec.get("kind", "UNKNOWN")).to_upper()
+	var highway: String = str(sec.get("highway", "")).to_lower()
+	var raw_w: Variant = sec.get("widthM", null)
+	var width_m := float(raw_w) if ((raw_w is float or raw_w is int) and float(raw_w) > 0.0) else _default_surface_width(kind)
+	var is_urban := (
+		highway == "residential"
+		or highway == "living_street"
+		or highway == "pedestrian"
+		or highway == "service"
+		or kind == "PAVING_STONES"
+		or kind == "COBBLESTONE"
+	)
+	return {
+		"kind": kind,
+		"highway": highway,
+		"half_width": width_m * 0.5,
+		"is_urban": is_urban,
+		"is_bridge": kind == "WOOD",
+	}
+
+func _is_near_other_track(e: float, n: float, cur_dist_m: float, min_gap_m: float) -> bool:
+	if track_seg_grid.is_empty():
+		return false
+	var cx := floori(e / 16.0)
+	var cz := floori(n / 16.0)
+	for ox in range(cx - 1, cx + 2):
+		for oz in range(cz - 1, cz + 2):
+			var key := Vector2i(ox, oz)
+			if not track_seg_grid.has(key):
+				continue
+			var segs: Array = track_seg_grid[key]
+			for s_raw in segs:
+				var s_idx := int(s_raw)
+				var seg_d := (float(s_idx) + 0.5) * track_step_m
+				var dd := absf(seg_d - cur_dist_m)
+				if track_loop and track_length_m > 0.0:
+					dd = minf(dd, track_length_m - dd)
+				if dd <= 18.0:
+					continue
+				var ax := track_e[s_idx]
+				var az := track_n[s_idx]
+				var bx := track_e[s_idx + 1]
+				var bz := track_n[s_idx + 1]
+				var d2 := _point_to_seg_dist_sq(e, n, ax, az, bx, bz)
+				var other_hw := float(_surface_info_at(seg_d)["half_width"])
+				var lim := other_hw + min_gap_m
+				if d2 < lim * lim:
+					return true
+	return false
+
+func _is_near_arch(dist_m: float) -> bool:
+	for item in route_arches:
+		var arch_d := float((item as Dictionary).get("dist", -1000.0))
+		var dd := absf(dist_m - arch_d)
+		if track_loop and track_length_m > 0.0:
+			dd = minf(dd, track_length_m - dd)
+		if dd < 4.5:
+			return true
+	return absf(dist_m - 25.0) < 4.5
+
+func _point_to_seg_dist_sq(px: float, pz: float, ax: float, az: float, bx: float, bz: float) -> float:
+	var dx := bx - ax
+	var dz := bz - az
+	var l2 := dx * dx + dz * dz
+	if l2 <= 1e-8:
+		return (px - ax) * (px - ax) + (pz - az) * (pz - az)
+	var t := clampf(((px - ax) * dx + (pz - az) * dz) / l2, 0.0, 1.0)
+	var qx := ax + dx * t - px
+	var qz := az + dz * t - pz
+	return qx * qx + qz * qz
+
+func _spawn_roadside_vegetation(tile_root: Node3D = null, tile_meta: Dictionary = {}) -> void:
+	if track_e.size() < 2 or track_length_m < 10.0:
+		return
+	if grass_tuft_mesh == null:
+		_build_grass_tuft_mesh()
+
+	var high_xforms: Array[Transform3D] = []
+	var high_customs: Array[Color] = []
+	var extra_xforms: Array[Transform3D] = []
+	var extra_customs: Array[Color] = []
+
+	if tile_root == null:
+		_spawn_corridor_vegetation(high_xforms, high_customs, extra_xforms, extra_customs)
+		_create_vegetation_multimesh(arch_root, high_xforms, high_customs, extra_xforms, extra_customs)
+		return
+
+	tile_root.set_meta("veg_spawned", true)
+	var anchor := _tile_anchor_enu(tile_meta)
+	var min_e := anchor.x - VEG_TILE_HALF_M
+	var max_e := anchor.x + VEG_TILE_HALF_M
+	var min_n := anchor.y - VEG_TILE_HALF_M
+	var max_n := anchor.y + VEG_TILE_HALF_M
+
+	var candidates := _collect_tile_candidates(min_e, max_e, min_n, max_n)
+	if candidates.is_empty():
+		return
+
+	var active_cells := PackedByteArray()
+	active_cells.resize(VEG_GRID_CELLS * VEG_GRID_CELLS)
+	active_cells.fill(0)
+	for cand_raw in candidates:
+		var cand: Dictionary = cand_raw
+		var lx := float(cand["e"]) - anchor.x
+		var lz := anchor.y - float(cand["n"])
+		var cx := clampi(int((lx + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+		var cz := clampi(int((lz + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+		active_cells[cz * VEG_GRID_CELLS + cx] = 1
+
+	var lookup := _extract_tile_veg_lookup(tile_root, active_cells)
+	var grid_cells: Dictionary = lookup["cells"]
+	var terrain_img: Image = lookup["terrain_img"] as Image
+
+	for cand_raw in candidates:
+		if high_xforms.size() + extra_xforms.size() >= VEG_MAX_TUFTS_PER_TILE:
+			break
+		var cand: Dictionary = cand_raw
+		var e := float(cand["e"])
+		var n := float(cand["n"])
+		var lx := e - anchor.x
+		var lz := anchor.y - n
+		var track_ly := float(cand["u"]) - anchor.z
+		var cx := clampi(int((lx + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+		var cz := clampi(int((lz + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+		var hit := _query_tile_ground(lx, lz, grid_cells, cz * VEG_GRID_CELLS + cx)
+		if not bool(hit["ok"]):
+			continue
+		var ground_ly := float(hit["y"])
+		if absf(ground_ly - track_ly) > 4.5:
+			continue
+
+		var station_k := int(cand["k"])
+		var band := int(cand["band"])
+		var side_idx := int(cand["side_idx"])
+		var custom_col := _choose_tuft_custom_color(e, n, station_k, band, side_idx, lx, lz, terrain_img)
+		if custom_col.a < -0.5:
+			continue
+		var sxz := float(cand["sxz"])
+		var sy := float(cand["sy"])
+		var xform := _build_tuft_transform(lx, ground_ly - 0.025, lz, station_k, band, side_idx, sxz, sy)
+		if _veg_hash01(station_k, band, side_idx + 911) < 0.60:
+			high_xforms.append(xform)
+			high_customs.append(custom_col)
+		else:
+			extra_xforms.append(xform)
+			extra_customs.append(custom_col)
+
+	_create_vegetation_multimesh(tile_root, high_xforms, high_customs, extra_xforms, extra_customs)
+
+func _spawn_corridor_vegetation(
+	high_xforms: Array[Transform3D],
+	high_customs: Array[Color],
+	extra_xforms: Array[Transform3D],
+	extra_customs: Array[Color],
+) -> void:
+	var max_k := int(floorf((track_length_m - 0.5) / VEG_TEST_STEP_M))
+	for k in range(max_k + 1):
+		if high_xforms.size() + extra_xforms.size() >= VEG_MAX_TEST_TUFTS:
+			break
+		var d := float(k) * VEG_TEST_STEP_M
+		if _is_near_arch(d):
+			continue
+		var surf := _surface_info_at(d)
+		if bool(surf["is_bridge"]):
+			continue
+		var hw := float(surf["half_width"])
+		var pose := _pose_at(d)
+		var pos: Vector3 = pose["pos"]
+		var heading_deg := float(pose["heading"])
+		var right_e := cos(deg_to_rad(heading_deg))
+		var right_n := -sin(deg_to_rad(heading_deg))
+		var fwd_e := sin(deg_to_rad(heading_deg))
+		var fwd_n := cos(deg_to_rad(heading_deg))
+
+		for side_idx in range(2):
+			var side_sign := -1.0 if side_idx == 0 else 1.0
+			for band in range(2):
+				var p_keep := 0.86 if band == 0 else 0.72
+				if _veg_hash01(k, band, side_idx + 17) > p_keep:
+					continue
+				var off_lo := 1.25 if band == 0 else 2.55
+				var off_hi := 2.50 if band == 0 else 4.45
+				var lat := hw + lerpf(off_lo, off_hi, _veg_hash01(k, band, side_idx + 53))
+				var jit_fwd := (_veg_hash01(k, band, side_idx + 97) - 0.5) * 1.1
+				var cand_e := pos.x + right_e * (side_sign * lat) + fwd_e * jit_fwd
+				var cand_n := -pos.z + right_n * (side_sign * lat) + fwd_n * jit_fwd
+				if _is_near_other_track(cand_e, cand_n, d, 1.05):
+					continue
+				var sxz := lerpf(0.80, 1.32, _veg_hash01(k, band, side_idx + 151))
+				var sy := lerpf(0.74, 1.42, _veg_hash01(k, band, side_idx + 193))
+				var custom_col := _choose_tuft_custom_color(cand_e, cand_n, k, band, side_idx, 0.0, 0.0, null)
+				var xform := _build_tuft_transform(cand_e, pos.y - 0.025, -cand_n, k, band, side_idx, sxz, sy)
+				if _veg_hash01(k, band, side_idx + 911) < 0.60:
+					high_xforms.append(xform)
+					high_customs.append(custom_col)
+				else:
+					extra_xforms.append(xform)
+					extra_customs.append(custom_col)
+
+func _collect_tile_candidates(min_e: float, max_e: float, min_n: float, max_n: float) -> Array:
+	var out: Array = []
+	if track_seg_grid.is_empty():
+		return out
+	var cx0 := floori((min_e - 14.0) / 16.0)
+	var cx1 := floori((max_e + 14.0) / 16.0)
+	var cz0 := floori((min_n - 14.0) / 16.0)
+	var cz1 := floori((max_n + 14.0) / 16.0)
+	var seg_set: Dictionary = {}
+	for cx in range(cx0, cx1 + 1):
+		for cz in range(cz0, cz1 + 1):
+			var key := Vector2i(cx, cz)
+			if track_seg_grid.has(key):
+				var arr: Array = track_seg_grid[key]
+				for idx_raw in arr:
+					seg_set[int(idx_raw)] = true
+	if seg_set.is_empty():
+		return out
+
+	var seg_ids := seg_set.keys()
+	seg_ids.sort()
+	var max_k_limit := int(floorf((track_length_m - 0.3) / VEG_STATION_STEP_M))
+	var seen_k: Dictionary = {}
+
+	for s_raw in seg_ids:
+		var seg_i := int(s_raw)
+		var d0 := float(seg_i) * track_step_m
+		var d1 := minf(float(seg_i + 1) * track_step_m, track_length_m)
+		var k_start := maxi(0, int(ceilf(d0 / VEG_STATION_STEP_M)))
+		var k_end := mini(max_k_limit, int(floorf(d1 / VEG_STATION_STEP_M)))
+		for k in range(k_start, k_end + 1):
+			if seen_k.has(k):
+				continue
+			seen_k[k] = true
+			var d := float(k) * VEG_STATION_STEP_M
+			if _is_near_arch(d):
+				continue
+			var surf := _surface_info_at(d)
+			if bool(surf["is_bridge"]):
+				continue
+			var hw := float(surf["half_width"])
+			var is_urban := bool(surf["is_urban"])
+			var pose := _pose_at(d)
+			var pos: Vector3 = pose["pos"]
+			var heading_deg := float(pose["heading"])
+			var right_e := cos(deg_to_rad(heading_deg))
+			var right_n := -sin(deg_to_rad(heading_deg))
+			var fwd_e := sin(deg_to_rad(heading_deg))
+			var fwd_n := cos(deg_to_rad(heading_deg))
+
+			for side_idx in range(2):
+				var side_sign := -1.0 if side_idx == 0 else 1.0
+				for band in range(3):
+					var prob: float
+					var off_lo: float
+					var off_hi: float
+					if is_urban:
+						prob = 0.44 if band == 0 else (0.36 if band == 1 else 0.26)
+						off_lo = 1.85 if band == 0 else (2.65 if band == 1 else 3.60)
+						off_hi = 2.65 if band == 0 else (3.60 if band == 1 else 4.50)
+					else:
+						prob = 0.86 if band == 0 else (0.82 if band == 1 else 0.68)
+						off_lo = 1.20 if band == 0 else (2.15 if band == 1 else 3.40)
+						off_hi = 2.15 if band == 0 else (3.40 if band == 1 else 4.50)
+					if _veg_hash01(k, band, side_idx + 17) > prob:
+						continue
+					var lat := hw + lerpf(off_lo, off_hi, _veg_hash01(k, band, side_idx + 53))
+					var jit_fwd := (_veg_hash01(k, band, side_idx + 97) - 0.5) * 0.95
+					var cand_e := pos.x + right_e * (side_sign * lat) + fwd_e * jit_fwd
+					var cand_n := -pos.z + right_n * (side_sign * lat) + fwd_n * jit_fwd
+					if cand_e < min_e or cand_e >= max_e or cand_n < min_n or cand_n >= max_n:
+						continue
+					if _is_near_other_track(cand_e, cand_n, d, 1.05):
+						continue
+					var clump := 0.88 + 0.24 * sin(cand_e * 0.085) * cos(cand_n * 0.075)
+					var sxz := lerpf(0.78, 1.32, _veg_hash01(k, band, side_idx + 151)) * clump
+					var sy_lo := 0.68 if band == 0 else (0.82 if band == 1 else 0.94)
+					var sy_hi := 1.08 if band == 0 else (1.30 if band == 1 else 1.48)
+					var sy := lerpf(sy_lo, sy_hi, _veg_hash01(k, band, side_idx + 193)) * clump
+					out.append({
+						"e": cand_e,
+						"n": cand_n,
+						"u": pos.y,
+						"k": k,
+						"band": band,
+						"side_idx": side_idx,
+						"sxz": sxz,
+						"sy": sy,
+					})
+	return out
+
+func _build_tuft_transform(
+	lx: float,
+	ly: float,
+	lz: float,
+	station_k: int,
+	band: int,
+	side_idx: int,
+	scale_xz: float,
+	scale_y: float,
+) -> Transform3D:
+	var yaw := _veg_hash01(station_k, band, side_idx + 241) * TAU
+	var tilt_x := (_veg_hash01(station_k, band, side_idx + 283) - 0.5) * 0.20
+	var tilt_z := (_veg_hash01(station_k, band, side_idx + 331) - 0.5) * 0.20
+	var basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)) * Basis.from_scale(Vector3(scale_xz, scale_y, scale_xz))
+	return Transform3D(basis, Vector3(lx, ly, lz))
+
+func _choose_tuft_custom_color(
+	e: float,
+	n: float,
+	station_k: int,
+	band: int,
+	side_idx: int,
+	lx: float,
+	lz: float,
+	terrain_img: Image,
+) -> Color:
+	var r_biome := _veg_hash01(station_k, band, side_idx + 409)
+	var r_flower := _veg_hash01(station_k, band, side_idx + 503)
+	var r_shade := _veg_hash01(station_k, band, side_idx + 607)
+
+	var mode := 0 # 0 = meadow, 1 = field/wheat, 2 = forest
+	if terrain_img != null:
+		var img_w := terrain_img.get_width()
+		var img_h := terrain_img.get_height()
+		if img_w > 0 and img_h > 0:
+			var u := clampf((lx + VEG_TILE_HALF_M) / (VEG_TILE_HALF_M * 2.0), 0.0, 1.0)
+			var v := clampf((lz + VEG_TILE_HALF_M) / (VEG_TILE_HALF_M * 2.0), 0.0, 1.0)
+			var px := clampi(int(u * float(img_w - 1)), 0, img_w - 1)
+			var py := clampi(int(v * float(img_h - 1)), 0, img_h - 1)
+			var gc := terrain_img.get_pixel(px, py)
+			var mx := maxf(gc.r, maxf(gc.g, gc.b))
+			var mn := minf(gc.r, minf(gc.g, gc.b))
+			var sat := (mx - mn) / maxf(mx, 0.01)
+			var lum := gc.r * 0.2126 + gc.g * 0.7152 + gc.b * 0.0722
+			# Thin out paved gray plazas / gravel yards if detected in aerial/ground texture
+			if sat < 0.065 and lum > 0.28 and band < 2 and r_shade > 0.32:
+				return Color(0.0, 0.0, 0.0, -1.0)
+			if (gc.r - gc.b) > 0.06 and gc.r >= gc.g - 0.02:
+				mode = 1
+			elif lum < 0.21:
+				mode = 2
+	else:
+		var macro := 0.5 + 0.5 * sin(e * 0.021 + cos(n * 0.017))
+		if macro > 0.68:
+			mode = 1
+		elif macro < 0.24:
+			mode = 2
+
+	var tint_r: float
+	var tint_g: float
+	var tint_b: float
+	var flower_prob: float
+
+	if mode == 1:
+		# Field / wheat-gold edge mix
+		if r_biome < 0.58:
+			tint_r = lerpf(0.76, 0.94, r_shade)
+			tint_g = lerpf(0.56, 0.72, r_shade)
+			tint_b = lerpf(0.14, 0.26, r_shade)
+		else:
+			tint_r = lerpf(0.38, 0.54, r_shade)
+			tint_g = lerpf(0.56, 0.72, r_shade)
+			tint_b = lerpf(0.24, 0.36, r_shade)
+		flower_prob = 0.20 if band >= 1 else 0.14
+	elif mode == 2:
+		# Woodland / forest edge olive-green
+		tint_r = lerpf(0.20, 0.34, r_shade)
+		tint_g = lerpf(0.36, 0.54, r_shade)
+		tint_b = lerpf(0.18, 0.30, r_shade)
+		flower_prob = 0.07
+	else:
+		# Meadow green + occasional wheat-gold highlight stalks
+		if r_biome < 0.16 or (band == 2 and r_biome < 0.34):
+			tint_r = lerpf(0.74, 0.90, r_shade)
+			tint_g = lerpf(0.58, 0.70, r_shade)
+			tint_b = lerpf(0.16, 0.26, r_shade)
+		else:
+			tint_r = lerpf(0.28, 0.48, r_shade)
+			tint_g = lerpf(0.52, 0.76, r_shade)
+			tint_b = lerpf(0.22, 0.38, r_shade)
+		flower_prob = 0.24 if band >= 1 else 0.16
+
+	var flower_code := 0.0
+	if r_flower < flower_prob:
+		var f_pick := _veg_hash01(station_k, band, side_idx + 719)
+		if mode == 1:
+			# Cornflower blue, poppy pink, or chamomile white
+			flower_code = 0.72 if f_pick < 0.45 else (0.92 if f_pick < 0.80 else 0.25)
+		else:
+			flower_code = lerpf(0.16, 0.98, f_pick)
+
+	return Color(clampf(tint_r, 0.0, 1.0), clampf(tint_g, 0.0, 1.0), clampf(tint_b, 0.0, 1.0), flower_code)
+
+func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) -> Dictionary:
+	var cells: Dictionary = {}
+	var terrain_img: Image = null
+	var meshes: Array = []
+	_collect_tile_veg_meshes(tile_root, meshes)
+
+	for item in meshes:
+		var mi: MeshInstance3D = item as MeshInstance3D
+		var mesh := mi.mesh
+		if mesh == null:
+			continue
+		var nlow := mi.name.to_lower()
+		var is_terrain := ("terrain" in nlow) and not ("terrain_sub_" in nlow)
+		var is_buildings := "building" in nlow
+		var is_roads := "road" in nlow
+		var is_water := "water" in nlow
+		var is_route := "route" in nlow
+		if not (is_terrain or is_buildings or is_roads or is_water or is_route):
+			continue
+
+		var rel_xf := _relative_transform_to(mi, tile_root)
+		var has_xf := rel_xf != Transform3D.IDENTITY
+
+		for s in range(mesh.get_surface_count()):
+			if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var tri_kind := 0 # 0 = terrain, 1 = block, 2 = verge
+			var pad_m := 0.0
+			if is_terrain:
+				tri_kind = 0
+				if terrain_img == null:
+					var t_mat := mesh.surface_get_material(s)
+					if t_mat is StandardMaterial3D and (t_mat as StandardMaterial3D).albedo_texture != null:
+						var img_cand := (t_mat as StandardMaterial3D).albedo_texture.get_image()
+						if img_cand != null and not img_cand.is_compressed() and img_cand.get_width() > 0:
+							terrain_img = img_cand
+			elif is_buildings:
+				tri_kind = 1
+				pad_m = 0.30
+			elif is_roads or is_water:
+				tri_kind = 1
+			elif is_route:
+				var r_mat := mesh.surface_get_material(s)
+				var mname := r_mat.resource_name.to_lower() if r_mat != null else ""
+				if "verge" in mname and not ("sidewalk" in mname):
+					tri_kind = 2
+				elif "fringe" in mname:
+					continue
+				else:
+					tri_kind = 1
+
+			var arrays := mesh.surface_get_arrays(s)
+			if arrays.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var raw_verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if not (raw_verts is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = raw_verts
+			if verts.is_empty():
+				continue
+			var raw_idx: Variant = arrays[Mesh.ARRAY_INDEX]
+			var has_idx: bool = (raw_idx is PackedInt32Array) and (raw_idx as PackedInt32Array).size() >= 3
+			var indices: PackedInt32Array = raw_idx if has_idx else PackedInt32Array()
+			var tri_total := indices.size() if has_idx else verts.size()
+
+			var k := 0
+			while k + 2 < tri_total:
+				var i0 := indices[k] if has_idx else k
+				var i1 := indices[k + 1] if has_idx else (k + 1)
+				var i2 := indices[k + 2] if has_idx else (k + 2)
+				k += 3
+
+				var v0 := (rel_xf * verts[i0]) if has_xf else verts[i0]
+				var v1 := (rel_xf * verts[i1]) if has_xf else verts[i1]
+				var v2 := (rel_xf * verts[i2]) if has_xf else verts[i2]
+
+				var v01x := v1.x - v0.x
+				var v01z := v1.z - v0.z
+				var v02x := v2.x - v0.x
+				var v02z := v2.z - v0.z
+				var area2 := v01x * v02z - v02x * v01z
+				if absf(area2) < 1e-4:
+					continue
+
+				var minx := minf(v0.x, minf(v1.x, v2.x)) - pad_m
+				var maxx := maxf(v0.x, maxf(v1.x, v2.x)) + pad_m
+				var minz := minf(v0.z, minf(v1.z, v2.z)) - pad_m
+				var maxz := maxf(v0.z, maxf(v1.z, v2.z)) + pad_m
+
+				var cx0 := clampi(int((minx + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+				var cx1 := clampi(int((maxx + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+				var cz0 := clampi(int((minz + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+				var cz1 := clampi(int((maxz + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+
+				var ny := 1.0
+				if tri_kind == 0:
+					var cross_v := (v1 - v0).cross(v2 - v0)
+					ny = absf(cross_v.y) / maxf(cross_v.length(), 1e-5)
+
+				var entry: Array = [v0, v1, v2, area2, tri_kind, pad_m, ny]
+				for cz in range(cz0, cz1 + 1):
+					for cx in range(cx0, cx1 + 1):
+						var cidx := cz * VEG_GRID_CELLS + cx
+						if active_cells[cidx] == 0:
+							continue
+						if not cells.has(cidx):
+							cells[cidx] = []
+						(cells[cidx] as Array).append(entry)
+
+	return {"cells": cells, "terrain_img": terrain_img}
+
+func _collect_tile_veg_meshes(node: Node, out: Array) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if not (mi.name.begins_with("x_tree") or mi.name.begins_with("terrain_sub_")):
+			out.append(mi)
+	for c in node.get_children():
+		_collect_tile_veg_meshes(c, out)
+
+func _relative_transform_to(node: Node3D, root: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != root:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+func _query_tile_ground(lx: float, lz: float, grid_cells: Dictionary, cell_idx: int) -> Dictionary:
+	if not grid_cells.has(cell_idx):
+		return {"ok": false, "y": 0.0}
+	var tris: Array = grid_cells[cell_idx]
+	var terrain_hit := false
+	var terrain_y := 0.0
+	var terrain_ny := 1.0
+	var verge_hit := false
+	var verge_y := -1e9
+
+	for tri_raw in tris:
+		var tri: Array = tri_raw
+		var v0: Vector3 = tri[0]
+		var v1: Vector3 = tri[1]
+		var v2: Vector3 = tri[2]
+		var area2 := float(tri[3])
+		var kind := int(tri[4])
+		var pad_m := float(tri[5])
+
+		var v01x := v1.x - v0.x
+		var v01z := v1.z - v0.z
+		var v02x := v2.x - v0.x
+		var v02z := v2.z - v0.z
+		var dx := lx - v0.x
+		var dz := lz - v0.z
+		var inv_a := 1.0 / area2
+		var u := (dx * v02z - v02x * dz) * inv_a
+		var v := (v01x * dz - dx * v01z) * inv_a
+		var w := 1.0 - u - v
+
+		var inside := (u >= -0.002 and v >= -0.002 and w >= -0.002)
+		if not inside and pad_m > 0.0:
+			var pad_sq := pad_m * pad_m
+			if (
+				_point_to_seg_dist_sq(lx, lz, v0.x, v0.z, v1.x, v1.z) <= pad_sq
+				or _point_to_seg_dist_sq(lx, lz, v1.x, v1.z, v2.x, v2.z) <= pad_sq
+				or _point_to_seg_dist_sq(lx, lz, v2.x, v2.z, v0.x, v0.z) <= pad_sq
+			):
+				inside = true
+		if not inside:
+			continue
+
+		if kind == 1:
+			return {"ok": false, "y": 0.0}
+		var ty := w * v0.y + u * v1.y + v * v2.y
+		if kind == 0:
+			terrain_hit = true
+			terrain_y = ty
+			terrain_ny = float(tri[6])
+		elif kind == 2:
+			verge_hit = true
+			verge_y = maxf(verge_y, ty)
+
+	if not terrain_hit and not verge_hit:
+		return {"ok": false, "y": 0.0}
+	if terrain_hit and terrain_ny < 0.58:
+		return {"ok": false, "y": 0.0}
+	var final_y := maxf(terrain_y, verge_y) if (terrain_hit and verge_hit) else (terrain_y if terrain_hit else verge_y)
+	return {"ok": true, "y": final_y}
+
+func _create_vegetation_multimesh(
+	parent: Node3D,
+	high_xforms: Array[Transform3D],
+	high_customs: Array[Color],
+	extra_xforms: Array[Transform3D],
+	extra_customs: Array[Color],
+) -> void:
+	var high_count := high_xforms.size()
+	var total := high_count + extra_xforms.size()
+	if total == 0:
+		return
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = grass_tuft_mesh
+	mm.instance_count = total
+
+	for i in range(high_count):
+		mm.set_instance_transform(i, high_xforms[i])
+		mm.set_instance_custom_data(i, high_customs[i])
+	for j in range(extra_xforms.size()):
+		var idx := high_count + j
+		mm.set_instance_transform(idx, extra_xforms[j])
+		mm.set_instance_custom_data(idx, extra_customs[j])
+
+	if vegetation_quality == 0:
+		mm.visible_instance_count = 0
+	elif vegetation_quality == 1:
+		mm.visible_instance_count = high_count
+	else:
+		mm.visible_instance_count = -1
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "roadside_vegetation"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visible = (vegetation_quality > 0)
+	parent.add_child(mmi)
+
+	vegetation_nodes.append({
+		"mmi": mmi,
+		"high_count": high_count,
+		"full_count": total,
+	})
 
 func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 	var pose := _pose_at(dist_m)
