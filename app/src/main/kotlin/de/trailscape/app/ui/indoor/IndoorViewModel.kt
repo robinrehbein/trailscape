@@ -494,7 +494,7 @@ class IndoorViewModel(
     private var rideOnUntilMs: Long = 0L
     private var lastProgressionState: de.trailscape.core.indoor.RideProgressionState? = null
     private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
-    private var lastCountdownSec: Int = -1
+    private val workoutCueTracker = WorkoutCueTracker()
     private var lastKnownLevel: Int = 1
     private val soundEngineLazy = lazy { appContext?.let(::IndoorSoundEngine) }
     private val soundEngine: IndoorSoundEngine? get() = soundEngineLazy.value
@@ -2014,7 +2014,7 @@ class IndoorViewModel(
         rideOnUntilMs = 0L
         lastProgressionState = null
         ergStarTracker.reset()
-        lastCountdownSec = -1
+        workoutCueTracker.reset()
         lastKnownLevel = _riderProgression.value.level
         lastChimeSector = 0
         atmosphereManualOverride = false
@@ -2314,13 +2314,6 @@ class IndoorViewModel(
         if (ergStarState.justEarnedStar) {
             de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
         }
-        sess?.erg?.takeIf { !it.done }?.let { erg ->
-            val rem = erg.stepRemainingS
-            if (rem in 0..3 && rem != lastCountdownSec) {
-                lastCountdownSec = rem
-                de.trailscape.app.indoor.IndoorGameAudio.playCountdownBeep(finalGo = rem == 0)
-            }
-        }
         if (progState != null && progState.level > lastKnownLevel) {
             lastKnownLevel = progState.level
             de.trailscape.app.indoor.IndoorGameAudio.playLevelUpFanfare()
@@ -2352,6 +2345,13 @@ class IndoorViewModel(
                     paused = finishing || sess.phase == IndoorPhase.PAUSED || sess.phase == IndoorPhase.FINISHED || startUi != null,
                 ),
             )
+            if (st.dayWorkout != null) {
+                when (workoutCueTracker.step(sess.phase, sess.mode, sess.erg, active = !finishing && startUi == null)) {
+                    WorkoutCueKind.COUNTDOWN_TICK -> soundEngine?.triggerWorkoutCue(isCountdown = true)
+                    WorkoutCueKind.INTERVAL_CHANGE -> soundEngine?.triggerWorkoutCue(isCountdown = false)
+                    null -> Unit
+                }
+            }
             val sector = (sess.routeDistM / 2500.0).toInt()
             if (startUi != null || sess.phase == IndoorPhase.READY) {
                 lastChimeSector = sector

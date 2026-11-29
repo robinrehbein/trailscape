@@ -383,4 +383,32 @@ class IndoorRideRuntimeTest {
         assertNull(rt.state.value.problem)
         assertNull(rt.state.value.notice)
     }
+
+    @Test
+    fun `ERG-Fahrt uebergibt workoutTargetW und workoutRemainingSec an WorldState`() {
+        val trainer = FakeDemoTrainer()
+        val ergSession = session(IndoorMode.ERG)
+        val renderer = FakeWorldRenderer()
+        val rt = runtime(ergSession, trainer, renderer)
+        rt.start()
+        renderer.setListener(rt.rendererListener)
+        renderer.loadWorld(dir, manifest)
+
+        rt.ticks(15)
+
+        val worldState = renderer.states.last()
+        assertEquals(150, worldState.workoutTargetW)
+        assertEquals(60, worldState.workoutRemainingSec)
+
+        // SIM-Fahrt liefert 0 fuer beide Workout-Felder.
+        val simRenderer = FakeWorldRenderer()
+        val simRt = runtime(session(IndoorMode.SIM), FakeDemoTrainer(), simRenderer)
+        simRt.start()
+        simRenderer.setListener(simRt.rendererListener)
+        simRenderer.loadWorld(dir, manifest)
+        simRt.ticks(15)
+        val simWorldState = simRenderer.states.last()
+        assertEquals(0, simWorldState.workoutTargetW)
+        assertEquals(0, simWorldState.workoutRemainingSec)
+    }
 }

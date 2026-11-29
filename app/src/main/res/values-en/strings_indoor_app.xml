@@ -316,6 +316,9 @@
     <string name="indoor_app_summary_discard_action">Discard</string>
     <string name="indoor_app_summary_discard_confirm_title">Discard ride?</string>
     <string name="indoor_app_summary_discard_confirm_body">The ride will not be saved and cannot be restored.</string>
+    <string name="indoor_app_summary_empty_title">No ride data recorded</string>
+    <string name="indoor_app_summary_empty_body">No distance, ride time or power was captured yet. Start pedalling on your next ride.</string>
+    <string name="indoor_app_summary_no_value_cd">no value</string>
     <!-- IndoorWorldsScreen.kt -->
     <string name="indoor_app_worlds_title">Routes on this device</string>
     <string name="indoor_app_worlds_intro">Here you can see what the routes take up on your device. Only what you confirm is deleted.</string>
@@ -579,6 +582,8 @@
     <string name="indoor_app_pacer_section_title">Pace Partner Group</string>
     <string name="indoor_app_ftp_result_title">New FTP from Ramp Test: %1$d W</string>
     <string name="indoor_app_ftp_result_apply">Apply FTP</string>
+    <string name="indoor_app_ftp_result_body">Best %1$d min: %2$d W · %3$d%% = %4$d W</string>
+    <string name="indoor_app_ftp_result_applied">FTP applied</string>
     <string name="indoor_app_ride_on_cd">Give Ride On</string>
     <string name="indoor_app_ride_on_toast">Ride On! 👍 +1</string>
     <string name="indoor_app_level_up_banner">Level %1$d unlocked!</string>

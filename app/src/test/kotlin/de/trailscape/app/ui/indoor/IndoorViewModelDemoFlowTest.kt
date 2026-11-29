@@ -929,4 +929,89 @@ class IndoorViewModelDemoFlowTest {
         vm.saveRide()
         assertNull(vm.summary.value?.savedRideId)
     }
+
+    @Test
+    fun soundEngineTriggerWorkoutCueRespectsMutedAndErgViewModelDrivesWorldState() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val engine = de.trailscape.app.indoor.sound.IndoorSoundEngine(ctx)
+        try {
+            engine.muted = true
+            assertTrue(engine.muted)
+            assertFalse(engine.isEnabled())
+            engine.triggerWorkoutCue(isCountdown = true)
+            engine.triggerWorkoutCue(isCountdown = false)
+        } finally {
+            engine.release()
+        }
+        val silentBuf = ShortArray(2048)
+        engine.synth.renderBlock(
+            silentBuf,
+            de.trailscape.app.indoor.sound.SoundTelemetry(speedMps = 0.0, cadenceRpm = 0.0),
+        )
+        assertTrue(silentBuf.all { it == 0.toShort() }, "Muted IndoorSoundEngine must not queue workout cues")
+        ctx.getSharedPreferences("trailscape.indoor.sound", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+
+        val fake = FakeIndoorParts()
+        val parts = RealOrFakeIndoorParts(fake)
+        val vm = IndoorViewModel(
+            parts = parts,
+            rideStorage = rideStorage,
+            worlds = worlds,
+            store = MemoryKeyValueStore(),
+            texts = texts(),
+            profile = { TrainingProfile(ageYears = 40, weightKg = 75.0, eftpOverrideW = 200.0) },
+            plan = { null },
+            coreTexts = { CoreTextsDe },
+            io = Dispatchers.Unconfined,
+            clock = clock,
+            wallClock = { 1_765_000_000_000L },
+            runtimeDispatcher = Dispatchers.Unconfined,
+            autoLoop = false,
+            scope = scope,
+            appContext = ctx,
+        ).also { viewModels += it }
+
+        vm.pairWithDemo()
+        vm.selectLibraryWorkout(
+            de.trailscape.core.indoor.LibraryWorkout(
+                id = "test_cues",
+                nameDe = "Test-Workout",
+                nameEn = "Test Workout",
+                descriptionDe = "",
+                descriptionEn = "",
+                category = de.trailscape.core.indoor.WorkoutCategory.ENDURANCE,
+                steps = listOf(
+                    de.trailscape.core.indoor.ErgStep(de.trailscape.core.indoor.ErgStepKind.WARMUP, durationS = 5, ftpFraction = 0.60),
+                    de.trailscape.core.indoor.ErgStep(de.trailscape.core.indoor.ErgStepKind.WORK, durationS = 10, ftpFraction = 1.00),
+                ),
+            ),
+            german = true,
+        )
+        vm.selectRoute(IndoorRouteOption.TestWorld)
+        vm.continueFromRoute()
+        vm.rideFor(4)
+
+        val renderer = fake.renderers.single() as FakeWorldRenderer
+        val firstIntervalState = renderer.states.last()
+        assertEquals(120, firstIntervalState.workoutTargetW)
+        assertTrue(firstIntervalState.workoutRemainingSec in 1..5)
+
+        // Advance into second interval (100% of 200 W = 200 W).
+        vm.rideFor(3)
+        val secondIntervalState = renderer.states.last()
+        assertEquals(200, secondIntervalState.workoutTargetW)
+        assertTrue(secondIntervalState.workoutRemainingSec in 1..10)
+
+        // Skip remaining interval -> workout finishes and 3D computer target resets to 0.
+        vm.skipErgStep()
+        vm.rideFor(1)
+        val doneState = renderer.states.last()
+        assertEquals(0, doneState.workoutTargetW)
+        assertEquals(0, doneState.workoutRemainingSec)
+
+        // Toggle sound mute via ViewModel and verify state updates cleanly.
+        val beforeMute = assertNotNull(vm.ride.value).soundEnabled
+        vm.toggleSound()
+        assertEquals(!beforeMute, assertNotNull(vm.ride.value).soundEnabled)
+    }
 }

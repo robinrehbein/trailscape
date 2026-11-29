@@ -180,4 +180,36 @@ class GodotWorldBridgeTest {
         assertEquals(false, noDraftOrSensorsObj["drafting"]?.jsonPrimitive?.boolean)
         assertEquals(4, noDraftOrSensorsObj["draftSavingsPct"]?.jsonPrimitive?.int)
     }
+
+    @Test
+    fun worldStateDefaultsAndEncodesWorkoutTargetAndRemainingSec() {
+        val defaultState = WorldState(
+            timeMs = 1000L,
+            rider = ActorState(distM = 50.0, speedMps = 8.0, cadenceRpm = 85.0),
+        )
+        assertEquals(0, defaultState.workoutTargetW)
+        assertEquals(0, defaultState.workoutRemainingSec)
+
+        val defaultObj = Json.parseToJsonElement(GodotWorldBridge.encodeWorldState(defaultState)).jsonObject
+        assertEquals(0, defaultObj["workoutTargetW"]?.jsonPrimitive?.int)
+        assertEquals(0, defaultObj["workoutRemainingSec"]?.jsonPrimitive?.int)
+
+        val workoutState = defaultState.copy(
+            powerW = 248,
+            workoutTargetW = 250,
+            workoutRemainingSec = 185,
+        )
+        val workoutObj = Json.parseToJsonElement(GodotWorldBridge.encodeWorldState(workoutState)).jsonObject
+        assertEquals(248, workoutObj["powerW"]?.jsonPrimitive?.int)
+        assertEquals(250, workoutObj["workoutTargetW"]?.jsonPrimitive?.int)
+        assertEquals(185, workoutObj["workoutRemainingSec"]?.jsonPrimitive?.int)
+
+        val clampedObj = Json.parseToJsonElement(
+            GodotWorldBridge.encodeWorldState(
+                defaultState.copy(workoutTargetW = -20, workoutRemainingSec = -5),
+            ),
+        ).jsonObject
+        assertEquals(0, clampedObj["workoutTargetW"]?.jsonPrimitive?.int)
+        assertEquals(0, clampedObj["workoutRemainingSec"]?.jsonPrimitive?.int)
+    }
 }

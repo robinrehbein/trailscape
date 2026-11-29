@@ -4,6 +4,7 @@ import android.os.SystemClock
 import de.trailscape.app.ui.indoor.IndoorNotice
 import de.trailscape.app.ui.indoor.IndoorRenderUi
 import de.trailscape.core.indoor.DemoTrainer
+import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.IndoorPhase
 import de.trailscape.core.indoor.IndoorRideRecord
 import de.trailscape.core.indoor.IndoorSession
@@ -594,6 +595,7 @@ class IndoorRideRuntime(
         val ghost = s.ghost?.let { g ->
             ActorState(distM = g.distM, speedMps = g.speedMps, cadenceRpm = if (g.speedMps > 0.3) GHOST_CADENCE_RPM else 0.0)
         }
+        val activeErg = s.erg?.takeIf { !it.done && s.mode == IndoorMode.ERG }
         return WorldState(
             timeMs = now,
             rider = ActorState(distM = s.distM, speedMps = s.speedMps, cadenceRpm = cadence),
@@ -607,6 +609,8 @@ class IndoorRideRuntime(
             draftSavingsPct = draftSavingsPct,
             surface = s.surface.name,
             gradePct = s.gradePct,
+            workoutTargetW = activeErg?.targetW?.coerceAtLeast(0) ?: 0,
+            workoutRemainingSec = activeErg?.stepRemainingS?.coerceAtLeast(0) ?: 0,
         )
     }
 
