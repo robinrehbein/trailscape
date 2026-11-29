@@ -79,9 +79,11 @@ var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
 var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
+var current_building_night: float = 0.0
 var road_materials: Array = []
 var terrain_materials: Array = []
 var water_materials: Array = []
+var building_materials: Array = []
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
@@ -89,6 +91,7 @@ var foliage_shader: Shader = null
 var road_shader: Shader = null
 var terrain_shader: Shader = null
 var water_shader: Shader = null
+var building_shader: Shader = null
 var terrain_textures: Dictionary = {} # key -> ImageTexture
 var fallback_white_tex: ImageTexture = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
@@ -101,6 +104,7 @@ func _ready() -> void:
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
 	_load_water_shader()
+	_load_building_shader()
 	_load_terrain_assets()
 	_load_tree_library()
 
@@ -178,7 +182,7 @@ func _ready() -> void:
 	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null, " terrainTex=", terrain_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -575,6 +579,7 @@ func _clear_tiles() -> void:
 	road_materials.clear()
 	terrain_materials.clear()
 	water_materials.clear()
+	building_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
 	for child in arch_root.get_children():
@@ -735,6 +740,39 @@ func _sync_water_atmosphere() -> void:
 				alive.append(wr)
 	water_materials = alive
 
+func _load_building_shader() -> void:
+	building_shader = load("res://shaders/building_detail.gdshader") as Shader
+
+func _make_building_material(orig: StandardMaterial3D) -> Material:
+	if building_shader == null:
+		var sm := orig.duplicate() as StandardMaterial3D
+		sm.roughness = 0.84
+		sm.metallic = 0.04
+		return sm
+	var mname := orig.resource_name.to_lower()
+	var is_roof := "roof" in mname
+	var has_tex := orig.albedo_texture != null
+	var sh := ShaderMaterial.new()
+	sh.shader = building_shader
+	sh.set_shader_parameter("has_albedo_tex", has_tex)
+	sh.set_shader_parameter("albedo_tex", orig.albedo_texture if has_tex else fallback_white_tex)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	sh.set_shader_parameter("is_roof", is_roof)
+	sh.set_shader_parameter("has_atlas_uv", not ("aerial" in mname))
+	sh.set_shader_parameter("night_amount", current_building_night)
+	building_materials.append(weakref(sh))
+	return sh
+
+func _sync_building_night() -> void:
+	var alive: Array = []
+	for wr in building_materials:
+		if wr is WeakRef:
+			var ref: Variant = (wr as WeakRef).get_ref()
+			if ref is ShaderMaterial and is_instance_valid(ref):
+				(ref as ShaderMaterial).set_shader_parameter("night_amount", current_building_night)
+				alive.append(wr)
+	building_materials = alive
+
 func _load_tree_library() -> void:
 	var bytes := FileAccess.get_file_as_bytes("res://indoor/models/trees.glb")
 	if bytes.is_empty():
@@ -810,9 +848,8 @@ func _enhance_tile_materials(node: Node) -> void:
 					sm.roughness = 0.90
 				elif mname == "mat_terrain" or ("terrain" in nlow and mname.is_empty()):
 					mi.set_surface_override_material(s, _make_terrain_detail_material(sm))
-				elif "building" in mname or "roof" in mname:
-					sm.roughness = 0.84
-					sm.metallic = 0.04
+				elif mname == "mat_building_wall" or mname == "mat_building_roof" or mname == "x_mat_roof_aerial" or "building" in mname or "roof" in mname or ("building" in nlow and mname.is_empty()):
+					mi.set_surface_override_material(s, _make_building_material(sm))
 				elif mname.begins_with("mat_route_") or mname.begins_with("x_mat_road_"):
 					if not mname.ends_with("_edge"):
 						mi.set_surface_override_material(s, _make_road_detail_material(sm, mname))
@@ -1422,6 +1459,18 @@ func _apply_atmosphere() -> void:
 	for ln in bike_light_nodes:
 		if is_instance_valid(ln):
 			(ln as Node3D).visible = lights_on
+
+	var dusk_w := 0.0
+	if is_night:
+		dusk_w = 1.0
+	elif hour >= 6.5 and hour < 7.6:
+		dusk_w = clampf((7.6 - hour) / 1.1, 0.0, 1.0)
+	elif hour > 18.45 and hour <= 20.0:
+		dusk_w = clampf((hour - 18.45) / 1.55, 0.0, 1.0)
+	if rain_enabled:
+		dusk_w = maxf(dusk_w, 0.30)
+	current_building_night = dusk_w
+	_sync_building_night()
 
 	if world_env.environment != null:
 		var env := world_env.environment
