@@ -22,11 +22,11 @@ uniform float normal_fade_end : hint_range(40.0, 260.0) = 125.0;
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
-// Calibrated mean linear luminance of each generated 512x512 detail texture
-const float FIELD_MEAN_LUM = 0.1271;
-const float MEADOW_MEAN_LUM = 0.0988;
-const float FOREST_MEAN_LUM = 0.0527;
-const float ROCK_MEAN_LUM = 0.2408;
+// Calibrated mean sRGB luminance of each generated 512x512 detail texture (gl_compatibility renders in sRGB)
+const float FIELD_MEAN_LUM = 0.392;
+const float MEADOW_MEAN_LUM = 0.349;
+const float FOREST_MEAN_LUM = 0.262;
+const float ROCK_MEAN_LUM = 0.523;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -179,14 +179,14 @@ void fragment() {
 	float abs_ny = clamp(abs(n_geo.y), 0.0, 1.0);
 	float steep = smoothstep(0.88, 0.65, abs_ny);
 
-	float w_rock = max(steep, smoothstep(0.24, 0.06, sat) * smoothstep(0.05, 0.14, lum) * 0.92);
+	float w_rock = max(steep, smoothstep(0.24, 0.06, sat) * smoothstep(0.20, 0.36, lum) * 0.92);
 	float flat_mask = 1.0 - smoothstep(0.55, 0.92, steep);
 
 	float w_field = smoothstep(0.04, 0.28, warm_brown) * smoothstep(-0.02, 0.07, red_vs_green) * flat_mask;
-	float w_meadow = smoothstep(-0.04, 0.12, greenness) * smoothstep(0.02, 0.08, lum) * (1.0 - 0.85 * w_field) * flat_mask;
-	float w_forest = smoothstep(0.115, 0.050, lum) * (1.0 - 0.55 * w_field) * (1.0 - 0.65 * steep) * flat_mask;
+	float w_meadow = smoothstep(-0.04, 0.12, greenness) * smoothstep(0.12, 0.24, lum) * (1.0 - 0.85 * w_field) * flat_mask;
+	float w_forest = smoothstep(0.34, 0.18, lum) * (1.0 - 0.55 * w_field) * (1.0 - 0.65 * steep) * flat_mask;
 	// Cool dark blue-green forest canopy shadows in aerial orthophotos also lean toward forest floor
-	float cool_dark = smoothstep(0.0, 0.20, (base_col.b - base_col.r) * inv) * smoothstep(0.11, 0.04, lum) * flat_mask;
+	float cool_dark = smoothstep(0.0, 0.20, (base_col.b - base_col.r) * inv) * smoothstep(0.34, 0.16, lum) * flat_mask;
 	w_forest = max(w_forest, cool_dark * 0.85);
 
 	vec4 wts = vec4(w_meadow, w_field, w_forest, w_rock) + vec4(0.005, 0.0, 0.0, 0.0);
@@ -211,9 +211,9 @@ void fragment() {
 			vec2 m_nxz;
 			sample_dual_xz(meadow_albedo, meadow_normal, v_world_pos.xz, dpdx, dpdy, 80.0, 35.0, macro_blend, m_alb, m_nxz);
 			float t_lum = dot(m_alb, vec3(0.2126, 0.7152, 0.0722));
-			float rel = clamp(t_lum / MEADOW_MEAN_LUM, 0.42, 1.95);
-			vec3 relit = m_alb * (max(lum, 0.025) / MEADOW_MEAN_LUM);
-			vec3 m_col = mix(base_col * rel, relit, 0.36) * macro_tint;
+			float rel = clamp(t_lum / MEADOW_MEAN_LUM, 0.62, 1.32);
+			vec3 relit = m_alb * clamp(max(lum, 0.14) / MEADOW_MEAN_LUM, 0.55, 1.30);
+			vec3 m_col = mix(base_col * rel, relit, 0.52) * macro_tint;
 			det_col += m_col * wts.x;
 			det_rough += 0.87 * wts.x;
 			n_perturb += vec3(m_nxz.x, 0.0, m_nxz.y) * (0.58 * wts.x);
@@ -244,9 +244,9 @@ void fragment() {
 			float headland = 1.0 - smoothstep(0.3, 1.8, edge_m);
 
 			float t_lum = dot(f_alb, vec3(0.2126, 0.7152, 0.0722));
-			float rel = clamp(t_lum / FIELD_MEAN_LUM, 0.35, 2.05);
-			vec3 relit = f_alb * (max(lum, 0.03) / FIELD_MEAN_LUM);
-			vec3 f_col = mix(base_col * rel, relit, 0.44) * parcel_tone * (0.90 + 0.20 * tilth);
+			float rel = clamp(t_lum / FIELD_MEAN_LUM, 0.60, 1.32);
+			vec3 relit = f_alb * clamp(max(lum, 0.16) / FIELD_MEAN_LUM, 0.55, 1.30);
+			vec3 f_col = mix(base_col * rel, relit, 0.58) * parcel_tone * (0.90 + 0.18 * tilth);
 
 			// Narrow grassy headland strip between parcels
 			f_col = mix(f_col, base_col * (0.92 + 0.16 * tilth), headland * 0.55);
@@ -263,10 +263,10 @@ void fragment() {
 			vec2 fo_nxz;
 			sample_dual_xz(forest_albedo, forest_normal, v_world_pos.xz, dpdx, dpdy, 100.0, 45.0, macro_blend, fo_alb, fo_nxz);
 			float t_lum = dot(fo_alb, vec3(0.2126, 0.7152, 0.0722));
-			float rel = clamp(t_lum / FOREST_MEAN_LUM, 0.42, 2.05);
-			float eff_lum = max(lum, 0.052);
-			vec3 relit = fo_alb * (eff_lum / FOREST_MEAN_LUM);
-			vec3 fo_col = mix(base_col * rel, relit, 0.54) * macro_tint;
+			float rel = clamp(t_lum / FOREST_MEAN_LUM, 0.62, 1.32);
+			float eff_lum = max(lum, 0.16);
+			vec3 relit = fo_alb * clamp(eff_lum / FOREST_MEAN_LUM, 0.55, 1.25);
+			vec3 fo_col = mix(base_col * rel, relit, 0.58) * macro_tint;
 			det_col += fo_col * wts.z;
 			det_rough += 0.91 * wts.z;
 			n_perturb += vec3(fo_nxz.x, 0.0, fo_nxz.y) * (0.72 * wts.z);
@@ -314,11 +314,11 @@ void fragment() {
 			}
 
 			float t_lum = dot(r_alb, vec3(0.2126, 0.7152, 0.0722));
-			float rel = clamp(t_lum / ROCK_MEAN_LUM, 0.35, 1.95);
-			float eff_lum = clamp(lum, 0.09, 0.38);
-			vec3 relit = r_alb * (eff_lum / ROCK_MEAN_LUM);
+			float rel = clamp(t_lum / ROCK_MEAN_LUM, 0.60, 1.32);
+			float eff_lum = clamp(lum, 0.28, 0.62);
+			vec3 relit = r_alb * clamp(eff_lum / ROCK_MEAN_LUM, 0.55, 1.25);
 			float rock_blend = mix(0.62, 0.84, wall_w);
-			vec3 r_col = mix(base_col * rel, relit, rock_blend) * (0.92 + 0.16 * m_low);
+			vec3 r_col = mix(base_col * rel, relit, rock_blend) * (0.92 + 0.14 * m_low);
 
 			det_col += r_col * wts.w;
 			det_rough += 0.78 * wts.w;
@@ -334,7 +334,6 @@ void fragment() {
 		vec3 p_vec = n_perturb * normal_w;
 		p_vec -= dot(p_vec, n_geo) * n_geo;
 		vec3 n_world = normalize(n_geo + p_vec);
-		col *= 1.0 / max(dot(n_world, n_geo), 0.74);
 		NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
 	}
 
@@ -352,7 +351,7 @@ void fragment() {
 		SPECULAR = mix(0.32, 0.52, wts.w);
 	}
 
-	ALBEDO = col;
+	ALBEDO = clamp(col, vec3(0.0), vec3(0.92));
 	ROUGHNESS = clamp(rough, 0.16, 0.96);
 	METALLIC = 0.0;
 }
