@@ -212,4 +212,42 @@ class GodotWorldBridgeTest {
         assertEquals(0, clampedObj["workoutTargetW"]?.jsonPrimitive?.int)
         assertEquals(0, clampedObj["workoutRemainingSec"]?.jsonPrimitive?.int)
     }
+
+    @Test
+    fun worldStateDefaultsAndEncodesGhostActiveAndSignedDeltaSec() {
+        val defaultState = WorldState(
+            timeMs = 1000L,
+            rider = ActorState(distM = 50.0, speedMps = 8.0, cadenceRpm = 85.0),
+        )
+        assertFalse(defaultState.ghostActive)
+        assertEquals(0, defaultState.ghostDeltaSec)
+
+        val defaultObj = Json.parseToJsonElement(GodotWorldBridge.encodeWorldState(defaultState)).jsonObject
+        assertEquals(false, defaultObj["ghostActive"]?.jsonPrimitive?.boolean)
+        assertEquals(0, defaultObj["ghostDeltaSec"]?.jsonPrimitive?.int)
+
+        val aheadObj = Json.parseToJsonElement(
+            GodotWorldBridge.encodeWorldState(
+                defaultState.copy(
+                    ghost = ActorState(distM = 18.0, speedMps = 8.0, cadenceRpm = 85.0),
+                    ghostActive = true,
+                    ghostDeltaSec = 4,
+                ),
+            ),
+        ).jsonObject
+        assertEquals(true, aheadObj["ghostActive"]?.jsonPrimitive?.boolean)
+        assertEquals(4, aheadObj["ghostDeltaSec"]?.jsonPrimitive?.int)
+
+        val behindObj = Json.parseToJsonElement(
+            GodotWorldBridge.encodeWorldState(
+                defaultState.copy(
+                    ghost = ActorState(distM = 66.0, speedMps = 8.0, cadenceRpm = 85.0),
+                    ghostActive = true,
+                    ghostDeltaSec = -2,
+                ),
+            ),
+        ).jsonObject
+        assertEquals(true, behindObj["ghostActive"]?.jsonPrimitive?.boolean)
+        assertEquals(-2, behindObj["ghostDeltaSec"]?.jsonPrimitive?.int)
+    }
 }

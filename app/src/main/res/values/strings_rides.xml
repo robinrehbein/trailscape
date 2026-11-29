@@ -134,6 +134,7 @@
     <string name="rides_detail_date_line_planned_health_connect">%1$s · %2$s · Planung · aus Health Connect</string>
     <string name="rides_detail_planned_notice">Das ist eine gespeicherte Planung, keine gefahrene Tour. Sie zählt deshalb nicht für Wochenfortschritt, Fitness und Form.</string>
     <string name="rides_detail_ride_again_action">Nochmal fahren</string>
+    <string name="rides_detail_indoor_ghost_action">Indoor als 3D-Ghost fahren</string>
     <string name="rides_detail_show_map_action">Auf der Karte zeigen</string>
     <string name="rides_detail_rename_action">Umbenennen</string>
     <string name="rides_detail_share_cd">Tour teilen</string>

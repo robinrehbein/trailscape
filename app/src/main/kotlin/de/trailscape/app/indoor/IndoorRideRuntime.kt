@@ -4,6 +4,7 @@ import android.os.SystemClock
 import de.trailscape.app.ui.indoor.IndoorNotice
 import de.trailscape.app.ui.indoor.IndoorRenderUi
 import de.trailscape.core.indoor.DemoTrainer
+import de.trailscape.core.indoor.GhostState
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.IndoorPhase
 import de.trailscape.core.indoor.IndoorRideRecord
@@ -37,6 +38,7 @@ import de.trailscape.core.indoor.skipCurrentErgStep
 import de.trailscape.core.indoor.world.PacerWorldActor
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -592,7 +594,8 @@ class IndoorRideRuntime(
 
     private fun worldStateOf(now: Long, s: IndoorSessionState, paused: Boolean): WorldState {
         val cadence = (s.cadenceRpm ?: 0).toDouble()
-        val ghost = s.ghost?.let { g ->
+        val ghostState = s.ghost
+        val ghost = ghostState?.let { g ->
             ActorState(distM = g.distM, speedMps = g.speedMps, cadenceRpm = if (g.speedMps > 0.3) GHOST_CADENCE_RPM else 0.0)
         }
         val activeErg = s.erg?.takeIf { !it.done && s.mode == IndoorMode.ERG }
@@ -611,6 +614,8 @@ class IndoorRideRuntime(
             gradePct = s.gradePct,
             workoutTargetW = activeErg?.targetW?.coerceAtLeast(0) ?: 0,
             workoutRemainingSec = activeErg?.stepRemainingS?.coerceAtLeast(0) ?: 0,
+            ghostActive = ghostState != null,
+            ghostDeltaSec = ghostState?.let { ghostDeltaSecondsOf(s.speedMps, it) } ?: 0,
         )
     }
 
@@ -659,6 +664,26 @@ class IndoorRideRuntime(
 
         /** Gedachte Trittfrequenz des Geists fuer die Beinbewegung. */
         private const val GHOST_CADENCE_RPM = 85.0
+
+        /** Mindesttempo (m/s) fuer den Distanz-Rueckfall, wenn `GhostState.gapS` fehlt. */
+        private const val GHOST_FALLBACK_MIN_SPEED_MPS = 0.5
+
+        /**
+         * Rechnet [GhostState] in den signierten Live-Zeitabstand fuer `WorldState.ghostDeltaSec` um:
+         * positiv = Fahrer liegt **vor** dem Geist, negativ = Fahrer liegt **hinter** dem Geist.
+         * (`GhostState.gapS` und `gapM` sind aus Sicht des Geists definiert: positiv = Geist vorn.)
+         */
+        internal fun ghostDeltaSecondsOf(riderSpeedMps: Double, ghost: GhostState): Int {
+            val gapS = ghost.gapS?.takeIf { it.isFinite() }
+            if (gapS != null) return (-gapS).roundToInt()
+            if (!ghost.gapM.isFinite()) return 0
+            val refSpeed = maxOf(riderSpeedMps, ghost.speedMps)
+            return if (refSpeed.isFinite() && refSpeed >= GHOST_FALLBACK_MIN_SPEED_MPS) {
+                (-ghost.gapM / refSpeed).roundToInt()
+            } else {
+                0
+            }
+        }
 
         /** Ein eigener Einzelthread — der serielle Dispatcher der Schleife. */
         fun newIndoorLoopDispatcher(): ExecutorCoroutineDispatcher =
