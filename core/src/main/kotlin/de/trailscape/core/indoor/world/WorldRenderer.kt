@@ -51,6 +51,14 @@ data class PacerWorldActor(
     val badgeColorHex: Long = 0xFFF59E0B,
 )
 
+/**
+ * Zustand der Fahrt fuer die 3D-Darstellung.
+ *
+ * @property ghostActive `true`, wenn ein Geist (z. B. eigene Aussenfahrt oder Tempomacher-Geist) mitfaehrt.
+ * @property ghostDeltaSec Live-Zeitabstand zum Geist in ganzen Sekunden:
+ *   positiv = Fahrer liegt **vor** dem Geist (Vorsprung),
+ *   negativ = Fahrer liegt **hinter** dem Geist (Rueckstand), 0 = gleichauf oder inaktiv.
+ */
 data class WorldState(
     val timeMs: Long,
     val rider: ActorState,
@@ -66,6 +74,8 @@ data class WorldState(
     val gradePct: Double = 0.0,
     val workoutTargetW: Int = 0,
     val workoutRemainingSec: Int = 0,
+    val ghostActive: Boolean = false,
+    val ghostDeltaSec: Int = 0,
 )
 
 /** Kameraeinstellung. */

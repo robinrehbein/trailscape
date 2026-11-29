@@ -1,7 +1,12 @@
 package de.trailscape.app.ui.rides
 
+import de.trailscape.core.Ride
+import de.trailscape.core.RideStats
+import de.trailscape.core.TrackPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Was der Hauptknopf des Tourdetails („Nochmal fahren") anbietet. */
 class RideAgainOptionsTest {
@@ -48,5 +53,30 @@ class RideAgainOptionsTest {
             listOf(RideAgainOption.OUTDOOR),
             rideAgainOptions(indoor = false, pointCount = 50, indoorAvailable = false, previewAvailable = false),
         )
+    }
+
+    @Test
+    fun `direkter 1-Tipp-Indoor-Ghost-Einstieg gilt nur fuer gefahrene Aussenfahrten mit Zeitstempeln`() {
+        val timedPoints = listOf(
+            TrackPoint(lat = 48.5, lon = 9.1, time = 1_000L),
+            TrackPoint(lat = 48.51, lon = 9.11, time = 2_000L),
+        )
+        val untimedPoints = listOf(
+            TrackPoint(lat = 48.5, lon = 9.1, time = null),
+            TrackPoint(lat = 48.51, lon = 9.11, time = null),
+        )
+        val outdoorRide = Ride(
+            id = "out-1",
+            name = "Hausrunde",
+            createdAt = 1_000L,
+            stats = RideStats(distanceKm = 20.0, ascentM = 200.0, descentM = 200.0),
+            points = timedPoints,
+        )
+        assertTrue(canRideIndoorsAsGhost(outdoorRide, indoorAvailable = true))
+        assertFalse(canRideIndoorsAsGhost(outdoorRide, indoorAvailable = false))
+        assertFalse(canRideIndoorsAsGhost(outdoorRide.copy(planned = true), indoorAvailable = true))
+        assertFalse(canRideIndoorsAsGhost(outdoorRide.copy(indoor = true), indoorAvailable = true))
+        assertFalse(canRideIndoorsAsGhost(outdoorRide.copy(points = untimedPoints), indoorAvailable = true))
+        assertFalse(canRideIndoorsAsGhost(outdoorRide.copy(points = timedPoints.take(1)), indoorAvailable = true))
     }
 }

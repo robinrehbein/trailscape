@@ -33,6 +33,7 @@ import de.trailscape.app.R
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.CardPadding
+import de.trailscape.core.Ride
 
 /**
  * # „Nochmal fahren" — die eine Sammelstelle fuers Nachfahren
@@ -82,6 +83,16 @@ internal fun rideAgainOptions(
     if (!indoor && previewAvailable) options += RideAgainOption.PREVIEW_3D
     return options
 }
+
+/**
+ * Ob eine Tour im Detail den direkten 1-Tipp-Einstieg „Indoor als 3D-Ghost fahren“
+ * anbietet: nur gefahrene Aussenfahrten mit mindestens zwei Zeitstempel-Punkten,
+ * weil erst daraus eine Ghost-Zeitkurve (`GhostSpec.PastRide`) entsteht.
+ */
+internal fun canRideIndoorsAsGhost(
+    ride: Ride,
+    indoorAvailable: Boolean = true,
+): Boolean = indoorAvailable && !ride.indoor && !ride.planned && ride.points.count { it.time != null } >= 2
 
 /**
  * Das Blatt hinter dem Hauptknopf des Tourdetails: je Art eine beschriftete
