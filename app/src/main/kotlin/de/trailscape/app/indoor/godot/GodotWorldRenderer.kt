@@ -28,21 +28,23 @@ import java.io.File
  * [GodotWorldBridge] an `res://scripts/world_controller.gd` weiter.
  */
 internal class GodotWorldRenderer(
-    private val context: Context,
+    context: Context,
 ) : WorldRenderer {
+    private val appContext = context.applicationContext ?: context
+
     var fallbackTrack: WorldTrack? by mutableStateOf(null)
         private set
 
     var failure: RenderFailure? by mutableStateOf(null)
         private set
 
-    private var lastState: WorldState? = null
-    private var lastCamera: CameraMode? = null
-    private var lastSky: SkySetting? = null
-    private var lastRain: Boolean = false
-    private var lastGravel: Boolean = false
-    private var lastSettings: RenderSettings? = null
-    private var destroyed = false
+    @Volatile private var lastState: WorldState? = null
+    @Volatile private var lastCamera: CameraMode? = null
+    @Volatile private var lastSky: SkySetting? = null
+    @Volatile private var lastRain: Boolean = false
+    @Volatile private var lastGravel: Boolean = false
+    @Volatile private var lastSettings: RenderSettings? = null
+    @Volatile private var destroyed = false
 
     init {
         GodotWorldBridge.claimOwner(this)
@@ -77,7 +79,7 @@ internal class GodotWorldRenderer(
     }
 
     private fun pushAvatarColors() {
-        val avatar = loadOwnAvatar(context)
+        val avatar = loadOwnAvatar(appContext)
         val map = RiderLook.zoneColors(avatar).entries.associate { (zone, srgb) -> zone.materialName to srgb }
         GodotWorldBridge.enqueueAvatar(map)
     }
@@ -85,6 +87,7 @@ internal class GodotWorldRenderer(
     override fun unloadWorld() {
         if (destroyed) return
         fallbackTrack = null
+        lastState = null
         GodotWorldBridge.clear()
     }
 
@@ -124,16 +127,19 @@ internal class GodotWorldRenderer(
     }
 
     override fun pause() {
+        if (destroyed) return
         lastState?.let { GodotWorldBridge.pushState(it.copy(paused = true)) }
     }
 
     override fun resume() {
+        if (destroyed) return
         lastState?.let { GodotWorldBridge.pushState(it.copy(paused = false)) }
     }
 
     override fun destroy() {
         if (destroyed) return
         destroyed = true
+        lastState = null
         GodotWorldBridge.releaseOwner(this)
     }
 
@@ -188,12 +194,12 @@ internal class GodotWorldRenderer(
 
         /** Standardmaessig aktiv: Godot 4 als 3D-Game-Engine (ueber Einstellungen umschaltbar). */
         fun isEnabled(context: Context): Boolean =
-            context.applicationContext
+            (context.applicationContext ?: context)
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean(KEY_USE_GODOT, true)
 
         fun setEnabled(context: Context, enabled: Boolean) {
-            context.applicationContext
+            (context.applicationContext ?: context)
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_USE_GODOT, enabled)
