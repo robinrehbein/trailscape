@@ -55,6 +55,17 @@ fun cameraLabel(mode: CameraMode): String = stringResource(
     },
 )
 
+/** Name der gewaehlten Atmosphaere-/Wetter-Voreinstellung. */
+@Composable
+fun atmosphereLabel(atmosphere: IndoorAtmosphere): String = stringResource(
+    when (atmosphere) {
+        IndoorAtmosphere.DAY -> R.string.indoor_app_atmosphere_day
+        IndoorAtmosphere.GOLDEN -> R.string.indoor_app_atmosphere_golden
+        IndoorAtmosphere.NIGHT -> R.string.indoor_app_atmosphere_night
+        IndoorAtmosphere.RAIN -> R.string.indoor_app_atmosphere_rain
+    },
+)
+
 /** Modus: freie Fahrt (SIM) oder Einheit des Tages (ERG). */
 @Composable
 fun modeLabel(mode: IndoorMode): String = stringResource(

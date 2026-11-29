@@ -33,6 +33,7 @@ import de.trailscape.app.indoor.indoorProfileOf
 import de.trailscape.app.indoor.indoorRideToRide
 import de.trailscape.app.indoor.problemOf
 import de.trailscape.app.indoor.technicalDetailOf
+import de.trailscape.app.indoor.godot.GodotWorldRenderer
 import de.trailscape.app.indoor.world.WorldLibrary
 import de.trailscape.app.indoor.worldRouteOf
 import de.trailscape.app.sensors.indoor.IndoorDeviceRef
@@ -89,6 +90,7 @@ import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.GeoOrigin
 import de.trailscape.core.indoor.world.IndoorQuality
 import de.trailscape.core.indoor.world.RenderFailure
+import de.trailscape.core.indoor.world.SkySetting
 import de.trailscape.core.indoor.world.WorldBuildCancelled
 import de.trailscape.core.indoor.world.WorldBuildDeps
 import de.trailscape.core.indoor.world.WorldBuildFailed
@@ -559,6 +561,8 @@ class IndoorViewModel(
         val roomRide: Boolean = false,
         /** Normierte 2D-Minimap-Punkte `(x, y)` in `[0..1]`. */
         val minimapPoints: List<Pair<Float, Float>> = emptyList(),
+        /** Aktive Atmosphaere-/Wetter-Voreinstellung in der 3D-Ansicht. */
+        val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
     )
 
     init {
@@ -725,6 +729,7 @@ class IndoorViewModel(
     fun setTimeOfDay(choice: IndoorTimeOfDay) {
         runCatching { store.setString(KEY_TIME_OF_DAY, choice.name) }
         _pair.update { it.copy(timeOfDay = choice) }
+        atmosphereManualOverride = false
         applySky(force = true)
     }
 
@@ -873,6 +878,7 @@ class IndoorViewModel(
     /** Wann der Himmel zuletzt gesetzt wurde (Wanduhr), fuer das Nachfuehren bei „Automatisch“. */
     private var skySetAtMs = Long.MIN_VALUE
     private var skyOrigin: GeoOrigin? = null
+    private var atmosphereManualOverride = false
 
     /**
      * Setzt den Himmel der laufenden Darstellung aus der gewaehlten Tageszeit
@@ -885,7 +891,7 @@ class IndoorViewModel(
         val origin = skyOrigin ?: return
         val choice = _pair.value.timeOfDay
         val now = wallClock()
-        if (!force && (choice != IndoorTimeOfDay.AUTO || now - skySetAtMs < SKY_REFRESH_MS)) return
+        if (!force && (atmosphereManualOverride || choice != IndoorTimeOfDay.AUTO || now - skySetAtMs < SKY_REFRESH_MS)) return
         skySetAtMs = now
         indoorCatching(IndoorPart.RENDER) {
             r.setSky(IndoorDaylight.skySetting(choice, now, origin.lat, origin.lon))
@@ -2003,6 +2009,7 @@ class IndoorViewModel(
         ergStarTracker.reset()
         lastCountdownSec = -1
         lastKnownLevel = _riderProgression.value.level
+        atmosphereManualOverride = false
         rideStatic = RideStatic(
             routeName = routeName,
             trainerName = if (demo) texts.demoTrainerName() else (_pair.value.trainerName ?: ""),
@@ -2204,6 +2211,7 @@ class IndoorViewModel(
             ergTitle = st.ergTitle,
             attribution = st.attribution,
             startProblem = problem,
+            atmosphere = st.atmosphere,
         )
     }
 
@@ -2355,6 +2363,7 @@ class IndoorViewModel(
             ftpW = prof.eftpW,
             rideOnActive = rideOnNow,
             ergStar = ergStarState,
+            atmosphere = st.atmosphere,
         )
     }
 
@@ -2544,6 +2553,32 @@ class IndoorViewModel(
         rideStatic = st.copy(camera = mode)
         _renderer.value?.let { r -> indoorCatching(IndoorPart.RENDER) { r.setCamera(mode) } }
         republishRide()
+    }
+
+    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen). */
+    fun cycleAtmosphere() {
+        val st = rideStatic ?: return
+        val next = when (st.atmosphere) {
+            IndoorAtmosphere.DAY -> IndoorAtmosphere.GOLDEN
+            IndoorAtmosphere.GOLDEN -> IndoorAtmosphere.NIGHT
+            IndoorAtmosphere.NIGHT -> IndoorAtmosphere.RAIN
+            IndoorAtmosphere.RAIN -> IndoorAtmosphere.DAY
+        }
+        atmosphereManualOverride = true
+        rideStatic = st.copy(atmosphere = next)
+        republishRide()
+        val (sky, rain) = when (next) {
+            IndoorAtmosphere.DAY -> SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22) to false
+            IndoorAtmosphere.GOLDEN -> SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35) to false
+            IndoorAtmosphere.NIGHT -> SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20) to false
+            IndoorAtmosphere.RAIN -> SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78) to true
+        }
+        _renderer.value?.let { r ->
+            indoorCatching(IndoorPart.RENDER) {
+                r.setSky(sky)
+                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false)
+            }
+        }
     }
 
     /** Die App verlaesst den Vordergrund — die Fahrt pausiert. */
@@ -2781,6 +2816,7 @@ class IndoorViewModel(
         val r = _renderer.value ?: return
         _renderer.value = null
         skyOrigin = null
+        atmosphereManualOverride = false
         indoorCatching(IndoorPart.RENDER) {
             r.setListener(null)
             r.destroy()
