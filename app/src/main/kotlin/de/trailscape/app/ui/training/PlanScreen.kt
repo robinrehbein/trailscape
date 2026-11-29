@@ -2,6 +2,8 @@ package de.trailscape.app.ui.training
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
@@ -34,10 +37,15 @@ import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.MoreSection
 import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.SectionEyebrow
+import de.trailscape.app.ui.components.TwoPaneLayout
 import de.trailscape.app.ui.components.screenContentPadding
 import de.trailscape.app.ui.planFeasibilityIdentityKey
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.ContentMaxWidth
+import de.trailscape.app.ui.theme.LocalWindowLayoutClass
+import de.trailscape.app.ui.theme.TabletCardGap
+import de.trailscape.app.ui.theme.TabletScreenPadding
+import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.TrainingSession
 import de.trailscape.core.adaptPlan
 import de.trailscape.core.assessPlanFeasibility
@@ -184,6 +192,131 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
         )
     }
 
+    val twoPane = useTwoPaneLayout(LocalWindowLayoutClass.current)
+    val shownPlan = displayPlan
+
+    val goalAndRecipeItems: LazyListScope.() -> Unit = {
+        if (!profileConfirmed) {
+            item(key = "profil-hinweis") {
+                UnconfirmedProfileNotice(
+                    asCard = notices.card == TrainingWarning.PROFILE,
+                    onOpenProfile = {
+                        appViewModel.requestMoreSection(MoreSection.PROFILE)
+                    },
+                )
+            }
+        }
+
+        // ---------------------------------------------------- Dein Ziel
+        if (shownPlan != null && prediction != null) {
+            item(key = "sec-goal") { SectionEyebrow(stringResource(R.string.training_screen_goal_eyebrow), first = true) }
+            item(key = "goal") {
+                GoalOverviewCard(
+                    goal = shownPlan.goal,
+                    prediction = prediction,
+                    onEdit = { showGoalEditor = true },
+                    onExplain = { showPrognosis = true },
+                    testWeek = fitnessTestWeek(shownPlan),
+                    // Eine Zielzeit-Luecke nur einmal sagen: den konkreteren
+                    // Hinweis (mit Tempo) unter der Karte, nicht beide.
+                    targetTimeNoteShown = feasibility?.targetTimeMessage?.isNotBlank() == true,
+                )
+            }
+        } else if (shownPlan?.recipe == null) {
+            item(key = "sec-goal") { SectionEyebrow(stringResource(R.string.training_screen_goal_eyebrow), first = true) }
+            item(key = "goal-setup") {
+                GoalSetupCard(
+                    onSetUp = { showGoalEditor = true },
+                    primary = true,
+                )
+            }
+        }
+
+        // Plan-Rezepte: Datei oeffnen, Plan/Einheit teilen (docs/plan-rezepte.md).
+        item(key = "sec-recipe") { SectionEyebrow(stringResource(R.string.recipe_card_title)) }
+        item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan, showTitle = false) }
+
+        // Die Tragfaehigkeit ist die wichtigste Warnung
+        // (trainingNoticeLayout) und steht deshalb immer als Karte.
+        openFeasibility?.let { verdict ->
+            item(key = "plan-tragfaehigkeit") {
+                TrainingPlanFeasibilityCard(
+                    feasibility = verdict,
+                    onAdjustGoal = { showGoalEditor = true },
+                    onAcknowledge = {
+                        planKey?.let { appViewModel.acknowledgePlanFeasibility(it) }
+                    },
+                )
+            }
+        }
+
+        // Leise Zeilen zu Zeitbudget und Zielzeit (kein zweites Warnfeld).
+        if (shownPlan != null) {
+            feasibilityNotes.forEachIndexed { index, note ->
+                item(key = "plan-hinweis-$index") { QuietNoteLine(text = note) }
+            }
+        }
+    }
+
+    val weekItems: LazyListScope.() -> Unit = {
+        // ------------------------------------------ Diese Woche im Plan
+        if (shownPlan != null) {
+            currentWeek?.let { week ->
+                item(key = "sec-week") {
+                    SectionEyebrow(stringResource(R.string.training_screen_week_eyebrow), first = twoPane)
+                }
+                item(key = "week-now") {
+                    CurrentWeekCard(
+                        week = week,
+                        plan = shownPlan,
+                        rides = rides,
+                        onPlanRoute = onPlanRoute,
+                        rideLoads = rideLoadValues,
+                        insights = insights,
+                        headline = stringResource(
+                            R.string.training_screen_week_headline,
+                            week.index + 1,
+                            shownPlan.weeks.size,
+                            coreTexts.training.weekKind(week.kind),
+                        ),
+                    )
+                }
+            }
+            if (adaptedPlan.adapted) {
+                adaptedPlan.reason?.let { reason ->
+                    item(key = "plan-adaption") { PlanAdaptionNote(reason) }
+                }
+            }
+            item(key = "all-weeks-toggle") {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { allWeeks = !allWeeks }) {
+                        Text(
+                            stringResource(
+                                if (allWeeks) {
+                                    R.string.training_screen_show_less_action
+                                } else {
+                                    R.string.training_screen_all_weeks_action
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+            if (allWeeks) {
+                items(items = shownPlan.weeks, key = { "plan-week-${it.index}" }) { week ->
+                    PlanWeekCard(
+                        week = week,
+                        plan = shownPlan,
+                        rides = rides,
+                        onPlanRoute = onPlanRoute,
+                        rideLoads = rideLoadValues,
+                        insights = insights,
+                    )
+                }
+            }
+        }
+    }
+
     Scaffold(
         // Die aeussere Huelle (TrailscapeApp) hat die System-Insets bereits
         // aufgeloest und als Padding an den NavHost gegeben.
@@ -199,137 +332,56 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             )
         },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            LazyColumn(
+        if (twoPane && shownPlan != null) {
+            val paneBottomPadding = TabletScreenPadding + LocalFloatingNavigationBarSpace.current
+            Column(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .widthIn(max = ContentMaxWidth)
-                    .fillMaxWidth(),
-                contentPadding = screenContentPadding(),
-                verticalArrangement = Arrangement.spacedBy(CardGap),
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(start = TabletScreenPadding, top = TabletScreenPadding, end = TabletScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(TabletCardGap),
             ) {
-                item(key = "kopf") { header() }
-
-                if (!profileConfirmed) {
-                    item(key = "profil-hinweis") {
-                        UnconfirmedProfileNotice(
-                            asCard = notices.card == TrainingWarning.PROFILE,
-                            onOpenProfile = {
-                                appViewModel.requestMoreSection(MoreSection.PROFILE)
-                            },
+                header()
+                TwoPaneLayout(
+                    primaryWeight = 0.48f,
+                    gap = TabletCardGap,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    primary = {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = paneBottomPadding),
+                            verticalArrangement = Arrangement.spacedBy(CardGap),
+                            content = goalAndRecipeItems,
                         )
-                    }
-                }
-
-                // ---------------------------------------------------- Dein Ziel
-                val shownPlan = displayPlan
-                if (shownPlan != null && prediction != null) {
-                    item(key = "sec-goal") { SectionEyebrow(stringResource(R.string.training_screen_goal_eyebrow)) }
-                    item(key = "goal") {
-                        GoalOverviewCard(
-                            goal = shownPlan.goal,
-                            prediction = prediction,
-                            onEdit = { showGoalEditor = true },
-                            onExplain = { showPrognosis = true },
-                            testWeek = fitnessTestWeek(shownPlan),
-                            // Eine Zielzeit-Luecke nur einmal sagen: den konkreteren
-                            // Hinweis (mit Tempo) unter der Karte, nicht beide.
-                            targetTimeNoteShown = feasibility?.targetTimeMessage?.isNotBlank() == true,
+                    },
+                    secondary = {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = paneBottomPadding),
+                            verticalArrangement = Arrangement.spacedBy(CardGap),
+                            content = weekItems,
                         )
-                    }
-                } else if (shownPlan?.recipe == null) {
-                    item(key = "goal-setup") {
-                        GoalSetupCard(
-                            onSetUp = { showGoalEditor = true },
-                            primary = true,
-                        )
-                    }
-                }
-
-                // Plan-Rezepte: Datei oeffnen, Plan/Einheit teilen (docs/plan-rezepte.md).
-                item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan) }
-
-                // Die Tragfaehigkeit ist die wichtigste Warnung
-                // (trainingNoticeLayout) und steht deshalb immer als Karte.
-                openFeasibility?.let { verdict ->
-                    item(key = "plan-tragfaehigkeit") {
-                        TrainingPlanFeasibilityCard(
-                            feasibility = verdict,
-                            onAdjustGoal = { showGoalEditor = true },
-                            onAcknowledge = {
-                                planKey?.let { appViewModel.acknowledgePlanFeasibility(it) }
-                            },
-                        )
-                    }
-                }
-
-                // Leise Zeilen zu Zeitbudget und Zielzeit (kein zweites Warnfeld).
-                if (shownPlan != null) {
-                    feasibilityNotes.forEachIndexed { index, note ->
-                        item(key = "plan-hinweis-$index") { QuietNoteLine(text = note) }
-                    }
-                }
-
-                // ------------------------------------------ Diese Woche im Plan
-                if (shownPlan != null) {
-                    currentWeek?.let { week ->
-                        item(key = "sec-week") {
-                            SectionEyebrow(stringResource(R.string.training_screen_week_eyebrow))
-                        }
-                        item(key = "week-now") {
-                            CurrentWeekCard(
-                                week = week,
-                                plan = shownPlan,
-                                rides = rides,
-                                onPlanRoute = onPlanRoute,
-                                rideLoads = rideLoadValues,
-                                insights = insights,
-                                headline = stringResource(
-                                    R.string.training_screen_week_headline,
-                                    week.index + 1,
-                                    shownPlan.weeks.size,
-                                    coreTexts.training.weekKind(week.kind),
-                                ),
-                            )
-                        }
-                    }
-                    if (adaptedPlan?.adapted == true) {
-                        adaptedPlan.reason?.let { reason ->
-                            item(key = "plan-adaption") { PlanAdaptionNote(reason) }
-                        }
-                    }
-                    item(key = "all-weeks-toggle") {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = { allWeeks = !allWeeks }) {
-                                Text(
-                                    stringResource(
-                                        if (allWeeks) {
-                                            R.string.training_screen_show_less_action
-                                        } else {
-                                            R.string.training_screen_all_weeks_action
-                                        },
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    if (allWeeks) {
-                        items(items = shownPlan.weeks, key = { "plan-week-${it.index}" }) { week ->
-                            PlanWeekCard(
-                                week = week,
-                                plan = shownPlan,
-                                rides = rides,
-                                onPlanRoute = onPlanRoute,
-                                rideLoads = rideLoadValues,
-                                insights = insights,
-                            )
-                        }
-                    }
+                    },
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .widthIn(max = ContentMaxWidth)
+                        .fillMaxWidth(),
+                    contentPadding = screenContentPadding(),
+                    verticalArrangement = Arrangement.spacedBy(CardGap),
+                ) {
+                    item(key = "kopf") { header() }
+                    goalAndRecipeItems()
+                    weekItems()
                 }
             }
         }

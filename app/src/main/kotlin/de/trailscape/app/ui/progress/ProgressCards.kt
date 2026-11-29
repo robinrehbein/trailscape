@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.ui.components.Fact
 import de.trailscape.app.ui.components.OneUiDialog
@@ -295,7 +295,7 @@ internal fun ChallengeCard(challenge: StretchChallenge, onBuild: () -> Unit, mod
         formats.km(challenge.baseKm),
         more,
     )
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBubble(Icons.AutoMirrored.Rounded.TrendingUp, MaterialTheme.colorScheme.primary)
@@ -386,7 +386,7 @@ internal fun NextGoalsCard(
     modifier: Modifier = Modifier,
     challenge: ChallengeProgress? = null,
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column {
             if (yearGoal != null) {
                 ProgressRow(
@@ -482,7 +482,7 @@ internal fun TrendCard(buckets: List<WeekBucket>, trend: RecentTrend, modifier: 
         whole(peakKm),
     )
 
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Text(
                 text = stringResource(R.string.progress_trend_headline, whole(trend.recent.km)),
@@ -616,7 +616,7 @@ internal fun YearGoalCard(
     modifier: Modifier = Modifier,
 ) {
     if (progress == null) {
-        Card(modifier = modifier.fillMaxWidth()) {
+        AtlasCard(modifier = modifier.fillMaxWidth()) {
             ProgressRow(
                 icon = Icons.Rounded.Flag,
                 tint = MaterialTheme.colorScheme.primary,
@@ -634,7 +634,7 @@ internal fun YearGoalCard(
     }
     val tint = yearGoalTint(progress)
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CardTitle(stringResource(R.string.progress_year_goal_title, year), Modifier.weight(1f))
@@ -794,7 +794,7 @@ internal fun recordLabel(kind: RecordKind): String = stringResource(
 @Composable
 internal fun RecordsCard(records: List<RideRecord>, onOpenRide: (String) -> Unit, modifier: Modifier = Modifier) {
     val formats = LocalAppFormats.current
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column {
             CardTitle(
                 stringResource(R.string.progress_records_title),
@@ -851,7 +851,7 @@ private fun milestoneKindLabel(kind: MilestoneKind): String = stringResource(
 @Composable
 internal fun MilestonesCard(progress: List<MilestoneProgress>, modifier: Modifier = Modifier) {
     val accent = LocalSignalColors.current.accentBlue
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column {
             CardTitle(
                 stringResource(R.string.progress_milestones_title),
@@ -876,7 +876,7 @@ internal fun MilestonesCard(progress: List<MilestoneProgress>, modifier: Modifie
 /** Alles zusammen: Kilometer, Touren, Stunden, Hoehenmeter und die laengste Serie. */
 @Composable
 internal fun LifetimeCard(totals: PeriodTotals, bestStreak: Int, modifier: Modifier = Modifier) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             CardTitle(stringResource(R.string.progress_lifetime_title))
             Spacer(modifier = Modifier.height(12.dp))
@@ -915,7 +915,7 @@ internal fun LifetimeCard(totals: PeriodTotals, bestStreak: Int, modifier: Modif
 internal fun AchievementsCard(records: List<RecordGain>, milestones: List<Milestone>, modifier: Modifier = Modifier) {
     if (records.isEmpty() && milestones.isEmpty()) return
     val signals = LocalSignalColors.current
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(CardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp),

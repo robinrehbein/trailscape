@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,13 +76,17 @@ import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.i18n.asString
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.OneUiDialog
 import de.trailscape.app.ui.components.OneUiTextField
 import de.trailscape.app.ui.components.PillSegments
+import de.trailscape.app.ui.components.TrailscapePrimaryButton
+import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.today.PLAN_DAY_CODES
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.CardPadding
+import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.FITNESS_BENCHMARK_MAX_KM
 import de.trailscape.core.FITNESS_BENCHMARK_MIN_KM
 import de.trailscape.core.FITNESS_MAX_WEEKS
@@ -364,7 +367,7 @@ fun GoalOverviewCard(
     val sentence = note.sentence.asString()
     val bold = note.bold?.asString()
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(CardPadding),
             verticalArrangement = Arrangement.spacedBy(CardGap),
@@ -394,9 +397,9 @@ fun GoalOverviewCard(
                 // Ein Fitnessblock hat weder Zieldistanz noch Zielzeit: keine
                 // Prognose, nur ein Satz, wie der Block endet.
                 Surface(
-                    color = theme.primaryContainer,
-                    contentColor = theme.onPrimaryContainer,
-                    shape = MaterialTheme.shapes.medium,
+                    color = theme.surfaceVariant,
+                    contentColor = theme.onSurfaceVariant,
+                    shape = GoalInnerTileShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -451,10 +454,14 @@ fun GoalOverviewCard(
                     )
                 }
 
+                // Ohne vorliegende Prognose ist der Hinweis eine ruhige Info-Flaeche
+                // statt einer zweiten gruenen Akzentflaeche neben „Zielzeit".
+                val noteBg = if (p != null) theme.primaryContainer else theme.surfaceVariant
+                val noteFg = if (p != null) theme.onPrimaryContainer else theme.onSurfaceVariant
                 Surface(
-                    color = theme.primaryContainer,
-                    contentColor = theme.onPrimaryContainer,
-                    shape = MaterialTheme.shapes.medium,
+                    color = noteBg,
+                    contentColor = noteFg,
+                    shape = GoalInnerTileShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -489,6 +496,9 @@ fun GoalOverviewCard(
     }
 }
 
+/** Harmonische Innenrundung fuer Kacheln innerhalb der 20-dp-[AtlasCard]. */
+private val GoalInnerTileShape = RoundedCornerShape(14.dp)
+
 /**
  * Eine der beiden Zeit-Kacheln. [accent] toent sie in der Akzentflaeche (das
  * eigene Ziel); mit [onClick] wird sie zum Knopf („Zielzeit eintragen").
@@ -508,7 +518,7 @@ private fun RowScope.TimeTile(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .background(container, MaterialTheme.shapes.medium)
+            .background(container, GoalInnerTileShape)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
@@ -519,7 +529,7 @@ private fun RowScope.TimeTile(
         )
         Text(
             text = value,
-            style = if (small) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+            style = (if (small) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall).tabular(),
             color = if (small) theme.primary.takeIf { !accent } ?: content else content,
         )
     }
@@ -709,21 +719,25 @@ private fun LegendDot(color: Color, hollow: Boolean = false) {
  */
 @Composable
 fun GoalSetupCard(onSetUp: () -> Unit, primary: Boolean = true) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(CardPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(stringResource(R.string.training_goal_setup_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.training_goal_setup_title), style = MaterialTheme.typography.titleMedium)
             Text(
                 text = stringResource(R.string.training_goal_setup_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (primary) {
-                Button(onClick = onSetUp) { Text(stringResource(R.string.training_goal_setup_action)) }
+                TrailscapePrimaryButton(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.training_goal_setup_action))
+                }
             } else {
-                NeutralButton(onClick = onSetUp) { Text(stringResource(R.string.training_goal_setup_action)) }
+                TrailscapeSecondaryButton(onClick = onSetUp, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.training_goal_setup_action))
+                }
             }
         }
     }

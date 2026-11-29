@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +35,8 @@ import de.trailscape.app.ui.garageEntryVisible
 import de.trailscape.app.ui.indoorSegmentUsesFlow
 import de.trailscape.app.ui.shippedIndoorSegments
 import de.trailscape.app.ui.shownIndoorSegment
+import de.trailscape.app.ui.theme.LocalWindowLayoutClass
+import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.training.PlanScreen
 
 /**
@@ -97,6 +103,10 @@ fun IndoorTabScreen(
     }
     val segment = shownIndoorSegment(wantedSegment, segments, taskActive)
 
+    val showGarage = garageEntryVisible(indoorFlowInTab = true)
+    val garageAction = onOpenGarage.takeIf { showGarage }
+    val showSettingsInHeader = !useNavigationRail(LocalWindowLayoutClass.current)
+
     val segmentRow: @Composable () -> Unit = {
         PillSegments(
             options = segments.map { indoorSegmentLabel(it) },
@@ -124,7 +134,14 @@ fun IndoorTabScreen(
                         ScreenHeader(
                             title = stringResource(R.string.indoor_app_tab_title),
                             actions = {
-                                SettingsAction(onClick = { appViewModel.requestTab(AppTab.MORE) })
+                                if (garageAction != null) {
+                                    IconButton(onClick = garageAction) {
+                                        Icon(Icons.Outlined.Palette, contentDescription = stringResource(R.string.garage_home_cd))
+                                    }
+                                }
+                                if (showSettingsInHeader) {
+                                    SettingsAction(onClick = { appViewModel.requestTab(AppTab.MORE) })
+                                }
                             },
                         )
                         segmentRow()
@@ -150,8 +167,8 @@ fun IndoorTabScreen(
             onOpenWorlds = onOpenWorlds,
             mode = IndoorFlowMode.TAB,
             tabHeader = segmentRow,
-            // Die Garage: Symbol in der Kopfzeile der Sicht „Strecken" (docs/ux/umbau.md).
-            onOpenGarage = onOpenGarage.takeIf { garageEntryVisible(indoorFlowInTab = true) },
+            // Die Garage: konsistent in der Kopfzeile aller Indoor-Sichten.
+            onOpenGarage = garageAction,
             togetherSegment = segment != IndoorSegment.ROUTES,
             // „Gegen … fahren", „Strecke herunterladen", „Zu den Strecken":
             // weiter geht es unter „Strecken".

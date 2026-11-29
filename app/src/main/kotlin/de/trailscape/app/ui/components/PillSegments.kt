@@ -162,7 +162,11 @@ private fun ProportionalSegmentRow(
         val count = measurables.size
         val naturalWidths = measurables.map { it.maxIntrinsicWidth(constraints.maxHeight).coerceAtLeast(1) }
         val naturalSum = naturalWidths.sum()
-        val targetWidths = if (naturalSum <= availableWidth) {
+        val equalSlot = availableWidth / count
+        val targetWidths = if (naturalWidths.max() <= equalSlot) {
+            val remainder = availableWidth % count
+            List(count) { i -> equalSlot + if (i < remainder) 1 else 0 }
+        } else if (naturalSum <= availableWidth) {
             val extra = availableWidth - naturalSum
             val perItem = extra / count
             var remainder = extra % count

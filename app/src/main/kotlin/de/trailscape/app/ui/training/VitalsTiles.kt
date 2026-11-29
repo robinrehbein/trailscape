@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -31,6 +30,7 @@ import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.TrainingInsights
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.theme.CardGap
@@ -234,7 +234,7 @@ private fun RowScope.VitalTile(
     onClick: () -> Unit,
 ) {
     val theme = MaterialTheme.colorScheme
-    Card(
+    AtlasCard(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()

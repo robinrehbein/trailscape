@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -37,8 +35,9 @@ import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.ui.AppViewModel
-import de.trailscape.app.ui.components.NeutralButton
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.OneUiDialog
+import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.core.EftpEstimate
@@ -90,13 +89,16 @@ fun PlanRecipeCard(
     onOpen: () -> Unit,
     onSharePlan: () -> Unit,
     onShareSession: () -> Unit,
+    showTitle: Boolean = true,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(CardPadding),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(stringResource(R.string.recipe_card_title), style = MaterialTheme.typography.titleLarge)
+            if (showTitle) {
+                Text(stringResource(R.string.recipe_card_title), style = MaterialTheme.typography.titleMedium)
+            }
             Text(
                 text = stringResource(R.string.recipe_card_body),
                 style = MaterialTheme.typography.bodyMedium,
@@ -114,10 +116,10 @@ fun PlanRecipeCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                NeutralButton(onClick = onOpen) { Text(stringResource(R.string.recipe_action_open)) }
+                TrailscapeSecondaryButton(onClick = onOpen) { Text(stringResource(R.string.recipe_action_open)) }
                 if (canExport) {
-                    NeutralButton(onClick = onSharePlan) { Text(stringResource(R.string.recipe_action_share_plan)) }
-                    NeutralButton(onClick = onShareSession) { Text(stringResource(R.string.recipe_action_share_session)) }
+                    TrailscapeSecondaryButton(onClick = onSharePlan) { Text(stringResource(R.string.recipe_action_share_plan)) }
+                    TrailscapeSecondaryButton(onClick = onShareSession) { Text(stringResource(R.string.recipe_action_share_session)) }
                 }
             }
         }
@@ -135,7 +137,7 @@ private sealed interface ExportTarget {
  * [plan] ist der gespeicherte Plan (`null` ohne Plan).
  */
 @Composable
-fun PlanRecipeSection(appViewModel: AppViewModel, plan: TrainingPlan?) {
+fun PlanRecipeSection(appViewModel: AppViewModel, plan: TrainingPlan?, showTitle: Boolean = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coreTexts = LocalCoreTexts.current
@@ -183,6 +185,7 @@ fun PlanRecipeSection(appViewModel: AppViewModel, plan: TrainingPlan?) {
                 pickSession = true
             }
         },
+        showTitle = showTitle,
     )
 
     if (pickSession) {

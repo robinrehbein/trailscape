@@ -1306,7 +1306,7 @@ class CorePathsTapBudgetTest {
         settle(400)
 
         // Tap 4 & 5: Pick TestWorld & tap "Fahren"
-        compose.onAllNodesWithText(string(R.string.indoor_app_route_testworld_title)).onFirst().performClick()
+        compose.onAllNodesWithText(string(R.string.indoor_app_route_testworld_title)).onFirst().performScrollTo().performClick()
         taps++
         compose.waitUntil(timeoutMillis = 15_000) {
             compose.onAllNodes(hasText(rideAction) and isEnabled()).fetchSemanticsNodes().isNotEmpty()

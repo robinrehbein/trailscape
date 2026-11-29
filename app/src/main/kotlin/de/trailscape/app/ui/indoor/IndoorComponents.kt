@@ -123,17 +123,32 @@ internal fun IndoorPage(
                         .widthIn(max = ContentMaxWidth)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = horizontalPad),
+                        .padding(start = horizontalPad, top = horizontalPad, end = horizontalPad),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ScreenHeader(
-                        title = title,
-                        overline = overline,
-                        backLabel = if (onBack != null) stringResource(R.string.indoor_app_action_back) else null,
-                        onBack = onBack,
-                        actions = actions,
-                    )
-                    headerExtra?.invoke()
+                    if (headerExtra != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ScreenHeader(
+                                title = title,
+                                overline = overline,
+                                backLabel = if (onBack != null) stringResource(R.string.indoor_app_action_back) else null,
+                                onBack = onBack,
+                                actions = actions,
+                            )
+                            headerExtra()
+                        }
+                    } else {
+                        ScreenHeader(
+                            title = title,
+                            overline = overline,
+                            backLabel = if (onBack != null) stringResource(R.string.indoor_app_action_back) else null,
+                            onBack = onBack,
+                            actions = actions,
+                        )
+                    }
                     content()
                     Spacer(modifier = Modifier.height(8.dp))
                 }

@@ -40,9 +40,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +77,8 @@ import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.components.PillSegments
 import de.trailscape.app.ui.components.RouteCard
 import de.trailscape.app.ui.components.ScreenHeader
+import de.trailscape.app.ui.components.SectionEyebrow
+import de.trailscape.app.ui.components.SettingsAction
 import de.trailscape.app.ui.components.TrailscapePrimaryButton
 import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.components.TwoPaneLayout
@@ -84,6 +86,7 @@ import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
+import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.catalog.CatalogRider
@@ -182,18 +185,24 @@ fun IndoorHomeScreen(
     val canRide = indoorCanRide(trainerIssue, route, readiness)
     // Die Tageskarte traegt die Hauptaktion, solange unten nichts gewaehlt ist.
     val dayLeads = readiness == IndoorRouteReadiness.NoRoute && (day as? IndoorDayUi.Offer)?.startable == true
-    val twoPane = useTwoPaneLayout(LocalWindowLayoutClass.current)
+    val layoutClass = LocalWindowLayoutClass.current
+    val twoPane = useTwoPaneLayout(layoutClass)
+    val showSettingsInHeader = onBack != null || !useNavigationRail(layoutClass)
     val ownOptions = remember(route.options) { route.options.filter { it !is IndoorRouteOption.Catalog } }
     val actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        // Garage: Fahrer und Rad anpassen (docs/indoor/garage.md) — der eine
-        // Einstieg, nur im Tab; im gepushten Ablauf ist [onOpenGarage] `null`.
         if (onOpenGarage != null) {
             IconButton(onClick = onOpenGarage) {
                 Icon(Icons.Outlined.Palette, contentDescription = stringResource(R.string.garage_home_cd))
             }
         }
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.indoor_app_home_settings_cd))
+        if (showSettingsInHeader) {
+            if (onBack == null) {
+                SettingsAction(onClick = onOpenSettings)
+            } else {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.indoor_app_home_settings_cd))
+                }
+            }
         }
     }
 
@@ -211,14 +220,18 @@ fun IndoorHomeScreen(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(bottom = bottomSpace)
-                    .padding(horizontal = TabletScreenPadding),
+                    .padding(start = TabletScreenPadding, top = TabletScreenPadding, end = TabletScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(TabletCardGap),
             ) {
-                ScreenHeader(
-                    title = title,
-                    backLabel = if (onBack != null) stringResource(R.string.indoor_app_action_back) else null,
-                    onBack = onBack,
-                    actions = actions,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScreenHeader(
+                        title = title,
+                        backLabel = if (onBack != null) stringResource(R.string.indoor_app_action_back) else null,
+                        onBack = onBack,
+                        actions = actions,
+                    )
+                    headerExtra?.invoke()
+                }
                 TwoPaneLayout(
                     primaryWeight = 0.45f,
                     gap = TabletCardGap,
@@ -231,7 +244,7 @@ fun IndoorHomeScreen(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                headerExtra?.invoke()
+                                SectionEyebrow(stringResource(R.string.indoor_app_home_trainer_eyebrow), first = true)
                                 TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
                                 if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
                                     ZwiftHomeHubCard(
@@ -243,6 +256,7 @@ fun IndoorHomeScreen(
                                     )
                                 }
                                 day?.let {
+                                    SectionEyebrow(stringResource(R.string.indoor_app_day_eyebrow))
                                     IndoorDayCard(
                                         ui = it,
                                         onRide = { onDayRide() },
@@ -250,6 +264,7 @@ fun IndoorHomeScreen(
                                         onRideGenerated = onDayGenerated,
                                         onPathChange = onDayPath,
                                         primary = dayLeads,
+                                        showEyebrow = false,
                                     )
                                 }
                                 OptionsCard(
@@ -301,7 +316,7 @@ fun IndoorHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(TabletCardGap),
                         ) {
                             item(span = { GridItemSpan(2) }) {
-                                Eyebrow(stringResource(R.string.indoor_app_route_tab_own))
+                                SectionEyebrow(stringResource(R.string.indoor_app_route_tab_own), first = true)
                             }
                             items(ownOptions, key = { it.key }) { option ->
                                 OwnRouteCard(
@@ -325,7 +340,7 @@ fun IndoorHomeScreen(
                                 }
                             }
                             item(span = { GridItemSpan(2) }) {
-                                Eyebrow(stringResource(R.string.indoor_app_route_tab_catalog))
+                                SectionEyebrow(stringResource(R.string.indoor_app_route_tab_catalog))
                             }
                             item(span = { GridItemSpan(2) }) {
                                 MutedText(stringResource(R.string.indoor_app_catalog_intro))
@@ -393,10 +408,12 @@ fun IndoorHomeScreen(
             }
         },
     ) {
+        SectionEyebrow(stringResource(R.string.indoor_app_home_trainer_eyebrow), first = true)
         TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
 
         // Training des Tages: eine passende Strecke ohne weitere Auswahl.
         day?.let {
+            SectionEyebrow(stringResource(R.string.indoor_app_day_eyebrow))
             IndoorDayCard(
                 ui = it,
                 onRide = { onDayRide() },
@@ -404,6 +421,7 @@ fun IndoorHomeScreen(
                 onRideGenerated = onDayGenerated,
                 onPathChange = onDayPath,
                 primary = dayLeads,
+                showEyebrow = false,
             )
         }
 
@@ -417,7 +435,7 @@ fun IndoorHomeScreen(
             onOpenWorkoutLibrary = onOpenWorkoutLibrary,
         )
 
-        Eyebrow(stringResource(R.string.indoor_app_route_tab_own))
+        SectionEyebrow(stringResource(R.string.indoor_app_route_tab_own))
         ownOptions.forEach { option ->
             OwnRouteCard(
                 option = option,
@@ -541,32 +559,32 @@ private fun TrainerCard(pair: IndoorPairUi, issue: IndoorTrainerIssue?, onOpenPa
             .fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = look.action, onClick = onOpenPair),
     ) {
-        Column(modifier = Modifier.padding(IndoorCardPadding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Eyebrow(stringResource(R.string.indoor_app_home_trainer_eyebrow))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(look.icon, contentDescription = null, tint = look.tint, modifier = Modifier.size(28.dp))
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = look.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+        Row(
+            modifier = Modifier.padding(IndoorCardPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(look.icon, contentDescription = null, tint = look.tint, modifier = Modifier.size(28.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = look.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                Text(
+                    text = look.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!pair.demoTrainer && issue == null && pair.shifterName != null) {
                     Text(
-                        text = look.body,
+                        text = stringResource(R.string.indoor_app_home_trainer_shifter, pair.shifterName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!pair.demoTrainer && issue == null && pair.shifterName != null) {
-                        Text(
-                            text = stringResource(R.string.indoor_app_home_trainer_shifter, pair.shifterName),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                if (look.strong) {
-                    TrailscapeSecondaryButton(onClick = onOpenPair) { Text(look.action) }
-                } else {
-                    TextButton(onClick = onOpenPair) { Text(look.action) }
-                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (look.strong) {
+                TrailscapeSecondaryButton(onClick = onOpenPair) { Text(look.action) }
+            } else {
+                TextButton(onClick = onOpenPair) { Text(look.action) }
             }
         }
     }

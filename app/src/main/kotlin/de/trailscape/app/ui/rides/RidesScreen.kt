@@ -74,6 +74,7 @@ import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.ContentMaxWidth
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletScreenPadding
+import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import java.time.LocalDate
 import kotlinx.coroutines.Job
@@ -456,6 +457,7 @@ private fun VerlaufHeader(
 ) {
     var importMenuOpen by remember { mutableStateOf(false) }
     val onTours = segment == HistorySegment.TOURS
+    val showSettingsInHeader = !useNavigationRail(LocalWindowLayoutClass.current)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         ScreenHeader(
@@ -482,7 +484,9 @@ private fun VerlaufHeader(
                         onImportArchive = onImportArchive,
                     )
                 }
-                SettingsAction(onClick = onOpenSettings)
+                if (showSettingsInHeader) {
+                    SettingsAction(onClick = onOpenSettings)
+                }
             },
         )
         // Die Sichten des Tabs. Wechselt die Ansicht, ist also ein Tab und

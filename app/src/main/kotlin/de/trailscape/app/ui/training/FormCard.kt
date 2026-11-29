@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +40,7 @@ import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.TrainingInsights
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.CoachCard
 import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.NoticeBox
@@ -97,7 +97,7 @@ fun FormSummaryCard(insights: TrainingInsights, onClick: () -> Unit) {
     val latest = series.latest
     val trend = describeFitnessTrend(series.points)
 
-    Card(
+    AtlasCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClickLabel = stringResource(R.string.training_form_open_cd), onClick = onClick),
@@ -280,7 +280,7 @@ fun FormCard(insights: TrainingInsights) {
     val series = insights.fitness
     val latest = series.latest
 
-    Card {
+    AtlasCard {
         Column(modifier = Modifier.padding(CardPadding)) {
             if (latest == null) {
                 Text(
@@ -288,7 +288,7 @@ fun FormCard(insights: TrainingInsights) {
                     style = MaterialTheme.typography.bodySmall,
                     color = theme.onSurfaceVariant,
                 )
-                return@Card
+                return@AtlasCard
             }
 
             // Die Lastskala ist die stille Voraussetzung jeder Zahl auf dieser

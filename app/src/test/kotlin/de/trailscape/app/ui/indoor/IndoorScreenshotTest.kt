@@ -24,12 +24,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -1429,6 +1433,8 @@ class IndoorScreenshotTest {
                 onOpenGarage = {},
             )
         }
+        compose.onAllNodesWithText("Your routes").onFirst().assertExists()
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Known routes"))
         compose.onAllNodesWithText("Known routes").onFirst().assertExists()
     }
 

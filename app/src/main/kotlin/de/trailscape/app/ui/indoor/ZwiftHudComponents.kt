@@ -309,7 +309,7 @@ internal fun ZwiftHomeHubCard(
     val german = LocalAppLanguage.current == AppLanguage.DE
     AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(IndoorCardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Kopfzeile: Level, XP-Balken & Drops

@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,10 +63,12 @@ import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.OneUiDialog
 import de.trailscape.app.ui.components.ScreenHeader
 import de.trailscape.app.ui.components.SectionEyebrow
+import de.trailscape.app.ui.components.SettingsAction
 import de.trailscape.app.ui.components.TwoPaneLayout
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
+import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.TrainingSession
 import de.trailscape.core.i18n.CoreTexts
@@ -254,6 +256,7 @@ fun IndoorFlowScreen(
                     title = stringResource(R.string.indoor_app_tab_title),
                     tabHeader = tabHeader,
                     onShowRoutes = onShowRoutes,
+                    onOpenGarage = onOpenGarage,
                     roomInvite = roomInvite,
                     onRoomInviteConsumed = onRoomInviteConsumed,
                 )
@@ -581,6 +584,7 @@ private fun TogetherStage(
     title: String,
     tabHeader: (@Composable () -> Unit)?,
     onShowRoutes: () -> Unit,
+    onOpenGarage: (() -> Unit)? = null,
     roomInvite: String?,
     onRoomInviteConsumed: () -> Unit,
 ) {
@@ -607,8 +611,9 @@ private fun TogetherStage(
         title = title,
         tabHeader = tabHeader,
         onOpenSettings = onOpenSettings,
+        onOpenGarage = onOpenGarage,
         roomBlock = {
-            SectionEyebrow(roomTitle)
+            SectionEyebrow(roomTitle, first = true)
             IndoorRoomSection(
                 ui = room,
                 server = roomServer,
@@ -634,7 +639,7 @@ private fun TogetherStage(
             )
         },
         challengeBlock = {
-            SectionEyebrow(challengesTitle)
+            SectionEyebrow(challengesTitle, first = useTwoPaneLayout(LocalWindowLayoutClass.current))
             IndoorChallengeSection(
                 ui = IndoorChallengesUi(
                     items = challenges,
@@ -660,10 +665,23 @@ internal fun IndoorTogetherScreen(
     title: String,
     tabHeader: (@Composable () -> Unit)?,
     onOpenSettings: () -> Unit,
+    onOpenGarage: (() -> Unit)? = null,
     roomBlock: @Composable () -> Unit,
     challengeBlock: @Composable () -> Unit,
 ) {
-    if (useTwoPaneLayout(LocalWindowLayoutClass.current)) {
+    val layoutClass = LocalWindowLayoutClass.current
+    val showSettingsInHeader = !useNavigationRail(layoutClass)
+    val headerActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        if (onOpenGarage != null) {
+            IconButton(onClick = onOpenGarage) {
+                Icon(Icons.Outlined.Palette, contentDescription = stringResource(R.string.garage_home_cd))
+            }
+        }
+        if (showSettingsInHeader) {
+            SettingsAction(onClick = onOpenSettings)
+        }
+    }
+    if (useTwoPaneLayout(layoutClass)) {
         val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomSpace = maxOf(LocalFloatingNavigationBarSpace.current, systemBottom)
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -672,19 +690,17 @@ internal fun IndoorTogetherScreen(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(bottom = bottomSpace)
-                    .padding(horizontal = TabletScreenPadding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(start = TabletScreenPadding, top = TabletScreenPadding, end = TabletScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(TabletCardGap),
             ) {
-                ScreenHeader(
-                    title = title,
-                    onBack = null,
-                    actions = {
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.indoor_app_home_settings_cd))
-                        }
-                    },
-                )
-                tabHeader?.invoke()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScreenHeader(
+                        title = title,
+                        onBack = null,
+                        actions = headerActions,
+                    )
+                    tabHeader?.invoke()
+                }
                 TwoPaneLayout(
                     primaryWeight = 0.5f,
                     gap = TabletCardGap,
@@ -715,11 +731,7 @@ internal fun IndoorTogetherScreen(
             title = title,
             onBack = null,
             headerExtra = tabHeader,
-            actions = {
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.indoor_app_home_settings_cd))
-                }
-            },
+            actions = headerActions,
         ) {
             roomBlock()
             challengeBlock()

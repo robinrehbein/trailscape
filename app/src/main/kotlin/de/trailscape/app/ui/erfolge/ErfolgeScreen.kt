@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import de.trailscape.app.R
 import de.trailscape.app.data.ErfolgeStore
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.ui.AppViewModel
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.TagPill
 import de.trailscape.app.ui.components.screenContentPadding
 import de.trailscape.app.ui.localOfEpochMs
@@ -222,7 +222,7 @@ private fun LevelCard(overview: AchievementOverview, pointsSince: LocalDate?) {
     val points = overview.points
     val accent = LocalSignalColors.current.warning
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -283,7 +283,7 @@ private fun LevelCard(overview: AchievementOverview, pointsSince: LocalDate?) {
 private fun StreakCard(overview: AchievementOverview, pause: PauseControls?) {
     val streak = overview.streak
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             ProgressRow(
                 icon = ErfolgeIcons.Calendar,
@@ -329,7 +329,7 @@ private fun BadgeGroupCard(
     newIds: Set<AchievementId>,
     hasPlan: Boolean,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             CardTitle(
                 title,
@@ -403,7 +403,7 @@ private fun BadgeRow(state: AchievementState, isNew: Boolean, hasPlan: Boolean) 
 @Composable
 private fun ComingSoonCard(states: List<AchievementState>) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CardTitle(stringResource(R.string.erfolge_group_soon))
             Text(text = stringResource(R.string.erfolge_soon_hint), style = MaterialTheme.typography.bodySmall, color = muted)

@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +42,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.core.ChallengeKind
@@ -153,7 +153,7 @@ internal fun WeeklyGoalBar(
 internal fun WeeklyRecapCard(recap: WeeklyRecap, modifier: Modifier = Modifier) {
     val signals = LocalSignalColors.current
     val change = recap.kmChangePct
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Text(
                 text = pluralStringResource(
@@ -357,7 +357,7 @@ internal fun ChallengesCard(
     val signals = LocalSignalColors.current
     val reachedText = stringResource(R.string.progress_challenge_month_reached_cd)
     val bonusReachedText = stringResource(R.string.progress_challenge_bonus_reached)
-    Card(modifier = modifier.fillMaxWidth()) {
+    AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column {
             CardTitle(
                 stringResource(R.string.progress_challenges_title, LocalAppFormats.current.monthName(month)),

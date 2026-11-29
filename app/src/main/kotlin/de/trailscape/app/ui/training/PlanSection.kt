@@ -18,8 +18,6 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,8 +36,8 @@ import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.ui.TrainingInsights
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Fact
-import de.trailscape.app.ui.components.NeutralButton
 import de.trailscape.app.ui.components.TagPill
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalSignalColors
@@ -142,13 +140,13 @@ fun PlanWeekCard(
         emptyMap()
     }
 
-    Card(
-        colors = if (isCurrent) {
+    AtlasCard(
+        containerColor = if (isCurrent) {
             // Solide Tonflaeche statt halbtransparenter Kopie: Eine Flaeche,
             // deren Erscheinung vom Untergrund abhaengt, ist keine Flaeche.
-            CardDefaults.cardColors(containerColor = theme.secondaryContainer)
+            theme.secondaryContainer
         } else {
-            CardDefaults.cardColors()
+            theme.surfaceContainerHighest
         },
     ) {
         Column(modifier = Modifier.padding(CardPadding)) {
@@ -343,7 +341,7 @@ fun CurrentWeekCard(
     val todays = sessionsForDay(plan).toSet()
     val ridesById = rides.associateBy { it.id }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             // Kopf der Karte: welche Planwoche das ist („Woche 1 von 9 ·
             // Aufbau") — steht hier statt als ueberlange Abschnittsueberschrift.
@@ -469,7 +467,7 @@ fun TrainingPlanFeasibilityCard(
 ) {
     val cautionColor = LocalSignalColors.current.caution
     val formats = LocalAppFormats.current
-    Card(modifier = Modifier.fillMaxWidth()) {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Echte Warnung: das Umriss-Warndreieck in Warnfarbe (einheitlicher
