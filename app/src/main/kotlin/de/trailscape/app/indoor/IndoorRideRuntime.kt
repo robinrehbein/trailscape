@@ -364,9 +364,17 @@ class IndoorRideRuntime(
 
     @Volatile private var latestPacerActor: PacerWorldActor? = null
     @Volatile private var latestPackActors: List<PacerWorldActor> = emptyList()
+    @Volatile private var ftpW: Double = 200.0
+    @Volatile private var draftSavingsPct: Int = 0
 
     /** Setzt den wirksamen Windschatten-Faktor (`0.70..1.0`) fuer die Fahrphysik. */
     fun setDraftFactor(factor: Double) = enqueue { it.applyDraftFactor(factor) }
+
+    /** Setzt Telemetrie-Kontext (FTP und Windschatten-Ersparnis) fuer die Darstellung. */
+    fun setTelemetryContext(ftpW: Double, draftSavingsPct: Int) {
+        this.ftpW = ftpW
+        this.draftSavingsPct = draftSavingsPct
+    }
 
     /** Setzt aktive Power-Up-Physikmodifikatoren (Federgewicht, Aero, Amboss, Draft). */
     fun setPowerUpModifiers(modifiers: PowerUpModifiers) = enqueue { it.applyPowerUpModifiers(modifiers) }
@@ -593,6 +601,12 @@ class IndoorRideRuntime(
             paused = paused,
             pacer = latestPacerActor,
             packRiders = latestPackActors,
+            powerW = s.powerW,
+            hrBpm = s.hrBpm,
+            ftpW = ftpW,
+            draftSavingsPct = draftSavingsPct,
+            surface = s.surface.name,
+            gradePct = s.gradePct,
         )
     }
 

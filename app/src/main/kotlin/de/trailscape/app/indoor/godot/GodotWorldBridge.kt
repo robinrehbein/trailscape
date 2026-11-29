@@ -197,6 +197,13 @@ internal object GodotWorldBridge {
     internal fun encodeWorldState(state: WorldState): String = buildJsonObject {
         put("timeMs", state.timeMs)
         put("paused", state.paused)
+        state.powerW?.let { put("powerW", it) }
+        state.hrBpm?.let { put("hrBpm", it) }
+        put("ftpW", state.ftpW)
+        put("drafting", state.draftSavingsPct >= 5)
+        put("draftSavingsPct", state.draftSavingsPct)
+        put("surface", state.surface)
+        put("gradePct", state.gradePct)
         put(
             "rider",
             buildJsonObject {

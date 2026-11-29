@@ -39,6 +39,7 @@ var rider_dist: float = 0.0
 var rider_speed: float = 0.0
 var rider_cadence: float = 0.0
 var standing_blend: float = 0.0
+var aero_blend: float = 0.0
 var anim_time: float = 0.0
 
 var player_actor: Dictionary = {}
@@ -49,6 +50,9 @@ var pending_avatar_colors: Dictionary = {}
 
 var cockpit_root: Node3D = null
 var cockpit_label: Label3D = null
+var cockpit_zone_mat: StandardMaterial3D = null
+var route_arches: Array = [] # Array of { "dist": float, "label": String }
+var animated_flags: Array = [] # Array of { "node": Node3D, "phase": float }
 var bird_root: Node3D = null
 var birds: Array = [] # Array of { "node": Node3D, "wing_l": Node3D, "wing_r": Node3D, "radius": float, "alt": float, "speed": float, "phase": float }
 
@@ -62,6 +66,7 @@ var confetti_particles: GPUParticles3D = null
 var rideon_particles: GPUParticles3D = null
 var rain_particles: GPUParticles3D = null
 var gravel_particles: GPUParticles3D = null
+var gravel_mat: StandardMaterial3D = null
 var headlight: SpotLight3D = null
 var taillight: OmniLight3D = null
 var bike_light_nodes: Array = [] # LED lenses & lights toggled at dusk/night/rain
@@ -171,6 +176,7 @@ func _process(delta: float) -> void:
 	frame_count += 1
 	_poll_commands()
 	_poll_state(delta)
+	_update_flags()
 	_update_stats()
 
 func _poll_commands() -> void:
@@ -257,11 +263,12 @@ func _poll_state(delta: float) -> void:
 		world_root.position = -floating_origin
 		arch_root.position = -floating_origin
 
-	# Place player with realistic cornering lean & standing-climb posture
+	# Place player with realistic cornering lean & standing-climb / aero-tuck posture
 	var lane_r: float = 0.85
 	var heading_deg: float = rider_pose["heading"]
 	var grade_pct: float = rider_pose["grade"]
 	var right_vec := Vector3(cos(deg_to_rad(heading_deg)), 0.0, sin(deg_to_rad(heading_deg)))
+	var fwd_vec := Vector3(sin(deg_to_rad(heading_deg)), 0.0, -cos(deg_to_rad(heading_deg)))
 	var p_pos: Vector3 = (rider_world + right_vec * lane_r) - floating_origin
 	var crank_val: float = float(player_actor.get("crank", 0.0))
 	var roll_rad: float = _rider_roll(rider_dist, rider_speed, grade_pct, rider_cadence, crank_val)
@@ -270,17 +277,22 @@ func _poll_state(delta: float) -> void:
 	# Standing climb (Wiegetritt) when climbing steep grades (>= 6.5%)
 	var want_stand := 1.0 if (grade_pct >= 6.5 and rider_speed > 1.0 and not paused) else 0.0
 	standing_blend = lerpf(standing_blend, want_stand, clampf(delta * 3.0, 0.0, 1.0))
+
+	# Aero-tuck on fast descents or high-speed coasting
+	var want_aero := 1.0 if (not paused and standing_blend < 0.2 and ((grade_pct <= -2.5 and rider_speed >= 11.8) or (rider_speed >= 13.8 and rider_cadence < 20.0))) else 0.0
+	aero_blend = lerpf(aero_blend, want_aero, clampf(delta * 3.0, 0.0, 1.0))
+
 	if player_actor.has("model") and player_actor["model"] is Node3D:
 		var mnode: Node3D = player_actor["model"]
 		var is_handlebar := (camera_mode == "HANDLEBAR")
 		mnode.visible = not is_handlebar
-		mnode.position.y = standing_blend * (0.09 + sin(crank_val * TAU * 2.0) * 0.015)
-		mnode.position.z = standing_blend * 0.06
-		mnode.rotation.x = standing_blend * deg_to_rad(4.5)
+		mnode.position.y = standing_blend * (0.09 + sin(crank_val * TAU * 2.0) * 0.015) - 0.085 * aero_blend
+		mnode.position.z = standing_blend * 0.06 + 0.05 * aero_blend
+		mnode.rotation.x = standing_blend * deg_to_rad(4.5) + deg_to_rad(9.0) * aero_blend
 	if cockpit_root != null:
 		cockpit_root.visible = (camera_mode == "HANDLEBAR")
-		if cockpit_label != null and cockpit_root.visible:
-			cockpit_label.text = "%d km/h\n%+.1f%%" % [int(roundf(rider_speed * 3.6)), grade_pct]
+		if cockpit_root.visible:
+			_update_cockpit_display(s, grade_pct)
 	if player_label != null:
 		player_label.visible = (camera_mode != "HANDLEBAR")
 		player_label.text = "%d km/h" % int(roundf(rider_speed * 3.6))
@@ -330,17 +342,30 @@ func _poll_state(delta: float) -> void:
 		for pa in pack_actors:
 			(pa["root"] as Node3D).visible = false
 
-	# Draft slipstream, rain & gravel dust GPU particles
+	# Draft slipstream, rain & surface/wet rear-wheel spray GPU particles
 	if draft_particles != null:
 		var drafting: bool = bool(s.get("drafting", false))
 		draft_particles.emitting = drafting and not paused
 		draft_particles.global_position = p_pos + Vector3(0.0, 1.05, 0.0)
+		draft_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
 	if rain_particles != null:
 		rain_particles.emitting = rain_enabled and not paused
 		rain_particles.global_position = p_pos + Vector3(0.0, 6.5, 0.0)
 	if gravel_particles != null:
-		gravel_particles.emitting = gravel_enabled and not paused and rider_speed > 2.0
-		gravel_particles.global_position = p_pos + Vector3(0.0, 0.22, 0.0)
+		var surface_name: String = str(s.get("surface", "ASPHALT")).to_upper()
+		var loose_surface: bool = (
+			gravel_enabled
+			or "GRAVEL" in surface_name
+			or "DIRT" in surface_name
+			or "COMPACTED" in surface_name
+			or "UNPAVED" in surface_name
+		)
+		var spray_active: bool = not paused and rider_speed > 3.0 and (rain_enabled or loose_surface)
+		gravel_particles.emitting = spray_active
+		gravel_particles.global_position = p_pos - fwd_vec * 0.72 + Vector3(0.0, 0.18, 0.0)
+		gravel_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
+		if gravel_mat != null and spray_active:
+			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
 
 	# Smoothly transition road wetness for rain reflections
 	var target_wet := 1.0 if rain_enabled else 0.0
@@ -396,6 +421,7 @@ func _load_world(dir_path: String) -> void:
 		arch_root.position = -floating_origin
 	cam_snapped = true
 	_place_route_arches()
+	_place_roadside_posts()
 	_stream_tiles(0.0)
 	if bridge != null:
 		bridge.call("notifyWorldReady")
@@ -418,6 +444,7 @@ func _load_test_scene() -> void:
 	tiles_meta = []
 	cam_snapped = true
 	_place_route_arches()
+	_place_roadside_posts()
 	if bridge != null:
 		bridge.call("notifyWorldReady")
 
@@ -519,6 +546,8 @@ func _clear_tiles() -> void:
 			node.queue_free()
 	loaded_tiles.clear()
 	road_materials.clear()
+	route_arches.clear()
+	animated_flags.clear()
 	for child in arch_root.get_children():
 		child.queue_free()
 
@@ -897,25 +926,115 @@ func _build_cockpit(parent: Node3D) -> void:
 		hood.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
 		cockpit_root.add_child(hood)
 
-	# Out-front GPS bike computer with live speed/grade display
+	# Out-front GPS bike computer with bezel, zone LED bar & 3-line display
+	var mat_bezel := StandardMaterial3D.new()
+	mat_bezel.albedo_color = Color(0.04, 0.045, 0.055)
+	mat_bezel.metallic = 0.28
+	mat_bezel.roughness = 0.36
+
+	cockpit_zone_mat = StandardMaterial3D.new()
+	cockpit_zone_mat.albedo_color = Color(0.55, 0.58, 0.64)
+	cockpit_zone_mat.emission_enabled = true
+	cockpit_zone_mat.emission = Color(0.55, 0.58, 0.64)
+	cockpit_zone_mat.emission_energy_multiplier = 2.2
+
+	var comp_mount := Node3D.new()
+	comp_mount.position = Vector3(0.0, 0.998, 0.59)
+	comp_mount.rotation_degrees = Vector3(-24.0, 0.0, 0.0)
+	cockpit_root.add_child(comp_mount)
+
+	var bezel := MeshInstance3D.new()
+	var bzm := BoxMesh.new()
+	bzm.size = Vector3(0.107, 0.011, 0.139)
+	bezel.mesh = bzm
+	bezel.material_override = mat_bezel
+	comp_mount.add_child(bezel)
+
 	var comp := MeshInstance3D.new()
 	var cm := BoxMesh.new()
-	cm.size = Vector3(0.074, 0.012, 0.102)
+	cm.size = Vector3(0.095, 0.004, 0.125)
 	comp.mesh = cm
 	comp.material_override = mat_screen
-	comp.position = Vector3(0.0, 0.992, 0.57)
-	comp.rotation_degrees = Vector3(-24.0, 0.0, 0.0)
-	cockpit_root.add_child(comp)
+	comp.position = Vector3(0.0, 0.0045, 0.0)
+	comp_mount.add_child(comp)
+
+	var zone_bar := MeshInstance3D.new()
+	var zbm := BoxMesh.new()
+	zbm.size = Vector3(0.088, 0.003, 0.008)
+	zone_bar.mesh = zbm
+	zone_bar.material_override = cockpit_zone_mat
+	zone_bar.position = Vector3(0.0, 0.0068, 0.0555)
+	comp_mount.add_child(zone_bar)
 
 	cockpit_label = Label3D.new()
-	cockpit_label.text = "0 km/h\n0.0%"
-	cockpit_label.modulate = Color(0.55, 0.95, 1.0)
-	cockpit_label.font_size = 30
-	cockpit_label.outline_size = 4
-	cockpit_label.pixel_size = 0.00058
-	cockpit_label.position = Vector3(0.0, 1.003, 0.568)
-	cockpit_label.rotation_degrees = Vector3(-66.0, 180.0, 0.0)
-	cockpit_root.add_child(cockpit_label)
+	cockpit_label.text = "0 km/h\n0 rpm  +0.0%"
+	cockpit_label.modulate = Color(0.88, 0.97, 1.0)
+	cockpit_label.font_size = 40
+	cockpit_label.outline_size = 6
+	cockpit_label.pixel_size = 0.00019
+	cockpit_label.position = Vector3(0.0, 0.009, -0.005)
+	cockpit_label.rotation_degrees = Vector3(-90.0, 180.0, 0.0)
+	comp_mount.add_child(cockpit_label)
+
+func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
+	var has_power: bool = s.has("powerW") and s["powerW"] != null
+	var power_w: float = float(s.get("powerW", 0.0)) if has_power else 0.0
+	var ftp_w: float = maxf(float(s.get("ftpW", 200.0)), 1.0)
+	var hr_bpm: int = int(s.get("hrBpm", 0)) if (s.has("hrBpm") and s["hrBpm"] != null) else 0
+
+	if cockpit_zone_mat != null and is_instance_valid(cockpit_zone_mat):
+		var zcol := _coggan_zone_color(power_w, ftp_w, has_power)
+		cockpit_zone_mat.albedo_color = zcol
+		cockpit_zone_mat.emission = zcol
+
+	if cockpit_label != null and is_instance_valid(cockpit_label):
+		var speed_kmh: int = int(roundf(rider_speed * 3.6))
+		var line1 := ("%d W  %d km/h" % [int(roundf(power_w)), speed_kmh]) if has_power else ("%d km/h" % speed_kmh)
+		var line2 := "%d rpm  %+.1f%%" % [int(roundf(rider_cadence)), grade_pct]
+		if hr_bpm > 0:
+			line2 += "  ♥%d" % hr_bpm
+		var line3 := _next_arch_text(rider_dist)
+		if line3.is_empty():
+			var draft_pct: int = int(s.get("draftSavingsPct", s.get("draftPct", 0)))
+			if draft_pct >= 5:
+				line3 = "%d%% DRAFT" % draft_pct
+		cockpit_label.text = ("%s\n%s\n%s" % [line1, line2, line3]) if not line3.is_empty() else ("%s\n%s" % [line1, line2])
+
+func _coggan_zone_color(power_w: float, ftp_w: float, has_power: bool) -> Color:
+	if not has_power:
+		return Color(0.55, 0.58, 0.64)
+	var pct := (power_w / maxf(ftp_w, 1.0)) * 100.0
+	if pct < 55.0:
+		return Color(0.55, 0.58, 0.64)
+	if pct <= 75.0:
+		return Color(0.22, 0.56, 0.98)
+	if pct <= 90.0:
+		return Color(0.18, 0.84, 0.44)
+	if pct <= 105.0:
+		return Color(0.98, 0.80, 0.16)
+	if pct <= 120.0:
+		return Color(0.98, 0.46, 0.12)
+	return Color(0.96, 0.18, 0.20)
+
+func _next_arch_text(dist_m: float) -> String:
+	if route_arches.is_empty():
+		return ""
+	var local_d := fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else dist_m
+	var best_diff := 3001.0
+	var best_label := ""
+	for item in route_arches:
+		var arch_dict: Dictionary = item
+		var arch_d: float = float(arch_dict.get("dist", 0.0))
+		var diff: float = fposmod(arch_d - local_d, track_length_m) if (track_loop and track_length_m > 0.0) else (arch_d - local_d)
+		if diff >= 0.0 and diff <= 3000.0 and diff < best_diff:
+			best_diff = diff
+			best_label = str(arch_dict.get("label", ""))
+	if best_label.is_empty():
+		return ""
+	var tag := "SPRINT" if "SPRINT" in best_label else "KOM"
+	if best_diff >= 995.0:
+		return "%s %.1f km" % [tag, best_diff / 1000.0]
+	return "%s %d m" % [tag, int(roundf(best_diff))]
 
 func _find_animation_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
@@ -1070,10 +1189,10 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 	var desired_target: Vector3
 	match camera_mode:
 		"HANDLEBAR":
-			# Seated rider eye right behind the 3D cockpit & bike computer
+			# Seated rider eye rigidly mounted right behind the 3D cockpit & bike computer
 			var pitch_rad := atan(clampf(grade_pct, -25.0, 25.0) / 100.0)
-			desired_eye = rider_pos + Vector3(0.0, 1.38, 0.0) + fwd * 0.10
-			desired_target = rider_pos + Vector3(0.0, 1.12 + sin(pitch_rad) * 18.0, 0.0) + fwd * 18.0
+			desired_eye = rider_pos + Vector3(0.0, 1.28, 0.0) + fwd * 0.22
+			desired_target = rider_pos + Vector3(0.0, 1.08 + sin(pitch_rad) * 18.0, 0.0) + fwd * 18.0
 		"DRONE":
 			desired_eye = rider_pos - fwd * 14.0 + right * 15.0 + Vector3(0.0, 18.0, 0.0)
 			desired_target = rider_pos + fwd * 6.0 + Vector3(0.0, 1.1, 0.0)
@@ -1087,10 +1206,13 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 			desired_eye = Vector3(rider_pos.x, eye_y, rider_pos.z) - fwd * 4.15 + right * 0.16
 			desired_target = Vector3(rider_pos.x, lerpf(rider_pos.y, ahead_y, 0.65) + 1.18, rider_pos.z) + fwd * 10.5
 
-	if cam_snapped:
+	if cam_snapped or camera_mode == "HANDLEBAR":
 		cam_eye = desired_eye
-		cam_target = desired_target
-		cam_snapped = false
+		if cam_snapped:
+			cam_target = desired_target
+			cam_snapped = false
+		else:
+			cam_target = cam_target.lerp(desired_target, 1.0 - exp(-delta / 0.06))
 	else:
 		var k := 1.0 - exp(-delta / 0.24)
 		cam_eye = cam_eye.lerp(desired_eye, k)
@@ -1099,7 +1221,7 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 	camera.position = cam_eye
 	camera.look_at(cam_target, Vector3.UP)
 	var base_fov := 60.0 if camera_mode == "HANDLEBAR" else 55.0
-	var speed_boost := clampf((rider_speed * 3.6 - 30.0) / 35.0, 0.0, 1.0) * 8.0
+	var speed_boost := clampf((rider_speed * 3.6 - 28.0) / 36.0, 0.0, 1.0) * 10.0
 	camera.fov = lerpf(camera.fov, base_fov + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
 
 func _apply_sky(hour: float, haze: float) -> void:
@@ -1197,6 +1319,72 @@ func _place_route_arches() -> void:
 		d += 2500.0
 		sprint_idx += 1
 
+func _place_roadside_posts() -> void:
+	if track_e.size() < 2 or track_length_m < 48.0:
+		return
+	var max_pairs := 130 # capped at max 260 posts total (left + right)
+	var step_m := maxf(48.0, track_length_m / float(max_pairs))
+	var body_xforms: Array[Transform3D] = []
+	var strip_xforms: Array[Transform3D] = []
+	var d := 48.0
+	while d < track_length_m - 12.0 and body_xforms.size() + 2 <= 260:
+		var pose := _pose_at(d)
+		var pos: Vector3 = pose["pos"]
+		var heading_deg: float = float(pose["heading"])
+		var right_vec := Vector3(cos(deg_to_rad(heading_deg)), 0.0, sin(deg_to_rad(heading_deg)))
+		var rot_basis := Basis(Vector3.UP, deg_to_rad(180.0 - heading_deg))
+		for side in [-1.0, 1.0]:
+			var edge_pos := pos + right_vec * (float(side) * 3.15)
+			body_xforms.append(Transform3D(rot_basis, edge_pos + Vector3(0.0, 0.44, 0.0)))
+			strip_xforms.append(Transform3D(rot_basis, edge_pos + Vector3(0.0, 0.74, 0.0)))
+		d += step_m
+
+	if body_xforms.is_empty():
+		return
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.86, 0.88, 0.90)
+	body_mat.roughness = 0.62
+
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.11, 0.95, 0.06)
+	body_mesh.material = body_mat
+
+	var body_mm := MultiMesh.new()
+	body_mm.transform_format = MultiMesh.TRANSFORM_3D
+	body_mm.mesh = body_mesh
+	body_mm.instance_count = body_xforms.size()
+	for i in range(body_xforms.size()):
+		body_mm.set_instance_transform(i, body_xforms[i])
+
+	var body_mmi := MultiMeshInstance3D.new()
+	body_mmi.multimesh = body_mm
+	body_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arch_root.add_child(body_mmi)
+
+	var strip_mat := StandardMaterial3D.new()
+	strip_mat.albedo_color = Color(1.0, 0.90, 0.68)
+	strip_mat.roughness = 0.25
+	strip_mat.emission_enabled = true
+	strip_mat.emission = Color(1.0, 0.84, 0.52)
+	strip_mat.emission_energy_multiplier = 1.65
+
+	var strip_mesh := BoxMesh.new()
+	strip_mesh.size = Vector3(0.12, 0.14, 0.07)
+	strip_mesh.material = strip_mat
+
+	var strip_mm := MultiMesh.new()
+	strip_mm.transform_format = MultiMesh.TRANSFORM_3D
+	strip_mm.mesh = strip_mesh
+	strip_mm.instance_count = strip_xforms.size()
+	for i in range(strip_xforms.size()):
+		strip_mm.set_instance_transform(i, strip_xforms[i])
+
+	var strip_mmi := MultiMeshInstance3D.new()
+	strip_mmi.multimesh = strip_mm
+	strip_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arch_root.add_child(strip_mmi)
+
 func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 	var pose := _pose_at(dist_m)
 	var arch := Node3D.new()
@@ -1259,9 +1447,129 @@ func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 	lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 	arch.add_child(lbl)
 
+	if banner_text == "KOM START" or banner_text == "KOM FINISH" or banner_text == "SPRINT":
+		route_arches.append({ "dist": dist_m, "label": banner_text })
+	if banner_text == "KOM FINISH" or banner_text == "SPRINT":
+		_add_arch_crowd_and_flags(arch, dist_m, accent, mat_carbon)
+
 	arch.position = pose["pos"]
 	arch.rotation.y = deg_to_rad(180.0 - float(pose["heading"]))
 	arch_root.add_child(arch)
+
+func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_pole: StandardMaterial3D) -> void:
+	var pole_mesh := CylinderMesh.new()
+	pole_mesh.top_radius = 0.035
+	pole_mesh.bottom_radius = 0.045
+	pole_mesh.height = 1.6
+
+	var flag_mesh := BoxMesh.new()
+	flag_mesh.size = Vector3(0.95, 0.56, 0.03)
+
+	var alt_col := Color(0.96, 0.24, 0.26) if accent.r < 0.5 else Color(0.14, 0.78, 0.96)
+	var flag_cols: Array[Color] = [accent, alt_col]
+	for idx in range(2):
+		var side := -1.0 if idx == 0 else 1.0
+		var pole := MeshInstance3D.new()
+		pole.mesh = pole_mesh
+		pole.material_override = mat_pole
+		pole.position = Vector3(side * 3.1, 5.35, 0.0)
+		arch.add_child(pole)
+
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = flag_cols[idx]
+		fmat.roughness = 0.72
+		fmat.emission_enabled = true
+		fmat.emission = flag_cols[idx]
+		fmat.emission_energy_multiplier = 0.35
+
+		var flag_pivot := Node3D.new()
+		flag_pivot.position = Vector3(side * 3.1, 5.82, 0.0)
+		var flag_mi := MeshInstance3D.new()
+		flag_mi.mesh = flag_mesh
+		flag_mi.material_override = fmat
+		flag_mi.position = Vector3(side * 0.475, 0.0, 0.0)
+		flag_pivot.add_child(flag_mi)
+		arch.add_child(flag_pivot)
+		animated_flags.append({ "node": flag_pivot, "phase": dist_m * 0.013 + float(idx) * 1.8 })
+
+	# 4 stylized cheering spectators flanking the pillars
+	var leg_mesh := BoxMesh.new()
+	leg_mesh.size = Vector3(0.28, 0.78, 0.20)
+	var torso_mesh := CapsuleMesh.new()
+	torso_mesh.radius = 0.16
+	torso_mesh.height = 0.58
+	var head_mesh := SphereMesh.new()
+	head_mesh.radius = 0.125
+	head_mesh.height = 0.25
+	var arm_mesh := CapsuleMesh.new()
+	arm_mesh.radius = 0.045
+	arm_mesh.height = 0.48
+
+	var pants_mat := StandardMaterial3D.new()
+	pants_mat.albedo_color = Color(0.16, 0.18, 0.24)
+	pants_mat.roughness = 0.88
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = Color(0.86, 0.68, 0.54)
+	head_mat.roughness = 0.72
+	var jacket_cols: Array[Color] = [
+		Color(0.96, 0.42, 0.12),
+		Color(0.14, 0.68, 0.96),
+		Color(0.96, 0.80, 0.16),
+		Color(0.88, 0.22, 0.56),
+	]
+	var offsets: Array[Vector3] = [
+		Vector3(-3.85, 0.0, -0.55),
+		Vector3(-4.45, 0.0, 0.50),
+		Vector3(3.85, 0.0, -0.55),
+		Vector3(4.45, 0.0, 0.50),
+	]
+	for i in range(4):
+		var spec := Node3D.new()
+		var pos: Vector3 = offsets[i]
+		spec.position = pos
+		var side_sign := -1.0 if pos.x < 0.0 else 1.0
+		spec.rotation.y = deg_to_rad(-side_sign * 110.0)
+
+		var jmat := StandardMaterial3D.new()
+		jmat.albedo_color = jacket_cols[i]
+		jmat.roughness = 0.78
+
+		var legs := MeshInstance3D.new()
+		legs.mesh = leg_mesh
+		legs.material_override = pants_mat
+		legs.position = Vector3(0.0, 0.39, 0.0)
+		spec.add_child(legs)
+
+		var torso := MeshInstance3D.new()
+		torso.mesh = torso_mesh
+		torso.material_override = jmat
+		torso.position = Vector3(0.0, 1.02, 0.0)
+		spec.add_child(torso)
+
+		var head := MeshInstance3D.new()
+		head.mesh = head_mesh
+		head.material_override = head_mat
+		head.position = Vector3(0.0, 1.46, 0.0)
+		spec.add_child(head)
+
+		for arm_side in [-1.0, 1.0]:
+			var arm := MeshInstance3D.new()
+			arm.mesh = arm_mesh
+			arm.material_override = jmat
+			arm.position = Vector3(float(arm_side) * 0.24, 1.38, 0.0)
+			arm.rotation_degrees = Vector3(0.0, 0.0, -float(arm_side) * 32.0)
+			spec.add_child(arm)
+
+		arch.add_child(spec)
+
+func _update_flags() -> void:
+	for item in animated_flags:
+		var f: Dictionary = item
+		var fn: Node3D = f.get("node") as Node3D
+		if fn != null and is_instance_valid(fn):
+			var phase: float = float(f.get("phase", 0.0))
+			fn.rotation.y = sin(anim_time * 4.2 + phase) * 0.28
+			fn.rotation.z = cos(anim_time * 2.9 + phase) * 0.08
 
 func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: bool) -> void:
 	var mat_kit := StandardMaterial3D.new()
@@ -1389,14 +1697,23 @@ func _setup_particles() -> void:
 	draft_particles.amount = 24
 	draft_particles.lifetime = 0.45
 	draft_particles.emitting = false
+	draft_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(0.42, 0.42, 0.35)
 	pm.direction = Vector3(0.0, 0.0, -1.0)
+	pm.spread = 5.0
 	pm.initial_velocity_min = 6.0
 	pm.initial_velocity_max = 10.0
 	pm.gravity = Vector3.ZERO
 	draft_particles.process_material = pm
 	var streak := BoxMesh.new()
 	streak.size = Vector3(0.025, 0.025, 0.65)
+	var draft_mat := StandardMaterial3D.new()
+	draft_mat.albedo_color = Color(0.65, 0.92, 1.0, 0.55)
+	draft_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	draft_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak.material = draft_mat
 	draft_particles.draw_pass_1 = streak
 	add_child(draft_particles)
 
@@ -1457,6 +1774,7 @@ func _setup_particles() -> void:
 	gravel_particles.amount = 28
 	gravel_particles.lifetime = 0.65
 	gravel_particles.emitting = false
+	gravel_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var gm := ParticleProcessMaterial.new()
 	gm.direction = Vector3(0.0, 0.35, -1.0)
 	gm.spread = 28.0
@@ -1466,6 +1784,12 @@ func _setup_particles() -> void:
 	gravel_particles.process_material = gm
 	var dust := SphereMesh.new()
 	dust.radius = 0.07
+	dust.height = 0.14
+	gravel_mat = StandardMaterial3D.new()
+	gravel_mat.albedo_color = Color(0.66, 0.58, 0.44, 0.48)
+	gravel_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gravel_mat.roughness = 0.95
+	dust.material = gravel_mat
 	gravel_particles.draw_pass_1 = dust
 	add_child(gravel_particles)
 
