@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
@@ -24,6 +26,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
 
     private var godotInstance: org.godotengine.godot.Godot? = null
+    private var godotHostContainer: android.widget.FrameLayout? = null
+    private var godotFragmentRef: org.godotengine.godot.GodotFragment? = null
+    internal var isGodotVisible by androidx.compose.runtime.mutableStateOf(false)
+        private set
 
     override fun getActivity(): android.app.Activity = this
 
@@ -31,6 +37,61 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
 
     internal fun attachGodot(godot: org.godotengine.godot.Godot?) {
         godotInstance = godot
+    }
+
+    /**
+     * Zeigt die dauerhaft im Fenster eingehaengte Godot-4-Ebene hinter dem
+     * Compose-HUD. Da die `GLSurfaceView` nie aus dem Fenster entfernt wird,
+     * startet sie bei Fahrt #2, #3 ... sofort wieder ohne schwarzes Bild.
+     */
+    internal fun showGodotWorld() {
+        val container = godotHostContainer ?: return
+        container.visibility = android.view.View.VISIBLE
+        isGodotVisible = true
+        val existing = godotFragmentRef
+            ?: (supportFragmentManager.findFragmentByTag(GODOT_FRAGMENT_TAG) as? org.godotengine.godot.GodotFragment)
+        if (existing != null) {
+            godotFragmentRef = existing
+            attachGodot(existing.godot)
+            runCatching { existing.godot?.onStart(existing) }
+            runCatching { existing.godot?.onResume(existing) }
+            return
+        }
+        container.post {
+            runCatching {
+                val fm = supportFragmentManager
+                if (!fm.isStateSaved && fm.findFragmentByTag(GODOT_FRAGMENT_TAG) == null) {
+                    val created = org.godotengine.godot.GodotFragment()
+                    fm.beginTransaction()
+                        .replace(GODOT_CONTAINER_ID, created, GODOT_FRAGMENT_TAG)
+                        .commitAllowingStateLoss()
+                    fm.executePendingTransactions()
+                    godotFragmentRef = created
+                    attachGodot(created.godot)
+                }
+            }.onFailure { err ->
+                de.trailscape.app.indoor.godot.GodotWorldBridge.onFailure(
+                    "INTERNAL",
+                    "Godot init failed: ${err.message ?: err.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    internal fun hideGodotWorld() {
+        isGodotVisible = false
+        godotFragmentRef?.let { frag ->
+            runCatching { frag.godot?.onPause(frag) }
+        }
+        godotHostContainer?.visibility = android.view.View.INVISIBLE
+        // Godot setzt beim Start oft Landscape-Lock — beim Verlassen der 3D-Fahrt
+        // wieder freigeben, damit die App normal ins Hochformat drehen kann.
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    companion object {
+        private const val GODOT_FRAGMENT_TAG = "trailscape_godot_singleton"
+        private const val GODOT_CONTAINER_ID = 0x54534744 // "TSGD"
     }
 
     override fun getCommandLine(): MutableList<String> = mutableListOf(
@@ -72,24 +133,54 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         planRecipeIfRequested(intent)
         challengesIfRequested(intent)
         roomInviteIfRequested(intent)
-        setContent {
-            TrailscapeTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    TrailscapeApp()
-                    // Liegt neben der Navigationshuelle, nicht darin: Der
-                    // Absturz-Dialog gehoert der Activity (siehe
-                    // Zustaendigkeits-KDoc in ui/TrailscapeApp.kt). Ein
-                    // AlertDialog zeichnet in ein eigenes Fenster und belegt
-                    // im Layout keinen Platz; ohne liegengebliebenen Bericht
-                    // gibt dieses Composable gar nichts aus.
-                    CrashReportPrompt()
-                    // Vorschau und Bestaetigung geoeffneter Plan-Rezepte
-                    // (siehe PlanRecipeImportActivity); ohne offenes Rezept
-                    // gibt dieses Composable nichts aus.
-                    PlanRecipeImportHost(viewModel())
+        val root = android.widget.FrameLayout(this)
+        val godotLayer = android.widget.FrameLayout(this).apply {
+            id = GODOT_CONTAINER_ID
+            visibility = android.view.View.INVISIBLE
+        }
+        godotHostContainer = godotLayer
+        val composeLayer = androidx.compose.ui.platform.ComposeView(this).apply {
+            setContent {
+                TrailscapeTheme {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = if (isGodotVisible) {
+                            androidx.compose.ui.graphics.Color.Transparent
+                        } else {
+                            androidx.compose.material3.MaterialTheme.colorScheme.background
+                        },
+                    ) {
+                        TrailscapeApp()
+                        // Liegt neben der Navigationshuelle, nicht darin: Der
+                        // Absturz-Dialog gehoert der Activity (siehe
+                        // Zustaendigkeits-KDoc in ui/TrailscapeApp.kt). Ein
+                        // AlertDialog zeichnet in ein eigenes Fenster und belegt
+                        // im Layout keinen Platz; ohne liegengebliebenen Bericht
+                        // gibt dieses Composable gar nichts aus.
+                        CrashReportPrompt()
+                        // Vorschau und Bestaetigung geoeffneter Plan-Rezepte
+                        // (siehe PlanRecipeImportActivity); ohne offenes Rezept
+                        // gibt dieses Composable nichts aus.
+                        PlanRecipeImportHost(viewModel())
+                    }
                 }
             }
         }
+        root.addView(
+            godotLayer,
+            android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        root.addView(
+            composeLayer,
+            android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(root)
     }
 
     /**
