@@ -175,6 +175,10 @@
     <string name="indoor_app_camera_chase">Behind</string>
     <string name="indoor_app_camera_handlebar">Handlebar</string>
     <string name="indoor_app_camera_drone">Above</string>
+    <string name="indoor_app_atmosphere_day">Day</string>
+    <string name="indoor_app_atmosphere_golden">Golden Hour</string>
+    <string name="indoor_app_atmosphere_night">Night</string>
+    <string name="indoor_app_atmosphere_rain">Rain</string>
     <string name="indoor_app_phase_paused">Paused</string>
     <string name="indoor_app_phase_auto_paused">Paused, start pedalling to continue</string>
     <string name="indoor_app_phase_ready">Ready, start pedalling</string>
@@ -253,6 +257,7 @@
     <string name="indoor_app_hud_gear_easier_cd">One gear easier</string>
     <string name="indoor_app_hud_gear_harder_cd">One gear harder</string>
     <string name="indoor_app_hud_camera_cd">Switch camera, currently %1$s</string>
+    <string name="indoor_app_hud_atmosphere_cd">Switch atmosphere, currently %1$s</string>
     <string name="indoor_app_hud_ghost_default">Companion</string>
     <string name="indoor_app_hud_ghost_ahead">%1$s · %2$s ahead</string>
     <string name="indoor_app_hud_ghost_behind">%1$s · %2$s behind</string>

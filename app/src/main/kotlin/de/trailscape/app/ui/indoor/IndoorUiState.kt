@@ -440,6 +440,9 @@ data class IndoorStartUi(
     val pedalStarts: Boolean = false,
 )
 
+/** Waehlbare Atmosphaere- und Wetter-Voreinstellungen waehrend der Fahrt. */
+enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN }
+
 /**
  * Alles, was das HUD zeigt.
  *
@@ -498,6 +501,8 @@ data class IndoorRideUi(
     val rideOnActive: Boolean = false,
     /** ERG-Intervall-Goldsterne & Combo-Zaehler. */
     val ergStar: de.trailscape.core.indoor.ErgStarState = de.trailscape.core.indoor.ErgStarState(),
+    /** Aktive Atmosphaere-/Wetter-Voreinstellung in der 3D-Ansicht. */
+    val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
 )
 
 // ---------------------------------------------------------------------------

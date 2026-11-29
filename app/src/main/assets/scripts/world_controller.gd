@@ -64,10 +64,15 @@ var rain_particles: GPUParticles3D = null
 var gravel_particles: GPUParticles3D = null
 var headlight: SpotLight3D = null
 var taillight: OmniLight3D = null
+var bike_light_nodes: Array = [] # LED lenses & lights toggled at dusk/night/rain
 
 var tron_enabled: bool = false
 var rain_enabled: bool = false
 var gravel_enabled: bool = false
+var current_hour: float = 15.5
+var current_haze: float = 0.25
+var current_wetness: float = 0.0
+var road_materials: Array = []
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
@@ -103,6 +108,7 @@ func _ready() -> void:
 		"x_mat_frame_accent": [0.12, 0.12, 0.14],
 	}
 	pacer_actor = _setup_rider_actor(pacer_rig, "res://indoor/models/rider_lod.glb", false, pacer_kit)
+	_attach_taillight_lens(pacer_rig)
 	pacer_beacon = _build_holo_beacon(Color(0.96, 0.62, 0.04))
 	pacer_rig.add_child(pacer_beacon)
 
@@ -147,6 +153,7 @@ func _ready() -> void:
 		rig.visible = false
 		pack_root.add_child(rig)
 		var actor := _setup_rider_actor(rig, "res://indoor/models/rider_lod.glb", false, pack_kits[i])
+		_attach_taillight_lens(rig)
 		pack_actors.append(actor)
 
 	if not pending_avatar_colors.is_empty():
@@ -211,6 +218,7 @@ func _poll_commands() -> void:
 			"WEATHER":
 				rain_enabled = bool(parsed.get("rain", false))
 				gravel_enabled = bool(parsed.get("gravel", false))
+				_apply_atmosphere()
 
 func _poll_state(delta: float) -> void:
 	if bridge == null:
@@ -329,10 +337,23 @@ func _poll_state(delta: float) -> void:
 		draft_particles.global_position = p_pos + Vector3(0.0, 1.05, 0.0)
 	if rain_particles != null:
 		rain_particles.emitting = rain_enabled and not paused
-		rain_particles.global_position = p_pos + Vector3(0.0, 7.0, 0.0)
+		rain_particles.global_position = p_pos + Vector3(0.0, 6.5, 0.0)
 	if gravel_particles != null:
 		gravel_particles.emitting = gravel_enabled and not paused and rider_speed > 2.0
 		gravel_particles.global_position = p_pos + Vector3(0.0, 0.22, 0.0)
+
+	# Smoothly transition road wetness for rain reflections
+	var target_wet := 1.0 if rain_enabled else 0.0
+	if absf(current_wetness - target_wet) > 0.005:
+		current_wetness = lerpf(current_wetness, target_wet, clampf(delta * 1.4, 0.0, 1.0))
+		if absf(current_wetness - target_wet) <= 0.005:
+			current_wetness = target_wet
+		var alive_mats: Array = []
+		for rm in road_materials:
+			if is_instance_valid(rm):
+				(rm as ShaderMaterial).set_shader_parameter("wetness", current_wetness)
+				alive_mats.append(rm)
+		road_materials = alive_mats
 
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
@@ -497,6 +518,7 @@ func _clear_tiles() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	loaded_tiles.clear()
+	road_materials.clear()
 	for child in arch_root.get_children():
 		child.queue_free()
 
@@ -534,6 +556,8 @@ func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Mate
 	sh.set_shader_parameter("base_roughness", 0.80 if is_asphalt else 0.92)
 	sh.set_shader_parameter("grain_scale", 24.0 if is_asphalt else (12.0 if is_gravel else 9.0))
 	sh.set_shader_parameter("grain_strength", 0.08 if is_asphalt else 0.13)
+	sh.set_shader_parameter("wetness", current_wetness)
+	road_materials.append(sh)
 	return sh
 
 func _load_tree_library() -> void:
@@ -1079,43 +1103,56 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 	camera.fov = lerpf(camera.fov, base_fov + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
 
 func _apply_sky(hour: float, haze: float) -> void:
+	current_hour = hour
+	current_haze = haze
+	_apply_atmosphere()
+
+func _apply_atmosphere() -> void:
+	var hour := current_hour
+	var haze := current_haze
 	var is_night := hour < 6.5 or hour > 20.0
+	var is_dusk := (hour >= 6.0 and hour < 7.4) or (hour > 18.6 and hour <= 20.5)
+	var lights_on := is_night or is_dusk or rain_enabled
 	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
 	var sun_elev := sin(t * PI) * 52.0 + 12.0
 	var sun_azim := lerpf(-72.0, 72.0, t)
 	sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
 	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
 	var night_f := 1.0 if is_night else 0.0
+	var rain_f := 1.0 if rain_enabled else 0.0
 
 	if is_night:
 		sun_light.light_color = Color(0.32, 0.42, 0.68)
-		sun_light.light_energy = 0.28
+		sun_light.light_energy = 0.24
 	else:
-		sun_light.light_color = Color(1.0, lerpf(0.96, 0.80, warm), lerpf(0.90, 0.60, warm))
-		sun_light.light_energy = lerpf(1.32, 1.08, warm)
+		var clear_col := Color(1.0, lerpf(0.96, 0.78, warm), lerpf(0.90, 0.56, warm))
+		var rain_col := Color(0.76, 0.82, 0.90)
+		sun_light.light_color = clear_col.lerp(rain_col, rain_f * 0.78)
+		sun_light.light_energy = lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
 
-	if headlight != null:
-		headlight.visible = is_night
-	if taillight != null:
-		taillight.visible = is_night
+	for ln in bike_light_nodes:
+		if is_instance_valid(ln):
+			(ln as Node3D).visible = lights_on
 
 	if world_env.environment != null:
 		var env := world_env.environment
-		env.fog_density = lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
+		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
+		env.fog_density = lerpf(base_fog, 0.00145, rain_f)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_sky_contribution = 0.78
-		env.ambient_light_color = Color(0.18, 0.24, 0.40) if is_night else Color(0.82, 0.88, 0.96)
-		env.ambient_light_energy = 0.26 if is_night else 0.48
+		env.ambient_light_color = Color(0.18, 0.24, 0.40) if is_night else Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
+		env.ambient_light_energy = 0.24 if is_night else lerpf(0.48, 0.42, rain_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
-			var top_col := Color(0.03, 0.05, 0.14) if is_night else Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.60, warm))
-			var hor_col := Color(0.08, 0.12, 0.24) if is_night else Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.74, warm), lerpf(0.94, 0.58, warm))
-			var cld_col := Color(0.28, 0.34, 0.48) if is_night else Color(1.0, lerpf(0.98, 0.86, warm), lerpf(0.99, 0.72, warm))
-			var cld_shd := Color(0.12, 0.16, 0.26) if is_night else Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.62, warm), lerpf(0.86, 0.64, warm))
+			var top_col := Color(0.03, 0.05, 0.14) if is_night else Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
+			var hor_col := Color(0.08, 0.12, 0.24) if is_night else Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.70, warm), lerpf(0.94, 0.52, warm)).lerp(Color(0.52, 0.57, 0.64), rain_f)
+			var cld_col := Color(0.28, 0.34, 0.48) if is_night else Color(1.0, lerpf(0.98, 0.84, warm), lerpf(0.99, 0.68, warm)).lerp(Color(0.58, 0.62, 0.68), rain_f)
+			var cld_shd := Color(0.12, 0.16, 0.26) if is_night else Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.60, warm), lerpf(0.86, 0.60, warm)).lerp(Color(0.34, 0.38, 0.45), rain_f)
 			sm.set_shader_parameter("sky_top_color", top_col)
 			sm.set_shader_parameter("sky_horizon_color", hor_col)
 			sm.set_shader_parameter("cloud_color", cld_col)
 			sm.set_shader_parameter("cloud_shadow_color", cld_shd)
+			sm.set_shader_parameter("cloud_coverage", lerpf(0.46, 0.86, rain_f))
 			sm.set_shader_parameter("night_factor", night_f)
 			env.fog_light_color = hor_col
 
@@ -1255,22 +1292,58 @@ func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: boo
 
 func _setup_bike_lights(parent: Node3D) -> void:
 	headlight = SpotLight3D.new()
-	headlight.light_color = Color(1.0, 0.96, 0.85)
-	headlight.light_energy = 5.5
-	headlight.spot_range = 34.0
+	headlight.light_color = Color(1.0, 0.96, 0.86)
+	headlight.light_energy = 7.5
+	headlight.spot_range = 42.0
 	headlight.spot_angle = 34.0
-	headlight.position = Vector3(0.0, 0.96, 0.52)
-	headlight.rotation_degrees = Vector3(-12.0, 180.0, 0.0)
+	headlight.spot_attenuation = 1.35
+	headlight.position = Vector3(0.0, 0.96, 0.56)
+	headlight.rotation_degrees = Vector3(-11.0, 180.0, 0.0)
 	headlight.visible = false
 	parent.add_child(headlight)
+	bike_light_nodes.append(headlight)
+
+	var front_lens := MeshInstance3D.new()
+	var flm := SphereMesh.new()
+	flm.radius = 0.032
+	flm.height = 0.064
+	front_lens.mesh = flm
+	var front_mat := StandardMaterial3D.new()
+	front_mat.albedo_color = Color(1.0, 0.98, 0.90)
+	front_mat.emission_enabled = true
+	front_mat.emission = Color(1.0, 0.96, 0.85)
+	front_mat.emission_energy_multiplier = 5.0
+	front_lens.material_override = front_mat
+	front_lens.position = Vector3(0.0, 0.96, 0.54)
+	front_lens.visible = false
+	parent.add_child(front_lens)
+	bike_light_nodes.append(front_lens)
 
 	taillight = OmniLight3D.new()
-	taillight.light_color = Color(1.0, 0.12, 0.12)
-	taillight.light_energy = 2.4
-	taillight.omni_range = 4.5
+	taillight.light_color = Color(1.0, 0.12, 0.10)
+	taillight.light_energy = 2.8
+	taillight.omni_range = 5.5
 	taillight.position = Vector3(0.0, 0.88, -0.58)
 	taillight.visible = false
 	parent.add_child(taillight)
+	bike_light_nodes.append(taillight)
+	_attach_taillight_lens(parent)
+
+func _attach_taillight_lens(parent: Node3D) -> void:
+	var rear_lens := MeshInstance3D.new()
+	var rlm := BoxMesh.new()
+	rlm.size = Vector3(0.036, 0.055, 0.024)
+	rear_lens.mesh = rlm
+	var rear_mat := StandardMaterial3D.new()
+	rear_mat.albedo_color = Color(1.0, 0.12, 0.10)
+	rear_mat.emission_enabled = true
+	rear_mat.emission = Color(1.0, 0.10, 0.08)
+	rear_mat.emission_energy_multiplier = 4.6
+	rear_lens.material_override = rear_mat
+	rear_lens.position = Vector3(0.0, 0.88, -0.55)
+	rear_lens.visible = false
+	parent.add_child(rear_lens)
+	bike_light_nodes.append(rear_lens)
 
 func _build_holo_beacon(color: Color) -> Node3D:
 	var root := Node3D.new()
@@ -1360,18 +1433,23 @@ func _setup_particles() -> void:
 	add_child(rideon_particles)
 
 	rain_particles = GPUParticles3D.new()
-	rain_particles.amount = 96
-	rain_particles.lifetime = 0.75
+	rain_particles.amount = 220
+	rain_particles.lifetime = 0.65
 	rain_particles.emitting = false
 	var rain_m := ParticleProcessMaterial.new()
 	rain_m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	rain_m.emission_box_extents = Vector3(8.0, 1.0, 8.0)
-	rain_m.direction = Vector3(0.0, -1.0, -0.25)
-	rain_m.initial_velocity_min = 12.0
-	rain_m.initial_velocity_max = 16.0
+	rain_m.emission_box_extents = Vector3(11.0, 2.0, 11.0)
+	rain_m.direction = Vector3(0.0, -1.0, -0.32)
+	rain_m.initial_velocity_min = 14.0
+	rain_m.initial_velocity_max = 18.0
 	rain_particles.process_material = rain_m
 	var drop := BoxMesh.new()
-	drop.size = Vector3(0.015, 0.45, 0.015)
+	drop.size = Vector3(0.014, 0.52, 0.014)
+	var drop_mat := StandardMaterial3D.new()
+	drop_mat.albedo_color = Color(0.76, 0.86, 0.98, 0.52)
+	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	drop.material = drop_mat
 	rain_particles.draw_pass_1 = drop
 	add_child(rain_particles)
 

@@ -41,11 +41,15 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -162,6 +167,7 @@ fun IndoorRideScreen(
     onSkipErgStep: () -> Unit = {},
     onActivatePowerUp: () -> Unit = {},
     onRideOn: () -> Unit = {},
+    onCycleAtmosphere: () -> Unit = {},
 ) {
     CockpitTheme {
         val session = ui.session
@@ -186,6 +192,7 @@ fun IndoorRideScreen(
             onTogglePause = onTogglePause,
             onFinish = onFinish,
             onCameraChange = onCameraChange,
+            onCycleAtmosphere = onCycleAtmosphere,
             onDemoPower = onDemoPower,
             onDemoCadence = onDemoCadence,
             onErgAdjust = onErgAdjust,
@@ -407,6 +414,7 @@ private class HudActions(
     val onTogglePause: () -> Unit,
     val onFinish: () -> Unit,
     val onCameraChange: (CameraMode) -> Unit,
+    val onCycleAtmosphere: () -> Unit,
     val onDemoPower: (Int) -> Unit,
     val onDemoCadence: (Int) -> Unit,
     val onErgAdjust: (Int) -> Unit,
@@ -1045,6 +1053,17 @@ private fun HudButtons(
                     size = buttonSize,
                 )
             }
+            add {
+                val atmosphereName = atmosphereLabel(ui.atmosphere)
+                HudRoundButton(
+                    icon = atmosphereIcon(ui.atmosphere),
+                    contentDescription = stringResource(R.string.indoor_app_hud_atmosphere_cd, atmosphereName),
+                    onClick = actions.onCycleAtmosphere,
+                    container = cockpit.panel,
+                    tint = cockpit.ink,
+                    size = buttonSize,
+                )
+            }
         }
         add { HudHoldToFinishButton(onFinish = actions.onFinish, size = buttonSize) }
         add {
@@ -1075,6 +1094,14 @@ private fun HudButtons(
 private fun nextCamera(current: CameraMode): CameraMode {
     val all = CameraMode.entries
     return all[(all.indexOf(current) + 1) % all.size]
+}
+
+/** Symbol fuer die aktive Atmosphaere-/Wetter-Voreinstellung. */
+private fun atmosphereIcon(atmosphere: IndoorAtmosphere): ImageVector = when (atmosphere) {
+    IndoorAtmosphere.DAY -> Icons.Filled.WbSunny
+    IndoorAtmosphere.GOLDEN -> Icons.Filled.WbTwilight
+    IndoorAtmosphere.NIGHT -> Icons.Filled.NightsStay
+    IndoorAtmosphere.RAIN -> Icons.Filled.WaterDrop
 }
 
 private const val DEMO_POWER_MAX_W = 600

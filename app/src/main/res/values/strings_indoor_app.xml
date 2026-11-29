@@ -175,6 +175,10 @@
     <string name="indoor_app_camera_chase">Von hinten</string>
     <string name="indoor_app_camera_handlebar">Lenker</string>
     <string name="indoor_app_camera_drone">Von oben</string>
+    <string name="indoor_app_atmosphere_day">Tag</string>
+    <string name="indoor_app_atmosphere_golden">Abendlicht</string>
+    <string name="indoor_app_atmosphere_night">Nacht</string>
+    <string name="indoor_app_atmosphere_rain">Regen</string>
     <string name="indoor_app_phase_paused">Pausiert</string>
     <string name="indoor_app_phase_auto_paused">Pausiert, tritt wieder in die Pedale</string>
     <string name="indoor_app_phase_ready">Bereit, tritt los</string>
@@ -253,6 +257,7 @@
     <string name="indoor_app_hud_gear_easier_cd">Einen Gang leichter</string>
     <string name="indoor_app_hud_gear_harder_cd">Einen Gang schwerer</string>
     <string name="indoor_app_hud_camera_cd">Kamera wechseln, aktuell %1$s</string>
+    <string name="indoor_app_hud_atmosphere_cd">Atmosphäre wechseln, aktuell %1$s</string>
     <string name="indoor_app_hud_ghost_default">Mitfahrer</string>
     <string name="indoor_app_hud_ghost_ahead">%1$s · %2$s vor dir</string>
     <string name="indoor_app_hud_ghost_behind">%1$s · %2$s hinter dir</string>

@@ -110,6 +110,10 @@ internal class GodotWorldRenderer(
         if (!destroyed) GodotWorldBridge.enqueueConfetti()
     }
 
+    fun setWeather(rain: Boolean, gravel: Boolean = false) {
+        if (!destroyed) GodotWorldBridge.enqueueWeather(rain, gravel)
+    }
+
     companion object {
         private const val PREFS_NAME = "trailscape.indoor.engine"
         private const val KEY_USE_GODOT = "use_godot_engine"
