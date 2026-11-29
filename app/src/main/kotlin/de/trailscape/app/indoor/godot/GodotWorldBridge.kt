@@ -82,12 +82,22 @@ internal object GodotWorldBridge {
         )
     }
 
-    fun enqueueSky(sky: SkySetting) {
+    fun enqueueSky(sky: SkySetting, mode: String? = null) {
         commands.add(
             buildJsonObject {
                 put("type", "SKY")
                 put("hour", sky.hourOfDay)
                 put("haze", sky.haze)
+                if (!mode.isNullOrBlank()) put("mode", mode)
+            }.toString(),
+        )
+    }
+
+    fun enqueueSkyMode(mode: String) {
+        commands.add(
+            buildJsonObject {
+                put("type", "SKY_MODE")
+                put("mode", mode)
             }.toString(),
         )
     }

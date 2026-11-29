@@ -179,6 +179,7 @@
     <string name="indoor_app_atmosphere_golden">Golden Hour</string>
     <string name="indoor_app_atmosphere_night">Night</string>
     <string name="indoor_app_atmosphere_rain">Rain</string>
+    <string name="indoor_app_atmosphere_dynamic">Dynamic</string>
     <string name="indoor_app_phase_paused">Paused</string>
     <string name="indoor_app_phase_auto_paused">Paused, start pedalling to continue</string>
     <string name="indoor_app_phase_ready">Ready, start pedalling</string>
@@ -576,6 +577,11 @@
     <string name="indoor_app_workouts_builder_blocks">blocks</string>
     <string name="indoor_app_workouts_builder_add_block">Add block</string>
     <string name="indoor_app_draft_badge">Drafting −%1$d%%</string>
+    <string name="indoor_app_draft_watts_pill">Drafting · −%1$d W</string>
+    <string name="indoor_app_segment_climb">Climb</string>
+    <string name="indoor_app_segment_sprint">Sprint</string>
+    <string name="indoor_app_segment_climb_banner">Climb · %1$s · %2$s %% · %3$s</string>
+    <string name="indoor_app_segment_sprint_banner">Sprint · %1$s · %2$s</string>
     <string name="indoor_app_nearby_title">Nearby riders</string>
     <string name="indoor_app_erg_skip_cd">Skip interval</string>
     <string name="indoor_app_pacer_none">Solo</string>

@@ -63,6 +63,7 @@ fun atmosphereLabel(atmosphere: IndoorAtmosphere): String = stringResource(
         IndoorAtmosphere.GOLDEN -> R.string.indoor_app_atmosphere_golden
         IndoorAtmosphere.NIGHT -> R.string.indoor_app_atmosphere_night
         IndoorAtmosphere.RAIN -> R.string.indoor_app_atmosphere_rain
+        IndoorAtmosphere.DYNAMIC -> R.string.indoor_app_atmosphere_dynamic
     },
 )
 

@@ -21,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import de.trailscape.app.R
+import de.trailscape.app.indoor.IndoorActiveSegment
+import de.trailscape.app.indoor.IndoorSegment
 import de.trailscape.app.testing.TestLocales
 import de.trailscape.app.ui.ScreenshotApplication
 import de.trailscape.app.ui.map.ProvideTestLanguage
@@ -47,9 +49,10 @@ import org.robolectric.annotation.Config
 /**
  * Regressions-Tests fuer das Indoor-Fahr-HUD ([IndoorRideScreen]):
  *  - Rendert absturzfrei im kompakten Querformat (800x411dp) und Hochformat (411x800dp).
- *  - Atmosphaere-Knopf loest Rueckruf aus und aktualisiert Beschreibung ueber DAY, GOLDEN, NIGHT, RAIN.
+ *  - Atmosphaere-Knopf loest Rueckruf aus und aktualisiert Beschreibung ueber DAY, GOLDEN, NIGHT, RAIN, DYNAMIC.
  *  - Ton-Knopf loest Rueckruf aus und spiegelt stumm/aktiv in der Inhaltsbeschreibung.
  *  - Eingeklappte Demo-Pille (`Demo · ...`) klappt beim Antippen auf.
+ *  - Windschatten-Pille und Segment-Fortschrittsbanner erscheinen nur im aktiven Zustand.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = TestLocales.S25_DE, application = ScreenshotApplication::class)
@@ -96,6 +99,10 @@ class IndoorRideHudRegressionTest {
         soundEnabled: Boolean = true,
         demoPowerW: Int? = null,
         demoCadenceRpm: Int? = null,
+        draftSavingsPct: Int = 0,
+        draftSavingsW: Int = 0,
+        activeSegment: IndoorActiveSegment? = null,
+        start: IndoorStartUi? = null,
     ) = IndoorRideUi(
         routeName = "Hausrunde Ammersee",
         session = sampleSession(),
@@ -112,6 +119,10 @@ class IndoorRideHudRegressionTest {
         ghostLabel = null,
         ergTitle = null,
         attribution = emptyList(),
+        start = start,
+        draftSavingsPct = draftSavingsPct,
+        draftSavingsW = draftSavingsW,
+        activeSegment = activeSegment,
         atmosphere = atmosphere,
         soundEnabled = soundEnabled,
     )
@@ -164,6 +175,7 @@ class IndoorRideHudRegressionTest {
             IndoorAtmosphere.GOLDEN -> R.string.indoor_app_atmosphere_golden
             IndoorAtmosphere.NIGHT -> R.string.indoor_app_atmosphere_night
             IndoorAtmosphere.RAIN -> R.string.indoor_app_atmosphere_rain
+            IndoorAtmosphere.DYNAMIC -> R.string.indoor_app_atmosphere_dynamic
         }
         return context.getString(R.string.indoor_app_hud_atmosphere_cd, context.getString(labelRes))
     }
@@ -224,6 +236,7 @@ class IndoorRideHudRegressionTest {
             IndoorAtmosphere.GOLDEN,
             IndoorAtmosphere.NIGHT,
             IndoorAtmosphere.RAIN,
+            IndoorAtmosphere.DYNAMIC,
         )
         order.forEachIndexed { index, expectedCurrent ->
             val next = order[(index + 1) % order.size]
@@ -289,5 +302,61 @@ class IndoorRideHudRegressionTest {
         compose.onNodeWithContentDescription(powerCd).assertExists()
         compose.onNodeWithText(cadenceLabel).assertIsDisplayed()
         compose.onNodeWithContentDescription(cadenceCd).assertExists()
+    }
+
+    @Test
+    fun draftingPillShownOnlyAtFiveWattsOrMore() {
+        var draftWatts by mutableStateOf(4)
+        setRideContent {
+            renderScreen(ui = sampleUi(draftSavingsW = draftWatts))
+        }
+
+        val lowText = context.getString(R.string.indoor_app_draft_watts_pill, 4)
+        val shownText = context.getString(R.string.indoor_app_draft_watts_pill, 24)
+        compose.onNodeWithText(lowText).assertDoesNotExist()
+        compose.onNodeWithText(shownText).assertDoesNotExist()
+
+        draftWatts = 24
+        compose.waitForIdle()
+        compose.onNodeWithText(shownText).assertIsDisplayed()
+    }
+
+    @Test
+    fun segmentBannerShownWhenActiveWithoutStartPicker() {
+        val climb = IndoorSegment(
+            id = "climb_1_1000_1500",
+            name = "Climb 1",
+            startM = 1_000.0,
+            endM = 1_500.0,
+            avgGradePct = 4.8,
+            gainM = 24.0,
+            isClimb = true,
+        )
+        val active = IndoorActiveSegment(
+            segment = climb,
+            name = climb.name,
+            isClimb = true,
+            avgGradePct = 4.8,
+            totalM = 500.0,
+            remainingM = 180.0,
+            elapsedSec = 42,
+            progress = 0.64f,
+        )
+        var segmentState by mutableStateOf<IndoorActiveSegment?>(null)
+        var startState by mutableStateOf<IndoorStartUi?>(null)
+        setRideContent {
+            renderScreen(ui = sampleUi(activeSegment = segmentState, start = startState))
+        }
+
+        val expectedBanner = context.getString(R.string.indoor_app_segment_climb_banner, "180 m", "4,8", "0:42")
+        compose.onNodeWithText(expectedBanner).assertDoesNotExist()
+
+        segmentState = active
+        compose.waitForIdle()
+        compose.onNodeWithText(expectedBanner).assertIsDisplayed()
+
+        startState = IndoorStartUi(selectedM = 1_320.0, maxM = 11_700.0, resumeM = null, held = false)
+        compose.waitForIdle()
+        compose.onNodeWithText(expectedBanner).assertDoesNotExist()
     }
 }

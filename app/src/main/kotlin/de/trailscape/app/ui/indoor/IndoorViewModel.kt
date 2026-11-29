@@ -26,8 +26,10 @@ import de.trailscape.app.indoor.IndoorRematchRouter
 import de.trailscape.app.indoor.IndoorRideRuntime
 import de.trailscape.app.indoor.IndoorRouteSourcing
 import de.trailscape.app.indoor.IndoorRuntimeState
+import de.trailscape.app.indoor.IndoorSegmentTracker
 import de.trailscape.app.indoor.MIN_INDOOR_RIDE_S
 import de.trailscape.app.indoor.OfflineFirstRematchRouter
+import de.trailscape.app.indoor.estimateDraftSavingsW
 import de.trailscape.app.indoor.indoorCatching
 import de.trailscape.app.indoor.indoorProfileOf
 import de.trailscape.app.indoor.indoorRideToRide
@@ -495,6 +497,7 @@ class IndoorViewModel(
     private var lastProgressionState: de.trailscape.core.indoor.RideProgressionState? = null
     private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
     private val workoutCueTracker = WorkoutCueTracker()
+    private var segmentTracker: IndoorSegmentTracker? = null
     private var lastKnownLevel: Int = 1
     private val soundEngineLazy = lazy { appContext?.let(::IndoorSoundEngine) }
     private val soundEngine: IndoorSoundEngine? get() = soundEngineLazy.value
@@ -692,6 +695,7 @@ class IndoorViewModel(
         feelController.endCalibration()
         calibrationRequested = false
         if (runtime == null) {
+            segmentTracker = null
             _ride.value = null
             rideStatic = null
             _stage.value = IndoorStage.SETTINGS
@@ -705,6 +709,7 @@ class IndoorViewModel(
             rideCollectJob?.cancel()
             rideCollectJob = null
             activeRuntime = null
+            segmentTracker = null
             _ride.value = null
             rideStatic = null
             pendingRide = null
@@ -737,6 +742,10 @@ class IndoorViewModel(
         runCatching { store.setString(KEY_TIME_OF_DAY, choice.name) }
         _pair.update { it.copy(timeOfDay = choice) }
         atmosphereManualOverride = false
+        rideStatic = rideStatic?.copy(atmosphere = IndoorAtmosphere.DAY)
+        (_renderer.value as? GodotWorldRenderer)?.let { r ->
+            indoorCatching(IndoorPart.RENDER) { r.setSkyMode("STATIC") }
+        }
         applySky(force = true)
     }
 
@@ -1999,6 +2008,7 @@ class IndoorViewModel(
         val initialM = dayStartM ?: resumeM
         dismissedDayEnd = null
         trail.start(route, routeUi.selected?.key ?: "route:${route.id}")
+        segmentTracker = IndoorSegmentTracker(route)
         val chosenPacer = if (roomRide) null else _selectedPacer.value
         pacerSim = chosenPacer?.let { tier ->
             de.trailscape.core.indoor.PacerSimulation(tier = tier, route = route, startDistM = initialM ?: 0.0)
@@ -2364,6 +2374,31 @@ class IndoorViewModel(
                 }
             }
         }
+        val activeSegment = sess?.let { s ->
+            segmentTracker?.update(
+                nowMs = s.nowMs,
+                running = s.phase == IndoorPhase.RUNNING,
+                routeDistM = s.routeDistM,
+            )
+        }
+        val baseDraftFactor = pState?.draftFactor ?: 1.0
+        val draftBoost = puCtrl?.currentModifiers()?.draftBoostMultiplier ?: 1.0
+        val effectiveDraftFactor = if (draftBoost > 1.0 && baseDraftFactor < 1.0) {
+            (1.0 - (1.0 - baseDraftFactor) * draftBoost).coerceIn(0.60, 1.0)
+        } else {
+            baseDraftFactor
+        }
+        val draftSavingsW = if (sess != null && sess.phase == IndoorPhase.RUNNING && effectiveDraftFactor < 1.0) {
+            estimateDraftSavingsW(
+                speedMps = sess.speedMps,
+                draftFactor = effectiveDraftFactor,
+                headwindMps = sess.headwindMps,
+                cdaM2 = prof.cda,
+                driveEfficiency = prof.driveEfficiency,
+            )
+        } else {
+            0
+        }
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
             session = rs.session,
@@ -2388,6 +2423,8 @@ class IndoorViewModel(
             room = if (st.roomRide) roomController?.ride?.value else null,
             ergWorkout = st.dayWorkout,
             draftSavingsPct = pState?.draftSavingsPct ?: 0,
+            draftSavingsW = draftSavingsW,
+            activeSegment = activeSegment,
             nearbyRiders = nearby,
             minimapPoints = st.minimapPoints,
             pacerDistM = pState?.pacerDistM,
@@ -2612,14 +2649,15 @@ class IndoorViewModel(
         republishRide()
     }
 
-    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen). */
+    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Dynamisch). */
     fun cycleAtmosphere() {
         val st = rideStatic ?: return
         val next = when (st.atmosphere) {
             IndoorAtmosphere.DAY -> IndoorAtmosphere.GOLDEN
             IndoorAtmosphere.GOLDEN -> IndoorAtmosphere.NIGHT
             IndoorAtmosphere.NIGHT -> IndoorAtmosphere.RAIN
-            IndoorAtmosphere.RAIN -> IndoorAtmosphere.DAY
+            IndoorAtmosphere.RAIN -> IndoorAtmosphere.DYNAMIC
+            IndoorAtmosphere.DYNAMIC -> IndoorAtmosphere.DAY
         }
         atmosphereManualOverride = true
         rideStatic = st.copy(atmosphere = next)
@@ -2629,10 +2667,12 @@ class IndoorViewModel(
             IndoorAtmosphere.GOLDEN -> SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35) to false
             IndoorAtmosphere.NIGHT -> SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20) to false
             IndoorAtmosphere.RAIN -> SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78) to true
+            IndoorAtmosphere.DYNAMIC -> SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28) to false
         }
         _renderer.value?.let { r ->
             indoorCatching(IndoorPart.RENDER) {
                 r.setSky(sky)
+                (r as? GodotWorldRenderer)?.setSkyMode(next.name)
                 (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false)
             }
         }
@@ -2676,6 +2716,7 @@ class IndoorViewModel(
             publishRide(runtime.state.value)
             if (soundEngineLazy.isInitialized()) soundEngine?.pause()
             destroyRenderer()
+            segmentTracker = null
             _summary.value = summaryOf(record, runtime.state.value)
             activeRuntime = null
             roomController?.onRideEnded()
@@ -2793,6 +2834,7 @@ class IndoorViewModel(
     fun startOver() {
         calibrationRequested = false
         trail.stop()
+        segmentTracker = null
         pendingRide = null
         dayStartPick = null
         pendingDayStartKey = null
@@ -2868,6 +2910,7 @@ class IndoorViewModel(
         activeRuntime?.close()
         activeRuntime = null
         destroyRenderer()
+        segmentTracker = null
         _ride.value = null
         rideStatic = null
         roomController?.onRideEnded()

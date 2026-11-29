@@ -53,7 +53,8 @@ void sky() {
 		float sun_dot = max(dot(dir, LIGHT0_DIRECTION), 0.0);
 		float halo = pow(sun_dot, 8.0) * 0.24 + pow(sun_dot, 64.0) * 0.45;
 		float disc = smoothstep(0.9990, 0.9997, sun_dot) * 2.4;
-		col += LIGHT0_COLOR * (halo + disc) * (1.0 - night_factor);
+		float sun_vis = clamp(1.0 - night_factor / 0.85, 0.0, 1.0);
+		col += LIGHT0_COLOR * (halo + disc) * sun_vis;
 	}
 
 	// Soft drifting clouds above horizon
@@ -72,7 +73,8 @@ void sky() {
 	if (night_factor > 0.15 && y > 0.1) {
 		vec2 star_uv = floor(dir.xz / (y + 0.05) * 140.0);
 		float s = step(0.996, hash(star_uv));
-		col += vec3(0.85, 0.92, 1.0) * s * night_factor * smoothstep(0.1, 0.4, y) * 0.85;
+		float star_vis = smoothstep(0.15, 0.55, night_factor);
+		col += vec3(0.85, 0.92, 1.0) * s * star_vis * smoothstep(0.1, 0.4, y) * 0.85;
 	}
 
 	COLOR = col;

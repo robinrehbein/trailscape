@@ -79,16 +79,25 @@ var gravel_mat: StandardMaterial3D = null
 var headlight: SpotLight3D = null
 var taillight: OmniLight3D = null
 var bike_light_nodes: Array = [] # LED lenses & lights toggled at dusk/night/rain
+var bike_light_mats: Array = [] # Array of { "mat": StandardMaterial3D, "peak": float }
+
+const DYNAMIC_SKY_CYCLE_S: float = 600.0
+const DYNAMIC_SKY_INITIAL_PHASE: float = 0.15
+const DYNAMIC_SKY_UPDATE_INTERVAL_S: float = 0.2
 
 var tron_enabled: bool = false
 var rain_enabled: bool = false
 var gravel_enabled: bool = false
 var graphics_particles_enabled: bool = true
+var sky_mode: String = "DAY"
+var dynamic_sky_phase: float = DYNAMIC_SKY_INITIAL_PHASE
+var dynamic_sky_accum: float = 0.0
 var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
 var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
 var current_building_night: float = 0.0
+var current_night_factor: float = 0.0
 var road_materials: Array = []
 var terrain_materials: Array = []
 var water_materials: Array = []
@@ -261,6 +270,8 @@ func _process(delta: float) -> void:
 	else:
 		_poll_state(delta)
 		_update_flags()
+		if sky_mode == "DYNAMIC":
+			_advance_dynamic_sky(delta)
 	_update_stats()
 
 func _poll_commands() -> void:
@@ -308,7 +319,28 @@ func _poll_commands() -> void:
 				camera_mode = str(parsed.get("mode", "CHASE"))
 				cam_snapped = true
 			"SKY":
-				_apply_sky(float(parsed.get("hour", 15.5)), float(parsed.get("haze", 0.25)))
+				if parsed.has("mode"):
+					var next_mode := str(parsed.get("mode", "DAY")).to_upper()
+					if next_mode == "DYNAMIC" and sky_mode != "DYNAMIC":
+						dynamic_sky_phase = DYNAMIC_SKY_INITIAL_PHASE
+						dynamic_sky_accum = 0.0
+					sky_mode = next_mode
+				else:
+					sky_mode = "STATIC"
+				if sky_mode == "DYNAMIC":
+					_sync_dynamic_sky_params()
+					_apply_atmosphere()
+				else:
+					_apply_sky(float(parsed.get("hour", 15.5)), float(parsed.get("haze", 0.25)))
+			"SKY_MODE":
+				var next_sky_mode := str(parsed.get("mode", "DAY")).to_upper()
+				if next_sky_mode == "DYNAMIC" and sky_mode != "DYNAMIC":
+					dynamic_sky_phase = DYNAMIC_SKY_INITIAL_PHASE
+					dynamic_sky_accum = 0.0
+				sky_mode = next_sky_mode
+				if sky_mode == "DYNAMIC":
+					_sync_dynamic_sky_params()
+				_apply_atmosphere()
 			"CONFETTI":
 				if confetti_particles != null:
 					confetti_particles.global_position = player_rig.global_position + Vector3(0.0, 3.0, 0.0)
@@ -865,20 +897,18 @@ func _make_water_material(orig: StandardMaterial3D) -> Material:
 	return sh
 
 func _sync_water_atmosphere() -> void:
-	var hour := current_hour
-	var is_night := hour < 6.5 or hour > 20.0
+	var hour := fposmod(current_hour, 24.0)
+	var night_f := clampf(current_night_factor, 0.0, 1.0)
 	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
 	var sun_elev := sin(t * PI) * 52.0 + 12.0
 	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
 	var rain_f := 1.0 if rain_enabled else 0.0
 
-	if is_night:
-		current_water_sky_tint = Color(0.08, 0.12, 0.28).lerp(Color(0.11, 0.13, 0.20), rain_f)
-	else:
-		var day_tint := Color(0.38, 0.64, 0.92)
-		var sunset_tint := Color(0.95, 0.68, 0.36)
-		var rain_tint := Color(0.42, 0.47, 0.54)
-		current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(rain_tint, rain_f)
+	var day_tint := Color(0.38, 0.64, 0.92)
+	var sunset_tint := Color(0.95, 0.68, 0.36)
+	var night_tint := Color(0.08, 0.12, 0.28)
+	var rain_tint := Color(0.42, 0.47, 0.54).lerp(Color(0.11, 0.13, 0.20), night_f)
+	current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(night_tint, night_f).lerp(rain_tint, rain_f)
 
 	var alive: Array = []
 	for wr in water_materials:
@@ -2232,45 +2262,102 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 	var speed_boost := clampf((rider_speed * 3.6 - 28.0) / 36.0, 0.0, 1.0) * 10.0
 	camera.fov = lerpf(camera.fov, base_fov + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
 
+func _night_weight_for_hour(hour: float) -> float:
+	var h := fposmod(hour, 24.0)
+	if h >= 21.0 or h <= 5.2:
+		return 1.0
+	if h > 19.2 and h < 21.0:
+		return smoothstep(19.2, 21.0, h)
+	if h > 5.2 and h < 7.2:
+		return 1.0 - smoothstep(5.2, 7.2, h)
+	return 0.0
+
+func _building_night_for_hour(hour: float) -> float:
+	var h := fposmod(hour, 24.0)
+	if h >= 20.2 or h <= 5.8:
+		return 1.0
+	if h > 18.45 and h < 20.2:
+		return smoothstep(18.45, 20.2, h)
+	if h > 5.8 and h < 7.6:
+		return 1.0 - smoothstep(5.8, 7.6, h)
+	return 0.0
+
+func _bike_light_weight_for_hour(hour: float) -> float:
+	var h := fposmod(hour, 24.0)
+	if h >= 19.8 or h <= 6.0:
+		return 1.0
+	if h > 18.3 and h < 19.8:
+		return smoothstep(18.3, 19.8, h)
+	if h > 6.0 and h < 7.5:
+		return 1.0 - smoothstep(6.0, 7.5, h)
+	return 0.0
+
+func _sync_dynamic_sky_params() -> void:
+	current_hour = fposmod(14.4 + dynamic_sky_phase * 24.0, 24.0)
+	var night_w := _night_weight_for_hour(current_hour)
+	var sun_t := clampf((current_hour - 6.0) / 14.0, 0.0, 1.0)
+	var warm_w := clampf(1.0 - sin(sun_t * PI) * 1.4, 0.0, 1.0) * (1.0 - night_w)
+	current_haze = lerpf(0.22, 0.36, warm_w) * (1.0 - night_w * 0.35)
+
+func _advance_dynamic_sky(delta: float) -> void:
+	var dt := maxf(delta, 0.0)
+	dynamic_sky_phase = fposmod(dynamic_sky_phase + dt / DYNAMIC_SKY_CYCLE_S, 1.0)
+	dynamic_sky_accum += dt
+	if dynamic_sky_accum >= DYNAMIC_SKY_UPDATE_INTERVAL_S:
+		dynamic_sky_accum = fposmod(dynamic_sky_accum, DYNAMIC_SKY_UPDATE_INTERVAL_S)
+		_sync_dynamic_sky_params()
+		_apply_atmosphere()
+
+func _sync_bike_lights(weight: float) -> void:
+	var w := clampf(weight, 0.0, 1.0)
+	var show := w > 0.01
+	for ln in bike_light_nodes:
+		if is_instance_valid(ln):
+			(ln as Node3D).visible = show
+	if headlight != null and is_instance_valid(headlight):
+		headlight.light_energy = 7.5 * w
+	if taillight != null and is_instance_valid(taillight):
+		taillight.light_energy = 2.8 * w
+	for entry_raw in bike_light_mats:
+		var entry: Dictionary = entry_raw
+		var mat := entry.get("mat", null) as StandardMaterial3D
+		if mat != null and is_instance_valid(mat):
+			mat.emission_energy_multiplier = float(entry.get("peak", 4.6)) * w
+
 func _apply_sky(hour: float, haze: float) -> void:
 	current_hour = hour
 	current_haze = haze
 	_apply_atmosphere()
 
 func _apply_atmosphere() -> void:
-	var hour := current_hour
+	var hour := fposmod(current_hour, 24.0)
 	var haze := current_haze
-	var is_night := hour < 6.5 or hour > 20.0
-	var is_dusk := (hour >= 6.0 and hour < 7.4) or (hour > 18.6 and hour <= 20.5)
-	var lights_on := is_night or is_dusk or rain_enabled
-	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
-	var sun_elev := sin(t * PI) * 52.0 + 12.0
-	var sun_azim := lerpf(-72.0, 72.0, t)
-	sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
-	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
-	var night_f := 1.0 if is_night else 0.0
+	var night_f := _night_weight_for_hour(hour)
+	current_night_factor = night_f
 	var rain_f := 1.0 if rain_enabled else 0.0
 
-	if is_night:
-		sun_light.light_color = Color(0.32, 0.42, 0.68)
-		sun_light.light_energy = 0.24
-	else:
-		var clear_col := Color(1.0, lerpf(0.96, 0.78, warm), lerpf(0.90, 0.56, warm))
-		var rain_col := Color(0.76, 0.82, 0.90)
-		sun_light.light_color = clear_col.lerp(rain_col, rain_f * 0.78)
-		sun_light.light_energy = lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
+	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
+	var day_elev := sin(t * PI) * 52.0 + 12.0
+	var day_azim := lerpf(-72.0, 72.0, t)
+	var night_pos := ((hour - 20.0) / 10.0) if hour >= 20.0 else ((hour + 4.0) / 10.0)
+	var moon_azim := lerpf(72.0, -72.0, smoothstep(0.12, 0.88, clampf(night_pos, 0.0, 1.0)))
+	var sun_elev := lerpf(day_elev, 24.0, night_f)
+	var sun_azim := lerpf(day_azim, moon_azim, night_f)
+	sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
 
-	for ln in bike_light_nodes:
-		if is_instance_valid(ln):
-			(ln as Node3D).visible = lights_on
+	var warm := clampf(1.0 - (day_elev - 12.0) / 28.0, 0.0, 1.0)
+	var clear_col := Color(1.0, lerpf(0.96, 0.78, warm), lerpf(0.90, 0.56, warm))
+	var rain_col := Color(0.76, 0.82, 0.90)
+	var day_light_col := clear_col.lerp(rain_col, rain_f * 0.78)
+	var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
+	sun_light.light_color = day_light_col.lerp(night_light_col, night_f)
+	var day_energy := lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
+	sun_light.light_energy = lerpf(day_energy, 0.24, night_f)
 
-	var dusk_w := 0.0
-	if is_night:
-		dusk_w = 1.0
-	elif hour >= 6.5 and hour < 7.6:
-		dusk_w = clampf((7.6 - hour) / 1.1, 0.0, 1.0)
-	elif hour > 18.45 and hour <= 20.0:
-		dusk_w = clampf((hour - 18.45) / 1.55, 0.0, 1.0)
+	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), rain_f)
+	_sync_bike_lights(bike_light_w)
+
+	var dusk_w := _building_night_for_hour(hour)
 	if rain_enabled:
 		dusk_w = maxf(dusk_w, 0.30)
 	current_building_night = dusk_w
@@ -2280,17 +2367,28 @@ func _apply_atmosphere() -> void:
 	if world_env.environment != null:
 		var env := world_env.environment
 		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
-		env.fog_density = lerpf(base_fog, 0.00145, rain_f)
+		var night_fog := lerpf(base_fog, maxf(base_fog, 0.00018), night_f)
+		env.fog_density = lerpf(night_fog, 0.00145, rain_f)
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_sky_contribution = 0.78
-		env.ambient_light_color = Color(0.18, 0.24, 0.40) if is_night else Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
-		env.ambient_light_energy = 0.24 if is_night else lerpf(0.48, 0.42, rain_f)
+		var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
+		var amb_night := Color(0.18, 0.24, 0.40)
+		env.ambient_light_color = amb_day.lerp(amb_night, night_f)
+		env.ambient_light_energy = lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
-			var top_col := Color(0.03, 0.05, 0.14) if is_night else Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
-			var hor_col := Color(0.08, 0.12, 0.24) if is_night else Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.70, warm), lerpf(0.94, 0.52, warm)).lerp(Color(0.52, 0.57, 0.64), rain_f)
-			var cld_col := Color(0.28, 0.34, 0.48) if is_night else Color(1.0, lerpf(0.98, 0.84, warm), lerpf(0.99, 0.68, warm)).lerp(Color(0.58, 0.62, 0.68), rain_f)
-			var cld_shd := Color(0.12, 0.16, 0.26) if is_night else Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.60, warm), lerpf(0.86, 0.60, warm)).lerp(Color(0.34, 0.38, 0.45), rain_f)
+			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
+			var top_night := Color(0.03, 0.05, 0.14)
+			var top_col := top_day.lerp(top_night, night_f)
+			var hor_day := Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.70, warm), lerpf(0.94, 0.52, warm)).lerp(Color(0.52, 0.57, 0.64), rain_f)
+			var hor_night := Color(0.08, 0.12, 0.24)
+			var hor_col := hor_day.lerp(hor_night, night_f)
+			var cld_day := Color(1.0, lerpf(0.98, 0.84, warm), lerpf(0.99, 0.68, warm)).lerp(Color(0.58, 0.62, 0.68), rain_f)
+			var cld_night := Color(0.28, 0.34, 0.48)
+			var cld_col := cld_day.lerp(cld_night, night_f)
+			var cld_shd_day := Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.60, warm), lerpf(0.86, 0.60, warm)).lerp(Color(0.34, 0.38, 0.45), rain_f)
+			var cld_shd_night := Color(0.12, 0.16, 0.26)
+			var cld_shd := cld_shd_day.lerp(cld_shd_night, night_f)
 			sm.set_shader_parameter("sky_top_color", top_col)
 			sm.set_shader_parameter("sky_horizon_color", hor_col)
 			sm.set_shader_parameter("cloud_color", cld_col)
@@ -3591,6 +3689,7 @@ func _setup_bike_lights(parent: Node3D) -> void:
 	front_lens.visible = false
 	parent.add_child(front_lens)
 	bike_light_nodes.append(front_lens)
+	bike_light_mats.append({ "mat": front_mat, "peak": 5.0 })
 
 	taillight = OmniLight3D.new()
 	taillight.light_color = Color(1.0, 0.12, 0.10)
@@ -3617,6 +3716,7 @@ func _attach_taillight_lens(parent: Node3D) -> void:
 	rear_lens.visible = false
 	parent.add_child(rear_lens)
 	bike_light_nodes.append(rear_lens)
+	bike_light_mats.append({ "mat": rear_mat, "peak": 4.6 })
 
 func _build_holo_beacon(color: Color) -> Node3D:
 	var root := Node3D.new()
