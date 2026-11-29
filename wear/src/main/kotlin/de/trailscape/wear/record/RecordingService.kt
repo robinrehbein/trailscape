@@ -36,11 +36,15 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Der Vordergrunddienst, der eine Ausfahrt aufzeichnet.
@@ -80,8 +84,9 @@ import kotlinx.coroutines.launch
 class RecordingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateMutex = Mutex()
 
-    private lateinit var journal: RecordingJournal
+    private var journal: RecordingJournal? = null
     private lateinit var recorder: ExerciseRecorder
     private lateinit var sensorSender: SensorSender
 
@@ -94,12 +99,14 @@ class RecordingService : Service() {
      * eigenen Zeitachse abgleichen kann (siehe `LocationFusion` in `:core`,
      * die genau solche, leicht unsortiert eintreffenden Zeitstempel erwartet).
      */
-    private lateinit var bootZeitpunkt: Instant
+    private var bootZeitpunkt: Instant? = null
 
     private var startMs = 0L
     private var startElapsedMs = 0L
     private var pausiertSeitMs: Long? = null
     private var pausierteMs = 0L
+
+    @Volatile
     private var laeuft = false
     private var distanzM = 0.0
     private var letztesTempoMps: Double? = null
@@ -108,6 +115,8 @@ class RecordingService : Service() {
     @Volatile
     private var letzteHf: Int? = null
 
+    private var beginneJob: Job? = null
+    private var ereignisJob: Job? = null
     private var chronometerJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -122,7 +131,12 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                gehInDenVordergrund()
+                if (!gehInDenVordergrund()) {
+                    RecordingStatus.setzeFehler(localized().getString(R.string.wear_error_foreground_service))
+                    RecordingStatus.setzePhase(RecordingStatus.Phase.FEHLER)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 // Der Guard muss SYNCHRON gesetzt werden, bevor die Coroutine
                 // loslaeuft: Zwei schnelle START-Aufrufe (z. B. ein Tipp
                 // gefolgt von einem gerade eintreffenden Fernbefehl) kamen
@@ -132,14 +146,42 @@ class RecordingService : Service() {
                 // Guard zurueck — ein spaeterer START kann es erneut versuchen.
                 if (!laeuft) {
                     laeuft = true
-                    scope.launch { beginneVersuch() }
+                    beginneJob = scope.launch { beginneVersuch() }
                 }
             }
 
-            ACTION_PAUSE -> scope.launch { pausiere() }
-            ACTION_RESUME -> scope.launch { setzeFort() }
-            ACTION_STOP -> scope.launch { beendeVersuch("benutzer") }
-            ACTION_STOP_VOM_TELEFON -> scope.launch { beendeVersuch("telefon", telefonMelden = false) }
+            ACTION_PAUSE -> {
+                if (!laeuft) {
+                    stopSelf()
+                } else {
+                    scope.launch { pausiere() }
+                }
+            }
+
+            ACTION_RESUME -> {
+                if (!laeuft) {
+                    stopSelf()
+                } else {
+                    scope.launch { setzeFort() }
+                }
+            }
+
+            ACTION_STOP -> {
+                if (!laeuft) {
+                    stopSelf()
+                } else {
+                    scope.launch { beendeVersuch("benutzer") }
+                }
+            }
+
+            ACTION_STOP_VOM_TELEFON -> {
+                if (!laeuft) {
+                    stopSelf()
+                } else {
+                    scope.launch { beendeVersuch("telefon", telefonMelden = false) }
+                }
+            }
+
             else -> stopSelf()
         }
         // Kein START_STICKY: siehe Klassendoc.
@@ -147,8 +189,13 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        laeuft = false
+        beginneJob?.cancel()
+        ereignisJob?.cancel()
         chronometerJob?.cancel()
         sensorSender.stoppe()
+        runCatching { journal?.ende(System.currentTimeMillis(), "destroy") }
+        journal = null
         scope.cancel()
         super.onDestroy()
     }
@@ -158,27 +205,31 @@ class RecordingService : Service() {
     private suspend fun beginneVersuch() {
         // `laeuft` steht bereits: onStartCommand setzt den Guard synchron
         // vor dem Start dieser Coroutine (Doppel-START-Schutz).
-        RecordingStatus.zuruecksetzen()
-        distanzM = 0.0
-        pausierteMs = 0L
-        pausiertSeitMs = null
-        letztesTempoMps = null
-        letzteHf = null
+        stateMutex.withLock {
+            if (!laeuft) return
+            RecordingStatus.zuruecksetzen()
+            distanzM = 0.0
+            pausierteMs = 0L
+            pausiertSeitMs = null
+            letztesTempoMps = null
+            letzteHf = null
 
-        startMs = System.currentTimeMillis()
-        RecordingStatus.setzeStart(startMs)
-        startElapsedMs = SystemClock.elapsedRealtime()
-        bootZeitpunkt = Instant.ofEpochMilli(startMs - startElapsedMs)
+            startMs = System.currentTimeMillis()
+            RecordingStatus.setzeStart(startMs)
+            startElapsedMs = SystemClock.elapsedRealtime()
+            bootZeitpunkt = Instant.ofEpochMilli(startMs - startElapsedMs)
 
-        val verzeichnis = getExternalFilesDir(null) ?: filesDir
-        journal = RecordingJournal(RecordingJournal.datei(verzeichnis, startMs))
+            val verzeichnis = getExternalFilesDir(null) ?: filesDir
+            journal = RecordingJournal(RecordingJournal.datei(verzeichnis, startMs))
+        }
 
         try {
             val client = HealthServices.getClient(this).exerciseClient
             val bericht = ermittleFaehigkeiten(client)
+            if (!laeuft) return
             RecordingStatus.setzeBericht(bericht)
 
-            journal.beginn(
+            journal?.beginn(
                 startMs = startMs,
                 hinweis = "${bericht.unterstuetzteNamen.size} Datentypen, absolute Hoehe: " +
                     if (bericht.hatAbsoluteHoehe) "ja" else "nein",
@@ -193,22 +244,29 @@ class RecordingService : Service() {
 
             // Erst zuhoeren, dann vorwaermen, dann starten. Andersherum gingen
             // Callback-Ereignisse der Aufwaermphase verloren.
-            scope.launch { sammleEreignisse() }
+            ereignisJob?.cancel()
+            ereignisJob = scope.launch { sammleEreignisse() }
 
             RecordingStatus.setzePhase(RecordingStatus.Phase.VORBEREITEN)
             recorder.vorbereiten(bericht.angeforderte)
-            journal.notiz(System.currentTimeMillis(), "prepareExercise abgeschlossen")
+            if (!laeuft) return
+            journal?.notiz(System.currentTimeMillis(), "prepareExercise abgeschlossen")
 
             recorder.starten(bericht.angeforderte)
-            journal.notiz(System.currentTimeMillis(), "startExercise abgeschlossen")
+            if (!laeuft) return
+            journal?.notiz(System.currentTimeMillis(), "startExercise abgeschlossen")
 
-            // Der Chronometer laeuft ab dem tatsaechlichen Start der Uebung,
-            // nicht ab dem Vorwaermen.
-            startElapsedMs = SystemClock.elapsedRealtime()
-            RecordingStatus.setzePhase(RecordingStatus.Phase.LAEUFT)
-            benachrichtigeTelefon(Befehl.START)
-
-            starteChronometer()
+            stateMutex.withLock {
+                if (!laeuft) return
+                // Der Chronometer laeuft ab dem tatsaechlichen Start der Uebung,
+                // nicht ab dem Vorwaermen.
+                startElapsedMs = SystemClock.elapsedRealtime()
+                RecordingStatus.setzePhase(RecordingStatus.Phase.LAEUFT)
+                benachrichtigeTelefon(Befehl.START)
+                starteChronometer()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             scheitere(e.message ?: e::class.java.simpleName)
         }
@@ -218,10 +276,10 @@ class RecordingService : Service() {
         recorder.ereignisse().collect { ereignis ->
             when (ereignis) {
                 is ExerciseRecorder.Ereignis.Registriert ->
-                    journal.notiz(System.currentTimeMillis(), "Callback registriert")
+                    journal?.notiz(System.currentTimeMillis(), "Callback registriert")
 
                 is ExerciseRecorder.Ereignis.RegistrierungFehlgeschlagen -> {
-                    journal.notiz(
+                    journal?.notiz(
                         System.currentTimeMillis(),
                         "Callback-Registrierung fehlgeschlagen: ${ereignis.ursache}",
                     )
@@ -260,10 +318,11 @@ class RecordingService : Service() {
     }
 
     private fun verarbeiteMesswerte(update: ExerciseUpdate) {
+        val boot = bootZeitpunkt ?: return
         for (punkt in update.latestMetrics.sampleDataPoints) {
             if (punkt.dataType == DataType.LOCATION) continue
-            val wert = (punkt.value as? Number)?.toDouble() ?: continue
-            val zeitMs = bootZeitpunkt.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
+            val wert = (punkt.value as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: continue
+            val zeitMs = boot.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
 
             when (punkt.dataType) {
                 DataType.HEART_RATE_BPM -> {
@@ -280,8 +339,10 @@ class RecordingService : Service() {
                 // Health Services liefert m/s; SensorSample.tempoMps auch,
                 // die Uhr-Anzeige will km/h.
                 DataType.SPEED -> {
-                    letztesTempoMps = wert
-                    RecordingStatus.setzeTempo(wert * 3.6)
+                    if (wert >= 0.0) {
+                        letztesTempoMps = wert
+                        RecordingStatus.setzeTempo(wert * 3.6)
+                    }
                 }
             }
         }
@@ -289,7 +350,8 @@ class RecordingService : Service() {
         for (punkt in update.latestMetrics.intervalDataPoints) {
             if (punkt.dataType != DataType.DISTANCE) continue
             // DISTANCE ist ein Zuwachs pro Intervall, kein Gesamtwert.
-            distanzM += (punkt.value as? Number)?.toDouble() ?: continue
+            val zuwachs = (punkt.value as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 } ?: continue
+            distanzM += zuwachs
             RecordingStatus.setzeDistanz(distanzM / 1000.0)
         }
 
@@ -297,23 +359,28 @@ class RecordingService : Service() {
             if (punkt.dataType != DataType.DISTANCE_TOTAL) continue
             // Der Gesamtwert der Uhr sticht die selbst summierten Zuwaechse
             // oben — er ueberlebt auch eine verpasste Zustellung.
-            distanzM = punkt.total.toDouble()
+            val total = punkt.total.toDouble().takeIf { it.isFinite() && it >= 0.0 } ?: continue
+            distanzM = total
             RecordingStatus.setzeDistanz(distanzM / 1000.0)
         }
     }
 
     private fun verarbeitePositionen(update: ExerciseUpdate) {
+        val boot = bootZeitpunkt ?: return
         val gemeldete = update.latestMetrics.getData(DataType.LOCATION)
         if (gemeldete.isEmpty()) return
 
         for (punkt in gemeldete) {
             val ort: LocationData = punkt.value
-            // altitude ist Double.NaN, wenn die Uhr keine absolute Hoehe
-            // liefert — ungeprueft weitergereicht wuerde daraus im
-            // Wire-Format ein "NaN", das kein JSON-Parser annimmt.
-            val hoehe = ort.altitude.takeIf { !it.isNaN() }
-            val genauigkeit = punkt.accuracy as? LocationAccuracy
-            val zeitMs = bootZeitpunkt.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
+            if (!ort.latitude.isFinite() || !ort.longitude.isFinite()) continue
+            // altitude ist Double.NaN/Infinite, wenn die Uhr keine gueltige Hoehe
+            // liefert — ungeprueft weitergereicht wuerde daraus im Wire-Format
+            // ein "NaN", das kein JSON-Parser annimmt.
+            val hoehe = ort.altitude.takeIf { it.isFinite() }
+            val genauigkeit = (punkt.accuracy as? LocationAccuracy)
+                ?.horizontalPositionErrorMeters
+                ?.takeIf { it.isFinite() && it >= 0.0 }
+            val zeitMs = boot.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
 
             sensorSender.probe(
                 SensorSample(
@@ -321,7 +388,7 @@ class RecordingService : Service() {
                     lat = ort.latitude,
                     lon = ort.longitude,
                     hoeheM = hoehe,
-                    genauigkeitM = genauigkeit?.horizontalPositionErrorMeters,
+                    genauigkeitM = genauigkeit,
                     tempoMps = letztesTempoMps,
                     hf = letzteHf,
                 ),
@@ -330,24 +397,29 @@ class RecordingService : Service() {
     }
 
     private suspend fun pausiere() {
-        if (!laeuft || pausiertSeitMs != null) return
-        runCatching { recorder.pausieren() }
-            .onFailure { journal.notiz(System.currentTimeMillis(), "pauseExercise fehlgeschlagen: $it") }
-        pausiertSeitMs = SystemClock.elapsedRealtime()
-        journal.notiz(System.currentTimeMillis(), "pausiert")
-        RecordingStatus.setzePhase(RecordingStatus.Phase.PAUSIERT)
-        benachrichtigeTelefon(Befehl.PAUSE)
+        stateMutex.withLock {
+            if (!laeuft || pausiertSeitMs != null || RecordingStatus.phase.value != RecordingStatus.Phase.LAEUFT) return
+            runCatching { recorder.pausieren() }
+                .onFailure { journal?.notiz(System.currentTimeMillis(), "pauseExercise fehlgeschlagen: $it") }
+            pausiertSeitMs = SystemClock.elapsedRealtime()
+            journal?.notiz(System.currentTimeMillis(), "pausiert")
+            RecordingStatus.setzePhase(RecordingStatus.Phase.PAUSIERT)
+            benachrichtigeTelefon(Befehl.PAUSE)
+        }
     }
 
     private suspend fun setzeFort() {
-        val seit = pausiertSeitMs ?: return
-        runCatching { recorder.fortsetzen() }
-            .onFailure { journal.notiz(System.currentTimeMillis(), "resumeExercise fehlgeschlagen: $it") }
-        pausierteMs += SystemClock.elapsedRealtime() - seit
-        pausiertSeitMs = null
-        journal.notiz(System.currentTimeMillis(), "fortgesetzt")
-        RecordingStatus.setzePhase(RecordingStatus.Phase.LAEUFT)
-        benachrichtigeTelefon(Befehl.WEITER)
+        stateMutex.withLock {
+            if (!laeuft) return
+            val seit = pausiertSeitMs ?: return
+            runCatching { recorder.fortsetzen() }
+                .onFailure { journal?.notiz(System.currentTimeMillis(), "resumeExercise fehlgeschlagen: $it") }
+            pausierteMs += SystemClock.elapsedRealtime() - seit
+            pausiertSeitMs = null
+            journal?.notiz(System.currentTimeMillis(), "fortgesetzt")
+            RecordingStatus.setzePhase(RecordingStatus.Phase.LAEUFT)
+            benachrichtigeTelefon(Befehl.WEITER)
+        }
     }
 
     /**
@@ -360,35 +432,51 @@ class RecordingService : Service() {
      *   Stopp-Durchlauf anstossen.
      */
     private suspend fun beendeVersuch(grund: String, telefonMelden: Boolean = true) {
-        if (!laeuft) {
-            stopSelf()
-            return
+        withContext(NonCancellable) {
+            stateMutex.withLock {
+                if (!laeuft) {
+                    stopSelf()
+                    return@withLock
+                }
+                laeuft = false
+                beginneJob?.cancel()
+                ereignisJob?.cancel()
+                chronometerJob?.cancel()
+                sensorSender.stoppe()
+
+                runCatching { recorder.beenden() }
+                    .onFailure { journal?.notiz(System.currentTimeMillis(), "endExercise fehlgeschlagen: $it") }
+
+                journal?.ende(System.currentTimeMillis(), grund)
+                journal = null
+                RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
+                if (telefonMelden) benachrichtigeTelefon(Befehl.STOPP)
+
+                ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
-        laeuft = false
-        chronometerJob?.cancel()
-        sensorSender.stoppe()
-
-        runCatching { recorder.beenden() }
-            .onFailure { journal.notiz(System.currentTimeMillis(), "endExercise fehlgeschlagen: $it") }
-
-        journal.ende(System.currentTimeMillis(), grund)
-        RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
-        if (telefonMelden) benachrichtigeTelefon(Befehl.STOPP)
-
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
-    private fun scheitere(text: String) {
-        RecordingStatus.setzeFehler(text)
-        RecordingStatus.setzePhase(RecordingStatus.Phase.FEHLER)
-        journal.notiz(System.currentTimeMillis(), "Abbruch: $text")
-        journal.ende(System.currentTimeMillis(), "fehler")
-        laeuft = false
-        sensorSender.stoppe()
-        benachrichtigeTelefon(Befehl.STOPP)
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+    private suspend fun scheitere(text: String) {
+        withContext(NonCancellable) {
+            stateMutex.withLock {
+                if (!laeuft) return@withLock
+                laeuft = false
+                beginneJob?.cancel()
+                ereignisJob?.cancel()
+                chronometerJob?.cancel()
+                RecordingStatus.setzeFehler(text)
+                RecordingStatus.setzePhase(RecordingStatus.Phase.FEHLER)
+                journal?.notiz(System.currentTimeMillis(), "Abbruch: $text")
+                journal?.ende(System.currentTimeMillis(), "fehler")
+                journal = null
+                sensorSender.stoppe()
+                benachrichtigeTelefon(Befehl.STOPP)
+                ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     /** Meldet einen tatsaechlich vollzogenen Zustandswechsel ans Telefon — siehe Klassen-KDoc. */
@@ -427,13 +515,16 @@ class RecordingService : Service() {
 
     // --- Vordergrund + Ongoing Activity --------------------------------------
 
-    private fun gehInDenVordergrund() {
+    private fun gehInDenVordergrund(): Boolean = try {
         val typ = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, baueBenachrichtigung(), typ)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun aktualisiereBenachrichtigung() {

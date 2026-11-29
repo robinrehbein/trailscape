@@ -488,4 +488,28 @@
     <string name="map_outdoor_pill_cd">%1$d XP, %2$d neue Gebiete, %3$d Tropfen</string>
     <string name="map_outdoor_toast_new_area">+%1$d XP · Neues Gebiet #%2$d!</string>
     <string name="map_outdoor_toast_km">+%1$d XP · %2$d km</string>
+
+    <!-- navigation/OutdoorVoiceNavigator.kt -->
+    <!-- %1$d = gerundete Entfernung in Metern, %2$s = Abbiegerichtung -->
+    <string name="map_voice_pre_turn">In %1$d Metern %2$s abbiegen</string>
+    <!-- %1$s = Abbiegerichtung -->
+    <string name="map_voice_immediate_turn">Jetzt %1$s abbiegen</string>
+    <string name="map_voice_turn_left">links</string>
+    <string name="map_voice_turn_right">rechts</string>
+    <string name="map_voice_turn_sharp_left">scharf links</string>
+    <string name="map_voice_turn_sharp_right">scharf rechts</string>
+    <string name="map_voice_off_route">Du bist abseits der Route.</string>
+    <string name="map_voice_back_on_route">Zurück auf der Route.</string>
+    <string name="map_voice_arrived">Ziel erreicht.</string>
+
+    <!-- OfflineStorageSummary.kt -->
+    <string name="map_offline_storage_title">Offline-Speicher</string>
+    <string name="map_offline_storage_loading">Berechne Speicherverbrauch …</string>
+    <string name="map_offline_storage_zero_mb">0 MB</string>
+    <!-- %1$s = formatierte Speichergroesse, %2$d = Anzahl gespeicherter Regionen und Routing-Kacheln -->
+    <plurals name="map_offline_storage_summary_count">
+        <item quantity="one">%1$s · %2$d Region/Kachel</item>
+        <item quantity="other">%1$s · %2$d Regionen/Kacheln</item>
+    </plurals>
+    <string name="map_offline_storage_local_hint">Nur lokal auf diesem Gerät gespeichert – keine Cloud, keine Telemetrie.</string>
 </resources>
