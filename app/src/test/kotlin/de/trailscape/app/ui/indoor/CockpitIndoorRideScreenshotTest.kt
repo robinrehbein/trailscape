@@ -285,7 +285,7 @@ class CockpitIndoorRideScreenshotTest {
             )
         }
         compose.onNodeWithText("Höhenprofil").assertExists()
-        compose.onNodeWithText("Demo · 180 W · 85 U/min").assertExists()
+        compose.onNodeWithText("Demo · 180 W · 85 rpm").assertExists()
     }
 
     @Test
@@ -461,7 +461,7 @@ class CockpitIndoorRideScreenshotTest {
                 ),
             )
         }
-        compose.onNodeWithText("Demo · 180 W · 85 U/min").assertExists()
+        compose.onNodeWithText("Demo · 180 W · 85 rpm").assertExists()
     }
 
     @Test
