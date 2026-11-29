@@ -4,7 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import de.trailscape.core.indoor.ErgState
+import de.trailscape.core.indoor.IndoorMode
+import de.trailscape.core.indoor.IndoorPhase
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.PI
@@ -31,6 +35,61 @@ data class SoundTelemetry(
     val paused: Boolean = false,
 )
 
+/** Procedural workout audio cue kinds detected by [WorkoutCueTracker]. */
+internal enum class WorkoutCueKind {
+    COUNTDOWN_TICK,
+    INTERVAL_CHANGE,
+}
+
+/**
+ * Pure JVM-testable state machine detecting structured workout cue transitions:
+ * - [WorkoutCueKind.INTERVAL_CHANGE] on workout interval start, step change, and completion.
+ * - [WorkoutCueKind.COUNTDOWN_TICK] once per second at 3, 2, and 1 seconds remaining.
+ */
+internal class WorkoutCueTracker {
+    private var lastStepIndex: Int = -1
+    private var lastCountdownSec: Int = -1
+    private var lastDone: Boolean = false
+
+    fun reset() {
+        lastStepIndex = -1
+        lastCountdownSec = -1
+        lastDone = false
+    }
+
+    fun step(
+        phase: IndoorPhase,
+        mode: IndoorMode,
+        erg: ErgState?,
+        active: Boolean = true,
+    ): WorkoutCueKind? {
+        if (!active || phase != IndoorPhase.RUNNING || mode != IndoorMode.ERG || erg == null) {
+            return null
+        }
+        if (erg.done) {
+            if (!lastDone) {
+                lastDone = true
+                lastCountdownSec = -1
+                return WorkoutCueKind.INTERVAL_CHANGE
+            }
+            return null
+        }
+        lastDone = false
+        if (erg.stepIndex != lastStepIndex) {
+            lastStepIndex = erg.stepIndex
+            val rem = erg.stepRemainingS
+            lastCountdownSec = if (rem in 1..3) rem else -1
+            return WorkoutCueKind.INTERVAL_CHANGE
+        }
+        val rem = erg.stepRemainingS
+        if (rem in 1..3 && rem != lastCountdownSec) {
+            lastCountdownSec = rem
+            return WorkoutCueKind.COUNTDOWN_TICK
+        }
+        return null
+    }
+}
+
 /**
  * Pure JVM-testable procedural cycling audio synthesizer.
  *
@@ -55,6 +114,10 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
     private val freehubMaxSamples: Int = (0.004 * safeSampleRate).toInt().coerceAtLeast(16)
     private val chimeNote2StartSample: Int = (0.11 * safeSampleRate).toInt()
     private val chimeTotalSamples: Int = (0.46 * safeSampleRate).toInt()
+    private val countdownTotalSamples: Int = (0.095 * safeSampleRate).toInt().coerceAtLeast(32)
+    private val arpeggioNote2StartSample: Int = (0.085 * safeSampleRate).toInt()
+    private val arpeggioNote3StartSample: Int = (0.170 * safeSampleRate).toInt()
+    private val arpeggioTotalSamples: Int = (0.480 * safeSampleRate).toInt().coerceAtLeast(64)
 
     // Deterministic Xorshift64* state.
     private var rngState: Long = 0x123456789ABCDEF0L
@@ -106,9 +169,24 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
     private var chimeActive: Boolean = false
     private var chimeSampleIndex: Int = 0
 
+    // Workout cue state (880 Hz countdown tick vs 3-note interval arpeggio).
+    private val cueRequested = AtomicInteger(CUE_NONE)
+    private var cueActive: Boolean = false
+    private var cueIsCountdown: Boolean = true
+    private var cueSampleIndex: Int = 0
+
     /** Schedules a subtle two-note rising harmonic chime (~523 Hz -> 659 Hz, 0.35s decay). */
     fun triggerArchChime() {
         chimeRequested.set(true)
+    }
+
+    /**
+     * Schedules a procedural workout cue:
+     * - [isCountdown] = `true`: crisp 880 Hz beep for 3-2-1 s countdown ticks.
+     * - [isCountdown] = `false`: uplifting 3-note major arpeggio (523 -> 659 -> 784 Hz) for interval start/change.
+     */
+    fun triggerWorkoutCue(isCountdown: Boolean) {
+        cueRequested.set(if (isCountdown) CUE_COUNTDOWN else CUE_ARPEGGIO)
     }
 
     /**
@@ -123,6 +201,12 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
         if (chimeRequested.compareAndSet(true, false)) {
             chimeActive = true
             chimeSampleIndex = 0
+        }
+        val cueReq = cueRequested.getAndSet(CUE_NONE)
+        if (cueReq != CUE_NONE) {
+            cueActive = true
+            cueIsCountdown = (cueReq == CUE_COUNTDOWN)
+            cueSampleIndex = 0
         }
 
         val safeGain = if (masterGain.isFinite() && masterGain > 0f) masterGain.toDouble() else 0.0
@@ -258,7 +342,10 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
             // 4. Rising two-note harmonic KOM/Sprint arch chime (~523 Hz -> 659 Hz).
             val chimeSample = nextChimeSample()
 
-            val combined = (tireMix + freehubSample + windSample + chimeSample) * safeGain * resumeEnvelope
+            // 5. Procedural workout countdown tick (880 Hz) or interval-change 3-note arpeggio.
+            val cueSample = nextWorkoutCueSample()
+
+            val combined = (tireMix + freehubSample + windSample + chimeSample + cueSample) * safeGain * resumeEnvelope
             if (!combined.isFinite()) {
                 resetFilterStates()
                 out[i] = 0
@@ -296,6 +383,13 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
                     chimeActive = false
                 }
             }
+            if (cueActive) {
+                cueSampleIndex++
+                val total = if (cueIsCountdown) countdownTotalSamples else arpeggioTotalSamples
+                if (cueSampleIndex >= total) {
+                    cueActive = false
+                }
+            }
             if (freehubEnv < 1e-4) {
                 wasCoasting = false
             }
@@ -330,6 +424,57 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
         val tailRemaining = (chimeTotalSamples - idx).toDouble() / safeSampleRate
         val endTaper = (tailRemaining / 0.030).coerceIn(0.0, 1.0)
         return 0.30 * endTaper * (env1 * tone1 + note2)
+    }
+
+    private fun nextWorkoutCueSample(): Double {
+        if (!cueActive) return 0.0
+        val idx = cueSampleIndex++
+        if (cueIsCountdown) {
+            if (idx >= countdownTotalSamples) {
+                cueActive = false
+                return 0.0
+            }
+            val t = idx.toDouble() / safeSampleRate
+            val att = (t / 0.003).coerceIn(0.0, 1.0)
+            val tailRemaining = (countdownTotalSamples - idx).toDouble() / safeSampleRate
+            val endTaper = (tailRemaining / 0.015).coerceIn(0.0, 1.0)
+            val env = att * exp(-t / 0.035) * endTaper
+            val w = TWO_PI * 880.0 * t
+            val tone = 0.85 * sin(w) + 0.15 * sin(2.0 * w)
+            return 0.36 * env * tone
+        }
+
+        if (idx >= arpeggioTotalSamples) {
+            cueActive = false
+            return 0.0
+        }
+        val t1 = idx.toDouble() / safeSampleRate
+        val att1 = (t1 / 0.005).coerceIn(0.0, 1.0)
+        val env1 = att1 * exp(-t1 / 0.090)
+        val w1 = TWO_PI * 523.25 * t1
+        val note1 = env1 * (0.78 * sin(w1) + 0.17 * sin(2.0 * w1) + 0.05 * sin(3.0 * w1))
+
+        var note2 = 0.0
+        if (idx >= arpeggioNote2StartSample) {
+            val t2 = (idx - arpeggioNote2StartSample).toDouble() / safeSampleRate
+            val att2 = (t2 / 0.005).coerceIn(0.0, 1.0)
+            val env2 = att2 * exp(-t2 / 0.095)
+            val w2 = TWO_PI * 659.25 * t2
+            note2 = env2 * (0.78 * sin(w2) + 0.17 * sin(2.0 * w2) + 0.05 * sin(3.0 * w2))
+        }
+
+        var note3 = 0.0
+        if (idx >= arpeggioNote3StartSample) {
+            val t3 = (idx - arpeggioNote3StartSample).toDouble() / safeSampleRate
+            val att3 = (t3 / 0.005).coerceIn(0.0, 1.0)
+            val env3 = att3 * exp(-t3 / 0.135)
+            val w3 = TWO_PI * 783.99 * t3
+            note3 = env3 * (0.78 * sin(w3) + 0.17 * sin(2.0 * w3) + 0.05 * sin(3.0 * w3))
+        }
+
+        val tailRemaining = (arpeggioTotalSamples - idx).toDouble() / safeSampleRate
+        val endTaper = (tailRemaining / 0.030).coerceIn(0.0, 1.0)
+        return 0.30 * endTaper * (note1 + note2 + note3)
     }
 
     private fun updateGravelBandpass(fc: Double) {
@@ -378,6 +523,9 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
         const val DEFAULT_SAMPLE_RATE: Int = 22050
         private const val TWO_PI: Double = 2.0 * PI
         private const val GRAVEL_Q: Double = 1.35
+        private const val CUE_NONE: Int = 0
+        private const val CUE_COUNTDOWN: Int = 1
+        private const val CUE_ARPEGGIO: Int = 2
     }
 }
 
@@ -390,10 +538,10 @@ internal class CyclingAudioSynth(private val sampleRate: Int = DEFAULT_SAMPLE_RA
  */
 class IndoorSoundEngine(context: Context) {
     private val appContext = context.applicationContext ?: context
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val enabledFlag = AtomicBoolean(runCatching { prefs.getBoolean(KEY_ENABLED, true) }.getOrDefault(true))
+    private val prefs = runCatching { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+    private val enabledFlag = AtomicBoolean(runCatching { prefs?.getBoolean(KEY_ENABLED, true) ?: true }.getOrDefault(true))
 
-    private val synth = CyclingAudioSynth(SAMPLE_RATE)
+    internal val synth = CyclingAudioSynth(SAMPLE_RATE)
     private val lock = ReentrantLock()
     private val stateChanged = lock.newCondition()
 
@@ -415,7 +563,7 @@ class IndoorSoundEngine(context: Context) {
         set(value) {
             if (released.get()) return
             val prev = enabledFlag.getAndSet(value)
-            runCatching { prefs.edit().putBoolean(KEY_ENABLED, value).apply() }
+            runCatching { prefs?.edit()?.putBoolean(KEY_ENABLED, value)?.apply() }
             if (prev != value) {
                 lock.withLock {
                     if (value) {
@@ -424,6 +572,13 @@ class IndoorSoundEngine(context: Context) {
                     stateChanged.signalAll()
                 }
             }
+        }
+
+    /** Convenience inverse of [enabled] indicating whether soundscape & cues are muted. */
+    var muted: Boolean
+        get() = !enabled
+        set(value) {
+            enabled = !value
         }
 
     private val streamThread: Thread = Thread(::runAudioLoop, THREAD_NAME).apply {
@@ -439,8 +594,18 @@ class IndoorSoundEngine(context: Context) {
 
     /** Triggers the subtle two-note KOM/Sprint arch chime overlay. */
     fun triggerArchChime() {
-        if (released.get()) return
+        if (released.get() || !enabledFlag.get() || paused) return
         synth.triggerArchChime()
+    }
+
+    /**
+     * Triggers a procedural workout audio cue unless muted or paused:
+     * - [isCountdown] = `true`: crisp 880 Hz countdown tick (3-2-1 s remaining).
+     * - [isCountdown] = `false`: uplifting 3-note arpeggio for interval start/change.
+     */
+    fun triggerWorkoutCue(isCountdown: Boolean) {
+        if (released.get() || !enabledFlag.get() || paused) return
+        synth.triggerWorkoutCue(isCountdown)
     }
 
     /** Enables or disables soundscape playback and persists the choice locally. */
