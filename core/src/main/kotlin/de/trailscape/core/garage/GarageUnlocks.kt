@@ -44,7 +44,13 @@ object GarageUnlocks {
     const val BADGE_FASTER_UP = "faster_up"
 
     fun pattern(p: JerseyPattern): GarageRequirement = when (p) {
-        JerseyPattern.SOLID, JerseyPattern.BAND -> GarageRequirement.Free
+        JerseyPattern.SOLID,
+        JerseyPattern.BAND,
+        JerseyPattern.PRO_STRIPE,
+        JerseyPattern.DIAGONAL_BLOCK,
+        JerseyPattern.TERRA_CAMO,
+        JerseyPattern.HI_VIS_REFLEX,
+        -> GarageRequirement.Free
         JerseyPattern.SPLIT -> GarageRequirement.Level(2)
         JerseyPattern.STRIPES -> GarageRequirement.Level(5)
         JerseyPattern.FADE -> GarageRequirement.Badge(BADGE_FASTER_UP, 26)

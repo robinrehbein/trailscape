@@ -47,6 +47,14 @@ var ghost_actor: Dictionary = {}
 var pacer_actor: Dictionary = {}
 var pack_actors: Array = []
 var pending_avatar_colors: Dictionary = {}
+var pending_avatar_payload: Dictionary = {}
+var gear_attachments_root: Node3D = null
+var gear_nodes: Dictionary = {}
+var gear_helmet_mat: StandardMaterial3D = null
+var gear_bottle_cap_mat: StandardMaterial3D = null
+var gear_bag_trim_mat: StandardMaterial3D = null
+var gear_radar_led_mat: StandardMaterial3D = null
+var gear_radar_active: bool = false
 
 var cockpit_root: Node3D = null
 var cockpit_label: Label3D = null
@@ -95,6 +103,7 @@ var water_shader: Shader = null
 var building_shader: Shader = null
 var grass_shader: Shader = null
 var ghost_shader: Shader = null
+var gear_livery_shader: Shader = null
 var grass_tuft_mesh: ArrayMesh = null
 var grass_material: ShaderMaterial = null
 var vegetation_quality: int = 0 # 0 = STANDARD (disabled), 1 = HIGH (~60%), 2 = ULTRA (100%)
@@ -153,12 +162,14 @@ func _ready() -> void:
 	_load_building_shader()
 	grass_shader = load("res://shaders/grass_wind.gdshader") as Shader
 	ghost_shader = load("res://shaders/ghost_hologram.gdshader") as Shader
+	gear_livery_shader = load("res://shaders/gear_livery.gdshader") as Shader
 	_load_terrain_assets()
 	_load_tree_library()
 	_build_grass_tuft_mesh()
 
 	# Load real 3D cyclist & bike models
 	player_actor = _setup_rider_actor(player_rig, "res://indoor/models/rider.glb", false, {})
+	_build_player_gear_attachments(player_actor)
 	_setup_bike_lights(player_rig)
 	_build_cockpit(player_rig)
 
@@ -225,14 +236,16 @@ func _ready() -> void:
 		_attach_taillight_lens(rig)
 		pack_actors.append(actor)
 
-	if not pending_avatar_colors.is_empty():
+	if not pending_avatar_payload.is_empty():
+		_apply_avatar_appearance(player_actor, pending_avatar_payload)
+	elif not pending_avatar_colors.is_empty():
 		_apply_avatar_colors(player_actor, pending_avatar_colors)
 
 	_setup_birds()
 	_setup_particles()
 	_setup_streetlights()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null and ghost_shader != null, " terrainTex=", terrain_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null and ghost_shader != null and gear_livery_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -240,6 +253,9 @@ func _process(delta: float) -> void:
 	anim_time += delta
 	frame_count += 1
 	_poll_commands()
+	if gear_radar_active and gear_radar_led_mat != null:
+		var radar_pulse := 0.5 + 0.5 * sin(anim_time * 4.4)
+		gear_radar_led_mat.emission_energy_multiplier = 1.6 + radar_pulse * 2.8
 	if garage_mode:
 		_update_garage_mode(delta)
 	else:
@@ -281,12 +297,13 @@ func _poll_commands() -> void:
 				else:
 					_exit_garage_mode()
 			"AVATAR":
+				pending_avatar_payload = parsed
 				var cols = parsed.get("colors", {})
 				if typeof(cols) == TYPE_DICTIONARY:
 					pending_avatar_colors = cols
-					_apply_avatar_colors(player_actor, cols)
-					if tron_enabled and not garage_mode:
-						_apply_tron_visual(true)
+				_apply_avatar_appearance(player_actor, parsed)
+				if tron_enabled and not garage_mode:
+					_apply_tron_visual(true)
 			"CAMERA":
 				camera_mode = str(parsed.get("mode", "CHASE"))
 				cam_snapped = true
@@ -1065,6 +1082,7 @@ func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit
 		"wheel_f": null,
 		"wheel_r": null,
 		"mats": {},
+		"surface_slots": [],
 		"crank": 0.0,
 		"wheel": 0.0,
 	}
@@ -1079,8 +1097,10 @@ func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit
 				actor["is_glb"] = true
 				actor["model"] = model
 				var mats: Dictionary = {}
-				_prepare_rider_materials(model, mats, translucent)
+				var surface_slots: Array = []
+				_prepare_rider_materials(model, mats, surface_slots, translucent)
 				actor["mats"] = mats
+				actor["surface_slots"] = surface_slots
 				actor["anim"] = _find_animation_player(model)
 				actor["wheel_f"] = _find_node_by_name(model, "x_wheel_front")
 				actor["wheel_r"] = _find_node_by_name(model, "x_wheel_rear")
@@ -1121,7 +1141,7 @@ func _make_ghost_hologram_material() -> Material:
 	sm.emission_energy_multiplier = 0.72
 	return sm
 
-func _prepare_rider_materials(node: Node, mats: Dictionary, translucent: bool) -> void:
+func _prepare_rider_materials(node: Node, mats: Dictionary, surface_slots: Array, translucent: bool) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if translucent else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1156,12 +1176,19 @@ func _prepare_rider_materials(node: Node, mats: Dictionary, translucent: bool) -
 							_:
 								sm.roughness = 0.78
 						override_mat = sm
+						surface_slots.append({
+							"mesh": mi,
+							"surface": s,
+							"zone": mname,
+							"std": sm,
+							"sh": null,
+						})
 					mi.set_surface_override_material(s, override_mat)
 					if not mats.has(mname):
 						mats[mname] = []
 					mats[mname].append(override_mat)
 	for c in node.get_children():
-		_prepare_rider_materials(c, mats, translucent)
+		_prepare_rider_materials(c, mats, surface_slots, translucent)
 
 func _apply_avatar_colors(actor: Dictionary, colors: Dictionary) -> void:
 	var mats: Dictionary = actor.get("mats", {})
@@ -1176,6 +1203,578 @@ func _apply_avatar_colors(actor: Dictionary, colors: Dictionary) -> void:
 			for m in mats[mname]:
 				if m is StandardMaterial3D:
 					(m as StandardMaterial3D).albedo_color = col
+
+func _parse_color_array(cols: Dictionary, key: String, fallback: Color) -> Color:
+	var arr = cols.get(key, null)
+	if typeof(arr) == TYPE_ARRAY and arr.size() >= 3:
+		return Color(float(arr[0]), float(arr[1]), float(arr[2]), 1.0)
+	return fallback
+
+func _parse_hex_color(hex_val: Variant, fallback: Color) -> Color:
+	if typeof(hex_val) == TYPE_STRING:
+		var s := str(hex_val).strip_edges()
+		if s.is_valid_html_color():
+			return Color.html(s)
+	return fallback
+
+func _ensure_slot_shader_mat(slot: Dictionary) -> ShaderMaterial:
+	var existing = slot.get("sh", null)
+	if existing is ShaderMaterial:
+		return existing as ShaderMaterial
+	if gear_livery_shader == null:
+		return null
+	var sh := ShaderMaterial.new()
+	sh.shader = gear_livery_shader
+	slot["sh"] = sh
+	return sh
+
+func _apply_livery_to_slot(
+	slot: Dictionary,
+	use_shader: bool,
+	base_col: Color,
+	accent_col: Color,
+	tertiary_col: Color,
+	pattern_type: int,
+	rough_val: float,
+	metal_val: float,
+	clearcoat_val: float,
+	pattern_scale: float,
+) -> void:
+	var mi: MeshInstance3D = slot.get("mesh") as MeshInstance3D
+	if mi == null or not is_instance_valid(mi):
+		return
+	var s_idx := int(slot.get("surface", 0))
+	var std_mat: StandardMaterial3D = slot.get("std") as StandardMaterial3D
+	if use_shader and gear_livery_shader != null:
+		var sh := _ensure_slot_shader_mat(slot)
+		if sh != null:
+			sh.set_shader_parameter("base_color", base_col)
+			sh.set_shader_parameter("accent_color", accent_col)
+			sh.set_shader_parameter("tertiary_color", tertiary_col)
+			sh.set_shader_parameter("pattern_type", pattern_type)
+			sh.set_shader_parameter("roughness_val", rough_val)
+			sh.set_shader_parameter("metallic_val", metal_val)
+			sh.set_shader_parameter("clearcoat_val", clearcoat_val)
+			sh.set_shader_parameter("pattern_scale", pattern_scale)
+			sh.set_shader_parameter("tron_glow", 0.0)
+			mi.set_surface_override_material(s_idx, sh)
+			return
+	if std_mat != null:
+		mi.set_surface_override_material(s_idx, std_mat)
+
+func _apply_avatar_appearance(actor: Dictionary, payload: Dictionary) -> void:
+	var cols: Dictionary = {}
+	var raw_cols = payload.get("colors", {})
+	if typeof(raw_cols) == TYPE_DICTIONARY:
+		cols = raw_cols
+		_apply_avatar_colors(actor, cols)
+
+	var frame_base := _parse_color_array(cols, "x_mat_frame", Color(0.12, 0.38, 0.45))
+	var frame_accent_default := _parse_color_array(cols, "x_mat_frame_accent", Color(0.95, 0.93, 0.91))
+	var frame_accent := _parse_hex_color(payload.get("frameAccentHex", ""), frame_accent_default)
+	var frame_tertiary := _parse_hex_color(payload.get("frameTertiaryHex", ""), Color(0.70, 0.34, 0.22))
+	var frame_pattern_str := str(payload.get("framePattern", "solid"))
+	var frame_pattern_type := int(payload.get("framePatternType", _frame_pattern_to_type(frame_pattern_str)))
+
+	var jersey_base := _parse_color_array(cols, "x_mat_jersey_low", Color(0.85, 0.26, 0.17))
+	var jersey_accent_default := _parse_color_array(cols, "x_mat_jersey_band", Color(0.95, 0.93, 0.91))
+	var jersey_accent := _parse_hex_color(payload.get("jerseyAccentHex", ""), jersey_accent_default)
+	var jersey_tertiary := _parse_hex_color(payload.get("jerseyTertiaryHex", ""), Color(0.70, 0.34, 0.22))
+	var jersey_pattern_str := str(payload.get("jerseyPattern", "band"))
+	var jersey_pattern_type := int(payload.get("jerseyPatternType", _jersey_pattern_to_type(jersey_pattern_str)))
+
+	var helmet_col := _parse_color_array(cols, "x_mat_helmet", Color(0.94, 0.93, 0.91))
+	if gear_helmet_mat != null:
+		gear_helmet_mat.albedo_color = helmet_col.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
+	if gear_bottle_cap_mat != null:
+		gear_bottle_cap_mat.albedo_color = frame_accent.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
+	if gear_bag_trim_mat != null:
+		gear_bag_trim_mat.albedo_color = frame_accent.clamp(Color.BLACK, Color(0.92, 0.92, 0.92))
+
+	var slots: Array = actor.get("surface_slots", [])
+	for item in slots:
+		var slot: Dictionary = item
+		var zone: String = str(slot.get("zone", ""))
+		match zone:
+			"x_mat_frame":
+				var use_f := (frame_pattern_type > 0)
+				var f_rough := 0.34 if frame_pattern_type == 1 else (0.30 if frame_pattern_type == 4 else 0.26)
+				var f_metal := 0.16 if frame_pattern_type == 1 else (0.24 if frame_pattern_type == 4 else 0.38)
+				_apply_livery_to_slot(slot, use_f, frame_base, frame_accent, frame_tertiary, frame_pattern_type, f_rough, f_metal, 0.62, 5.8)
+			"x_mat_frame_accent":
+				var use_fa := (frame_pattern_type == 3)
+				_apply_livery_to_slot(slot, use_fa, frame_base, frame_accent, frame_tertiary, frame_pattern_type, 0.26, 0.38, 0.62, 5.8)
+			"x_mat_jersey_low", "x_mat_jersey_mid", "x_mat_jersey_band", "x_mat_jersey_up", "x_mat_jersey_yoke", "x_mat_jersey_side":
+				var use_j := (jersey_pattern_type > 0)
+				_apply_livery_to_slot(slot, use_j, jersey_base, jersey_accent, jersey_tertiary, jersey_pattern_type, 0.78, 0.0, 0.0, 7.2)
+
+	_apply_gear_attachments(payload)
+
+func _frame_pattern_to_type(p: String) -> int:
+	match p:
+		"terra_camo":
+			return 1
+		"racing_stripes":
+			return 2
+		"two_tone_fade":
+			return 3
+		"carbon_weave":
+			return 4
+		_:
+			return 0
+
+func _jersey_pattern_to_type(p: String) -> int:
+	match p:
+		"terra_camo":
+			return 1
+		"pro_stripe":
+			return 2
+		"diagonal_block":
+			return 5
+		"hi_vis_reflex":
+			return 6
+		_:
+			return 0
+
+func _build_player_gear_attachments(actor: Dictionary) -> void:
+	if gear_attachments_root != null and is_instance_valid(gear_attachments_root):
+		return
+	var model_node: Node3D = actor.get("model", actor.get("root", player_rig)) as Node3D
+	if model_node == null:
+		return
+
+	gear_attachments_root = Node3D.new()
+	gear_attachments_root.name = "gear_attachments_root"
+	model_node.add_child(gear_attachments_root)
+	gear_nodes.clear()
+
+	# Shared materials for procedural 3D gear
+	gear_helmet_mat = StandardMaterial3D.new()
+	gear_helmet_mat.albedo_color = Color(0.90, 0.89, 0.87)
+	gear_helmet_mat.roughness = 0.26
+	gear_helmet_mat.clearcoat_enabled = true
+	gear_helmet_mat.clearcoat = 0.55
+
+	var mat_ripstop := StandardMaterial3D.new()
+	mat_ripstop.albedo_color = Color(0.13, 0.14, 0.16)
+	mat_ripstop.roughness = 0.86
+
+	gear_bag_trim_mat = StandardMaterial3D.new()
+	gear_bag_trim_mat.albedo_color = Color(0.37, 0.82, 0.77)
+	gear_bag_trim_mat.roughness = 0.62
+
+	var mat_carbon := StandardMaterial3D.new()
+	mat_carbon.albedo_color = Color(0.11, 0.12, 0.14)
+	mat_carbon.roughness = 0.28
+	mat_carbon.metallic = 0.24
+	mat_carbon.clearcoat_enabled = true
+	mat_carbon.clearcoat = 0.45
+
+	var mat_tanwall := StandardMaterial3D.new()
+	mat_tanwall.albedo_color = Color(0.70, 0.55, 0.36)
+	mat_tanwall.roughness = 0.88
+
+	var mat_rubber := StandardMaterial3D.new()
+	mat_rubber.albedo_color = Color(0.11, 0.115, 0.125)
+	mat_rubber.roughness = 0.88
+
+	var mat_fender := StandardMaterial3D.new()
+	mat_fender.albedo_color = Color(0.14, 0.15, 0.17)
+	mat_fender.roughness = 0.42
+	mat_fender.metallic = 0.18
+
+	var mat_bottle := StandardMaterial3D.new()
+	mat_bottle.albedo_color = Color(0.84, 0.87, 0.89)
+	mat_bottle.roughness = 0.38
+
+	gear_bottle_cap_mat = StandardMaterial3D.new()
+	gear_bottle_cap_mat.albedo_color = Color(0.37, 0.82, 0.77)
+	gear_bottle_cap_mat.roughness = 0.36
+
+	gear_radar_led_mat = StandardMaterial3D.new()
+	gear_radar_led_mat.albedo_color = Color(0.92, 0.12, 0.10)
+	gear_radar_led_mat.emission_enabled = true
+	gear_radar_led_mat.emission = Color(1.0, 0.14, 0.10)
+	gear_radar_led_mat.emission_energy_multiplier = 2.4
+
+	# 1. Helmet attachments (parented to x_body head frame so they sway with rider)
+	var body_node := _find_node_by_name(model_node, "x_body")
+	var helmet_parent: Node3D = body_node if body_node != null else gear_attachments_root
+	var head_anchor := Node3D.new()
+	head_anchor.name = "helmet_attachments"
+	if body_node != null:
+		head_anchor.position = Vector3(0.0, 0.612, 0.542)
+	else:
+		head_anchor.position = Vector3(0.0, 1.592, 0.232)
+	head_anchor.rotation = Vector3(deg_to_rad(14.0), 0.0, 0.0)
+	helmet_parent.add_child(head_anchor)
+
+	var aero_tail := Node3D.new()
+	aero_tail.visible = false
+	var tail_mesh := MeshInstance3D.new()
+	var tail_cap := CapsuleMesh.new()
+	tail_cap.radius = 0.055
+	tail_cap.height = 0.16
+	tail_mesh.mesh = tail_cap
+	tail_mesh.material_override = gear_helmet_mat
+	tail_mesh.position = Vector3(0.0, 0.048, -0.135)
+	tail_mesh.rotation_degrees = Vector3(82.0, 0.0, 0.0)
+	tail_mesh.scale = Vector3(1.18, 1.0, 0.74)
+	aero_tail.add_child(tail_mesh)
+	var tail_fin := MeshInstance3D.new()
+	var fin_box := BoxMesh.new()
+	fin_box.size = Vector3(0.016, 0.042, 0.105)
+	tail_fin.mesh = fin_box
+	tail_fin.material_override = mat_carbon
+	tail_fin.position = Vector3(0.0, 0.068, -0.145)
+	tail_fin.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
+	aero_tail.add_child(tail_fin)
+	head_anchor.add_child(aero_tail)
+	gear_nodes["helmet_aero_tail"] = aero_tail
+
+	var trail_visor := Node3D.new()
+	trail_visor.visible = false
+	var peak := MeshInstance3D.new()
+	var peak_cyl := CylinderMesh.new()
+	peak_cyl.top_radius = 0.095
+	peak_cyl.bottom_radius = 0.108
+	peak_cyl.height = 0.012
+	peak.mesh = peak_cyl
+	peak.material_override = gear_helmet_mat
+	peak.position = Vector3(0.0, 0.036, 0.125)
+	peak.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	peak.scale = Vector3(1.0, 1.0, 0.72)
+	trail_visor.add_child(peak)
+	var peak_rim := MeshInstance3D.new()
+	var rim_box := BoxMesh.new()
+	rim_box.size = Vector3(0.145, 0.008, 0.022)
+	peak_rim.mesh = rim_box
+	peak_rim.material_override = mat_carbon
+	peak_rim.position = Vector3(0.0, 0.029, 0.184)
+	peak_rim.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	trail_visor.add_child(peak_rim)
+	head_anchor.add_child(trail_visor)
+	gear_nodes["helmet_trail_visor"] = trail_visor
+
+	# 2. Wheel style overlays (attached directly inside wheel_f & wheel_r so they spin cleanly)
+	var wheel_road_nodes: Array = []
+	var wheel_aero_nodes: Array = []
+	var wheel_tan_nodes: Array = []
+	var wheel_knobby_nodes: Array = []
+	for w_node in [actor.get("wheel_f", null), actor.get("wheel_r", null)]:
+		if not (w_node is Node3D):
+			continue
+		var wn := w_node as Node3D
+
+		var road_sw := _make_wheel_torus_node(0.310, 0.334, 1.78, mat_rubber)
+		road_sw.visible = false
+		wn.add_child(road_sw)
+		wheel_road_nodes.append(road_sw)
+
+		var aero_group := Node3D.new()
+		aero_group.visible = false
+		aero_group.add_child(_make_wheel_torus_node(0.310, 0.334, 1.78, mat_rubber))
+		aero_group.add_child(_make_wheel_torus_node(0.252, 0.312, 0.46, mat_carbon))
+		wn.add_child(aero_group)
+		wheel_aero_nodes.append(aero_group)
+
+		var tan_sw := _make_wheel_torus_node(0.310, 0.333, 1.82, mat_tanwall)
+		tan_sw.visible = false
+		wn.add_child(tan_sw)
+		wheel_tan_nodes.append(tan_sw)
+
+		var knobby_group := Node3D.new()
+		knobby_group.visible = false
+		knobby_group.add_child(_make_wheel_torus_node(0.308, 0.346, 1.32, mat_rubber))
+		var knob_mesh := BoxMesh.new()
+		knob_mesh.size = Vector3(0.044, 0.011, 0.025)
+		for k in range(24):
+			var ang := TAU * float(k) / 24.0
+			var lug := MeshInstance3D.new()
+			lug.mesh = knob_mesh
+			lug.material_override = mat_rubber
+			lug.position = Vector3(0.0, 0.349 * cos(ang), 0.349 * sin(ang))
+			lug.rotation.x = ang
+			knobby_group.add_child(lug)
+		wn.add_child(knobby_group)
+		wheel_knobby_nodes.append(knobby_group)
+
+	gear_nodes["wheel_road"] = wheel_road_nodes
+	gear_nodes["wheel_aero"] = wheel_aero_nodes
+	gear_nodes["wheel_tanwall"] = wheel_tan_nodes
+	gear_nodes["wheel_knobby"] = wheel_knobby_nodes
+
+	# 3. Frame Bag (sleek ripstop pack tucked cleanly inside main triangle under top tube)
+	var frame_bag := Node3D.new()
+	frame_bag.visible = false
+	var bag_main := MeshInstance3D.new()
+	var bm_box := BoxMesh.new()
+	bm_box.size = Vector3(0.052, 0.095, 0.435)
+	bag_main.mesh = bm_box
+	bag_main.material_override = mat_ripstop
+	bag_main.position = Vector3(0.0, 0.720, 0.055)
+	bag_main.rotation_degrees = Vector3(-9.8, 0.0, 0.0)
+	frame_bag.add_child(bag_main)
+	var bag_front := MeshInstance3D.new()
+	var bf_box := BoxMesh.new()
+	bf_box.size = Vector3(0.050, 0.135, 0.185)
+	bag_front.mesh = bf_box
+	bag_front.material_override = mat_ripstop
+	bag_front.position = Vector3(0.0, 0.704, 0.175)
+	bag_front.rotation_degrees = Vector3(-9.8, 0.0, 0.0)
+	frame_bag.add_child(bag_front)
+	var bag_zip := MeshInstance3D.new()
+	var bz_box := BoxMesh.new()
+	bz_box.size = Vector3(0.055, 0.008, 0.405)
+	bag_zip.mesh = bz_box
+	bag_zip.material_override = gear_bag_trim_mat
+	bag_zip.position = Vector3(0.0, 0.738, 0.055)
+	bag_zip.rotation_degrees = Vector3(-9.8, 0.0, 0.0)
+	frame_bag.add_child(bag_zip)
+	for strap_z in [-0.12, 0.06, 0.22]:
+		var strap := MeshInstance3D.new()
+		var sm_box := BoxMesh.new()
+		sm_box.size = Vector3(0.058, 0.044, 0.018)
+		strap.mesh = sm_box
+		strap.material_override = mat_carbon
+		strap.position = Vector3(0.0, 0.768 + strap_z * 0.17, strap_z)
+		frame_bag.add_child(strap)
+	gear_attachments_root.add_child(frame_bag)
+	gear_nodes["frame_bag"] = frame_bag
+
+	# 4. Saddle Bag (compact pack tucked behind saddle rails)
+	var saddle_bag := Node3D.new()
+	saddle_bag.visible = false
+	var sb_body := MeshInstance3D.new()
+	var sb_box := BoxMesh.new()
+	sb_box.size = Vector3(0.076, 0.068, 0.132)
+	sb_body.mesh = sb_box
+	sb_body.material_override = mat_ripstop
+	sb_body.position = Vector3(0.0, 0.908, -0.390)
+	sb_body.rotation_degrees = Vector3(-16.0, 0.0, 0.0)
+	saddle_bag.add_child(sb_body)
+	var sb_strap := MeshInstance3D.new()
+	var sb_st := BoxMesh.new()
+	sb_st.size = Vector3(0.080, 0.018, 0.022)
+	sb_strap.mesh = sb_st
+	sb_strap.material_override = gear_bag_trim_mat
+	sb_strap.position = Vector3(0.0, 0.908, -0.452)
+	saddle_bag.add_child(sb_strap)
+	gear_attachments_root.add_child(saddle_bag)
+	gear_nodes["saddle_bag"] = saddle_bag
+
+	# 5. Dual Bottles (seat-tube bottle & cage + matching accent cap on down-tube bottle)
+	var dual_bottles := Node3D.new()
+	dual_bottles.visible = false
+	var seat_dir := Vector3(0.0, sin(deg_to_rad(73.5)), -cos(deg_to_rad(73.5)))
+	var seat_inward := Vector3(0.0, cos(deg_to_rad(73.5)), sin(deg_to_rad(73.5)))
+	var seat_bottle_pos := Vector3(0.0, 0.28, -0.091) + seat_dir * 0.235 + seat_inward * 0.064
+	var sb_holder := Node3D.new()
+	sb_holder.position = seat_bottle_pos
+	sb_holder.rotation_degrees = Vector3(-16.5, 0.0, 0.0)
+	var bot_cyl := MeshInstance3D.new()
+	var bc_mesh := CylinderMesh.new()
+	bc_mesh.top_radius = 0.0355
+	bc_mesh.bottom_radius = 0.0345
+	bc_mesh.height = 0.150
+	bot_cyl.mesh = bc_mesh
+	bot_cyl.material_override = mat_bottle
+	sb_holder.add_child(bot_cyl)
+	var bot_cap := MeshInstance3D.new()
+	var bcap_mesh := CylinderMesh.new()
+	bcap_mesh.top_radius = 0.022
+	bcap_mesh.bottom_radius = 0.031
+	bcap_mesh.height = 0.036
+	bot_cap.mesh = bcap_mesh
+	bot_cap.material_override = gear_bottle_cap_mat
+	bot_cap.position = Vector3(0.0, 0.090, 0.0)
+	sb_holder.add_child(bot_cap)
+	var cage_back := MeshInstance3D.new()
+	var cb_mesh := BoxMesh.new()
+	cb_mesh.size = Vector3(0.018, 0.130, 0.010)
+	cage_back.mesh = cb_mesh
+	cage_back.material_override = mat_carbon
+	cage_back.position = Vector3(0.0, -0.010, -0.038)
+	sb_holder.add_child(cage_back)
+	dual_bottles.add_child(sb_holder)
+	# Matching accent cap on existing down-tube bottle
+	var dt_dir := (Vector3(0.0, 0.748, 0.334) - Vector3(0.0, 0.28, -0.091)).normalized()
+	var dt_in := Vector3(0.0, dt_dir.z, -dt_dir.y).normalized()
+	var dt_cap := MeshInstance3D.new()
+	dt_cap.mesh = bcap_mesh
+	dt_cap.material_override = gear_bottle_cap_mat
+	dt_cap.position = Vector3(0.0, 0.28, -0.091) + dt_dir * 0.345 + dt_in * 0.071
+	dt_cap.rotation_degrees = Vector3(42.0, 0.0, 0.0)
+	dual_bottles.add_child(dt_cap)
+	gear_attachments_root.add_child(dual_bottles)
+	gear_nodes["dual_bottles"] = dual_bottles
+
+	# 6. Aero Bars (twin forward extensions + forearm arm-rest pads on handlebar)
+	var aero_bars := Node3D.new()
+	aero_bars.visible = false
+	for side in [-1.0, 1.0]:
+		var pad := MeshInstance3D.new()
+		var pad_box := BoxMesh.new()
+		pad_box.size = Vector3(0.068, 0.022, 0.088)
+		pad.mesh = pad_box
+		pad.material_override = mat_ripstop
+		pad.position = Vector3(side * 0.090, 0.935, 0.398)
+		aero_bars.add_child(pad)
+
+		var ext := MeshInstance3D.new()
+		var ext_cyl := CylinderMesh.new()
+		ext_cyl.top_radius = 0.011
+		ext_cyl.bottom_radius = 0.011
+		ext_cyl.height = 0.26
+		ext.mesh = ext_cyl
+		ext.material_override = mat_carbon
+		ext.position = Vector3(side * 0.084, 0.955, 0.520)
+		ext.rotation_degrees = Vector3(76.0, 0.0, 0.0)
+		aero_bars.add_child(ext)
+
+		var tip := MeshInstance3D.new()
+		var tip_cyl := CylinderMesh.new()
+		tip_cyl.top_radius = 0.011
+		tip_cyl.bottom_radius = 0.011
+		tip_cyl.height = 0.085
+		tip.mesh = tip_cyl
+		tip.material_override = mat_carbon
+		tip.position = Vector3(side * 0.084, 1.008, 0.665)
+		tip.rotation_degrees = Vector3(36.0, 0.0, 0.0)
+		aero_bars.add_child(tip)
+	gear_attachments_root.add_child(aero_bars)
+	gear_nodes["aero_bars"] = aero_bars
+
+	# 7. Rear Radar Light (seatpost unit with pulsing emissive red LED)
+	var radar := Node3D.new()
+	radar.visible = false
+	var radar_body := MeshInstance3D.new()
+	var rb_box := BoxMesh.new()
+	rb_box.size = Vector3(0.036, 0.078, 0.026)
+	radar_body.mesh = rb_box
+	radar_body.material_override = mat_carbon
+	radar_body.position = Vector3(0.0, 0.818, -0.278)
+	radar_body.rotation_degrees = Vector3(-16.5, 0.0, 0.0)
+	radar.add_child(radar_body)
+	var radar_led := MeshInstance3D.new()
+	var rl_box := BoxMesh.new()
+	rl_box.size = Vector3(0.020, 0.056, 0.008)
+	radar_led.mesh = rl_box
+	radar_led.material_override = gear_radar_led_mat
+	radar_led.position = Vector3(0.0, 0.816, -0.292)
+	radar_led.rotation_degrees = Vector3(-16.5, 0.0, 0.0)
+	radar.add_child(radar_led)
+	gear_attachments_root.add_child(radar)
+	gear_nodes["radar_light"] = radar
+
+	# 8. Mudguards (curved front & rear fenders over the 0.35014m wheels)
+	var mudguards := Node3D.new()
+	mudguards.visible = false
+	var wheel_r := 0.35014
+	var fender_r := wheel_r + 0.020
+	var fender_seg_mesh := BoxMesh.new()
+	fender_seg_mesh.size = Vector3(0.056, 0.006, 0.068)
+	_build_fender_arc(mudguards, Vector3(0.0, wheel_r, -0.51), fender_r, -8.0, 162.0, 18, 16.0, fender_seg_mesh, mat_fender, mat_carbon)
+	_build_fender_arc(mudguards, Vector3(0.0, wheel_r, 0.51), fender_r, 22.0, 148.0, 14, 28.0, fender_seg_mesh, mat_fender, mat_carbon)
+	gear_attachments_root.add_child(mudguards)
+	gear_nodes["mudguards"] = mudguards
+
+func _make_wheel_torus_node(r_in: float, r_out: float, axial_scale: float, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = r_in
+	tm.outer_radius = r_out
+	tm.rings = 40
+	tm.ring_segments = 14
+	mi.mesh = tm
+	mi.material_override = mat
+	mi.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	mi.scale = Vector3(1.0, axial_scale, 1.0)
+	return mi
+
+func _build_fender_arc(
+	parent: Node3D,
+	axle: Vector3,
+	radius: float,
+	start_deg: float,
+	end_deg: float,
+	steps: int,
+	stay_deg: float,
+	seg_mesh: BoxMesh,
+	mat_fender: Material,
+	mat_stay: Material,
+) -> void:
+	for i in range(steps):
+		var t := (float(i) + 0.5) / float(steps)
+		var deg := lerpf(start_deg, end_deg, t)
+		var rad := deg_to_rad(deg)
+		var seg := MeshInstance3D.new()
+		seg.mesh = seg_mesh
+		seg.material_override = mat_fender
+		seg.position = axle + Vector3(0.0, radius * sin(rad), -radius * cos(rad))
+		seg.rotation.x = rad - PI * 0.5
+		parent.add_child(seg)
+	# Fender stays connecting lower fender arc back to axle dropouts
+	var stay_rad := deg_to_rad(stay_deg)
+	var stay_pt := axle + Vector3(0.0, radius * sin(stay_rad), -radius * cos(stay_rad))
+	for side in [-1.0, 1.0]:
+		var p_a := axle + Vector3(side * 0.062, 0.0, 0.0)
+		var p_b := stay_pt + Vector3(side * 0.025, 0.0, 0.0)
+		var diff := p_b - p_a
+		var dist := diff.length()
+		if dist > 0.02:
+			var stay := MeshInstance3D.new()
+			var sc := CylinderMesh.new()
+			sc.top_radius = 0.0025
+			sc.bottom_radius = 0.0025
+			sc.height = dist
+			stay.mesh = sc
+			stay.material_override = mat_stay
+			stay.position = (p_a + p_b) * 0.5
+			var up_dir := diff / dist
+			var ref := Vector3.RIGHT if absf(up_dir.z) > 0.9 else Vector3.FORWARD
+			var x_axis := ref.cross(up_dir).normalized()
+			var z_axis := x_axis.cross(up_dir).normalized()
+			stay.basis = Basis(x_axis, up_dir, z_axis)
+			parent.add_child(stay)
+
+func _apply_gear_attachments(payload: Dictionary) -> void:
+	if gear_nodes.is_empty():
+		return
+
+	var h_style := str(payload.get("helmetStyle", "road"))
+	var aero_tail = gear_nodes.get("helmet_aero_tail", null)
+	if aero_tail is Node3D:
+		(aero_tail as Node3D).visible = (h_style == "aero")
+	var trail_visor = gear_nodes.get("helmet_trail_visor", null)
+	if trail_visor is Node3D:
+		(trail_visor as Node3D).visible = (h_style == "trail_visor")
+
+	var w_style := str(payload.get("wheelStyle", "road_35"))
+	for wn in gear_nodes.get("wheel_road", []):
+		if wn is Node3D:
+			(wn as Node3D).visible = (w_style == "road_35")
+	for wn in gear_nodes.get("wheel_aero", []):
+		if wn is Node3D:
+			(wn as Node3D).visible = (w_style == "aero_carbon_60")
+	for wn in gear_nodes.get("wheel_tanwall", []):
+		if wn is Node3D:
+			(wn as Node3D).visible = (w_style == "gravel_tanwall")
+	for wn in gear_nodes.get("wheel_knobby", []):
+		if wn is Node3D:
+			(wn as Node3D).visible = (w_style == "trail_knobby")
+
+	var acc_set: Dictionary = {}
+	var acc_arr = payload.get("accessories", [])
+	if typeof(acc_arr) == TYPE_ARRAY:
+		for item in acc_arr:
+			acc_set[str(item)] = true
+
+	for key in ["frame_bag", "saddle_bag", "dual_bottles", "aero_bars", "radar_light", "mudguards"]:
+		var n = gear_nodes.get(key, null)
+		if n is Node3D:
+			(n as Node3D).visible = acc_set.has(key)
+	gear_radar_active = acc_set.has("radar_light")
 
 func _animate_actor(actor: Dictionary, delta: float, speed_mps: float, cadence_rpm: float) -> void:
 	if not actor.get("is_glb", false):
@@ -1455,24 +2054,32 @@ func _find_node_by_name(node: Node, target_name: String) -> Node3D:
 	return null
 
 func _apply_tron_visual(enabled: bool) -> void:
-	var mats: Dictionary = player_actor.get("mats", {})
+	var slots: Array = player_actor.get("surface_slots", [])
 	var tron_zones := ["x_mat_frame", "x_mat_frame_accent", "x_mat_gear", "x_mat_bike"]
 	var neon := Color(0.0, 0.94, 1.0)
-	for zone in tron_zones:
-		if not mats.has(zone):
+	for item in slots:
+		var slot: Dictionary = item
+		var zone: String = str(slot.get("zone", ""))
+		if zone not in tron_zones:
 			continue
-		for sm in mats[zone]:
-			var m := sm as StandardMaterial3D
+		var sm := slot.get("std") as StandardMaterial3D
+		var sh := slot.get("sh") as ShaderMaterial
+		if sm != null:
 			if enabled:
-				m.albedo_color = neon
-				m.emission_enabled = true
-				m.emission = neon
-				m.emission_energy_multiplier = 2.8
+				sm.albedo_color = neon
+				sm.emission_enabled = true
+				sm.emission = neon
+				sm.emission_energy_multiplier = 2.8
 			else:
-				m.emission_enabled = false
-				m.emission_energy_multiplier = 0.0
-	if not enabled and not pending_avatar_colors.is_empty():
-		_apply_avatar_colors(player_actor, pending_avatar_colors)
+				sm.emission_enabled = false
+				sm.emission_energy_multiplier = 0.0
+		if sh != null:
+			sh.set_shader_parameter("tron_glow", 1.0 if enabled else 0.0)
+	if not enabled:
+		if not pending_avatar_payload.is_empty():
+			_apply_avatar_appearance(player_actor, pending_avatar_payload)
+		elif not pending_avatar_colors.is_empty():
+			_apply_avatar_colors(player_actor, pending_avatar_colors)
 
 # ==============================================================================
 # Living World: Circling Bird Flock
@@ -3348,7 +3955,9 @@ func _enter_garage_mode() -> void:
 
 	if garage_saved_tron:
 		_apply_tron_visual(false)
-	if not pending_avatar_colors.is_empty():
+	if not pending_avatar_payload.is_empty():
+		_apply_avatar_appearance(player_actor, pending_avatar_payload)
+	elif not pending_avatar_colors.is_empty():
 		_apply_avatar_colors(player_actor, pending_avatar_colors)
 
 	_apply_garage_studio_theme(garage_dark_theme)

@@ -1,15 +1,21 @@
 package de.trailscape.app.indoor.godot
 
+import de.trailscape.core.garage.BikeAccessory
+import de.trailscape.core.garage.FramePattern
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.GaragePalettes
+import de.trailscape.core.garage.HelmetStyle
 import de.trailscape.core.garage.JerseyPattern
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.garage.RiderZone
+import de.trailscape.core.garage.WheelStyle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -89,6 +95,53 @@ class GodotGarageBridgeTest {
         val garageObj = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
         assertEquals("GARAGE_MODE", garageObj["type"]?.jsonPrimitive?.content)
         assertEquals(42.0, garageObj["orbitDeg"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals("", GodotWorldBridge.pollCommandJson())
+    }
+
+    @Test
+    fun enqueueAvatarSerializesRealBikeLiveryWheelsHelmetAndAccessories() {
+        GodotWorldBridge.clear()
+        val bianchi = GarageCatalog.findBike(GarageCatalog.BIANCHI_IMPULSO_PRO_ID)!!
+        val fox = GarageCatalog.findHelmet("fox_speedframe_pro")!!
+        val kit = GarageCatalog.findJersey("gravel_terra_camo")!!
+
+        val avatar = GarageCatalog.applyJersey(
+            GarageCatalog.applyHelmet(
+                GarageCatalog.applyBike(RiderAvatar.DEFAULT, bianchi),
+                fox,
+            ),
+            kit,
+        ).copy(
+            accessories = setOf(
+                BikeAccessory.FRAME_BAG,
+                BikeAccessory.DUAL_BOTTLES,
+                BikeAccessory.RADAR_LIGHT,
+            ),
+        )
+
+        GodotWorldBridge.enqueueAvatar(avatar)
+        val obj = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("AVATAR", obj["type"]?.jsonPrimitive?.content)
+        assertEquals(RiderZone.entries.size, obj["colors"]!!.jsonObject.size)
+
+        assertEquals(GarageCatalog.BIANCHI_IMPULSO_PRO_ID, obj["bikeModelId"]?.jsonPrimitive?.content)
+        assertEquals(FramePattern.TERRA_CAMO.id, obj["framePattern"]?.jsonPrimitive?.content)
+        assertEquals(FramePattern.TERRA_CAMO.shaderPatternType, obj["framePatternType"]?.jsonPrimitive?.int)
+        assertEquals("#5FD1C5", obj["frameAccentHex"]?.jsonPrimitive?.content)
+        assertEquals("#B35737", obj["frameTertiaryHex"]?.jsonPrimitive?.content)
+
+        assertEquals("fox_speedframe_pro", obj["helmetModelId"]?.jsonPrimitive?.content)
+        assertEquals(HelmetStyle.TRAIL_VISOR.id, obj["helmetStyle"]?.jsonPrimitive?.content)
+
+        assertEquals("gravel_terra_camo", obj["jerseyModelId"]?.jsonPrimitive?.content)
+        assertEquals(JerseyPattern.TERRA_CAMO.id, obj["jerseyPattern"]?.jsonPrimitive?.content)
+        assertEquals(JerseyPattern.TERRA_CAMO.shaderPatternType, obj["jerseyPatternType"]?.jsonPrimitive?.int)
+        assertEquals("#5FD1C5", obj["jerseyAccentHex"]?.jsonPrimitive?.content)
+        assertEquals("#B35737", obj["jerseyTertiaryHex"]?.jsonPrimitive?.content)
+
+        assertEquals(WheelStyle.GRAVEL_TANWALL.id, obj["wheelStyle"]?.jsonPrimitive?.content)
+        val accessories = obj["accessories"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("frame_bag", "dual_bottles", "radar_light"), accessories)
         assertEquals("", GodotWorldBridge.pollCommandJson())
     }
 }
