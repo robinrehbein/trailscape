@@ -2731,7 +2731,7 @@ func _drop_vegetation_for_owner(owner_node: Node) -> void:
 		var entry: Dictionary = item
 		var entry_owner: Variant = entry.get("owner", null)
 		var mmi_raw: Variant = entry.get("mmi", null)
-		var belongs := (entry_owner != null and is_instance_valid(entry_owner) and entry_owner == owner_node)
+		var belongs: bool = (entry_owner != null and is_instance_valid(entry_owner) and entry_owner == owner_node)
 		if not belongs and mmi_raw != null and is_instance_valid(mmi_raw) and mmi_raw is Node:
 			belongs = ((mmi_raw as Node).get_parent() == owner_node)
 		if belongs:
