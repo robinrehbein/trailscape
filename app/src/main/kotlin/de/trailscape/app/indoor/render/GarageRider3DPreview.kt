@@ -1,6 +1,10 @@
 package de.trailscape.app.indoor.render
 
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -13,9 +17,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,9 +41,10 @@ val LocalGarage3DPreviewEnabled = compositionLocalOf { true }
  * Interaktive 3D-Vorschau von Fahrer und Rad in der Garage (`rider.glb`).
  *
  * Waagerechtes Wischen dreht das Modell um 360°, Doppeltippen setzt die
- * Ansicht zurueck. Scheitert Filament (z. B. fehlendes OpenGL ES 3.0 oder
- * Testumgebung ohne native Bibliothek), schaltet die Ansicht automatisch auf
- * [fallback] (die gezeichnete 2D-Vorschau) um.
+ * Ansicht zurueck. Bis das erste gueltige 3D-Bild gezeichnet ist — sowie
+ * dauerhaft, falls Filament scheitert oder zu lange kein Bild liefert —
+ * liegt sauber die gezeichnete Studio-Vorschau ([fallback]) dahinter/darueber,
+ * sodass die Garagenkarte niemals blank weiss erscheint.
  */
 @Composable
 fun GarageRider3DPreview(
@@ -47,11 +54,24 @@ fun GarageRider3DPreview(
     description: String,
     modifier: Modifier = Modifier,
     onFallbackChanged: (Boolean) -> Unit = {},
-    fallback: @Composable (Modifier) -> Unit,
+    fallback: @Composable (Modifier) -> Unit = { fallbackModifier ->
+        GarageStageFallbackCanvas(
+            avatar = avatar,
+            darkTheme = darkTheme,
+            description = description,
+            modifier = fallbackModifier,
+        )
+    },
 ) {
     if (!LocalGarage3DPreviewEnabled.current) {
         LaunchedEffect(Unit) { onFallbackChanged(true) }
-        fallback(modifier)
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .drawBehind { drawGarageStageBackdrop(darkTheme) },
+        ) {
+            fallback(Modifier.fillMaxSize())
+        }
         return
     }
 
@@ -89,18 +109,25 @@ fun GarageRider3DPreview(
     LaunchedEffect(renderer, darkTheme) {
         renderer.setDarkTheme(darkTheme)
     }
-    LaunchedEffect(renderer.failed) {
+    LaunchedEffect(renderer, renderer.failed) {
         onFallbackChanged(renderer.failed)
     }
 
     if (renderer.failed) {
-        fallback(modifier)
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(14.dp))
+                .drawBehind { drawGarageStageBackdrop(darkTheme) },
+        ) {
+            fallback(Modifier.fillMaxSize())
+        }
         return
     }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
+            .drawBehind { drawGarageStageBackdrop(darkTheme) }
             .semantics { contentDescription = description }
             .pointerInput(renderer, density) {
                 detectHorizontalDragGestures { _, dragAmount ->
@@ -118,5 +145,15 @@ fun GarageRider3DPreview(
             onRelease = { tv -> renderer.detach(tv) },
             modifier = Modifier.fillMaxSize(),
         )
+        AnimatedVisibility(
+            visible = !renderer.firstFrameRendered,
+            enter = EnterTransition.None,
+            exit = fadeOut(animationSpec = tween(durationMillis = 180)),
+            modifier = Modifier
+                .fillMaxSize()
+                .clearAndSetSemantics { },
+        ) {
+            fallback(Modifier.fillMaxSize())
+        }
     }
 }

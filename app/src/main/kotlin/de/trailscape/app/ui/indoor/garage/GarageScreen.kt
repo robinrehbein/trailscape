@@ -189,6 +189,7 @@ private fun GaragePreviewCard(
                     avatar = avatar,
                     description = previewCd,
                     modifier = fallbackModifier,
+                    darkTheme = darkTheme,
                 )
             }
             MutedText(
