@@ -1,12 +1,12 @@
 extends Node3D
 ## Trailscape Godot 4 Indoor World Controller
 ## High-detail 3D cycling world:
-## - Loads real glTF 2.0 cyclist + road bike models (rider.glb, rider_lod.glb, ghost.glb)
-##   with Garage zone coloring and synchronized pedal + wheel-spin animations.
-## - Streams real-world glTF 2.0 (.glb) tiles with anisotropic filtering, surface normal detail,
-##   reflective water, backlit alpha-scissored foliage, and instanced 3D trees from trees.glb.
-## - Renders dynamic sky/sun/fog/shadows, Zwift-style chase camera, Route Arches,
-##   RoboPacer Holo-Beacon + 3-rider peloton, and GPU weather/draft/celebration particles.
+## - Real glTF 2.0 cyclist & road bike models (rider.glb, rider_lod.glb, ghost.glb)
+##   with Garage 14-zone coloring, synchronized pedal/wheel animations, and standing-climb posture.
+## - 3D Handlebar Cockpit with live bike computer display in HANDLEBAR camera mode.
+## - Wind-animated foliage shader, procedural near-road micro-grain shader, reflective water,
+##   cloud sky shader, circling 3D bird flock, and instanced 3D trees from trees.glb.
+## - Slope-following chase camera, auto-detected KOM & Sprint 3D arches, RoboPacer peloton & GPU particles.
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $SunLight
@@ -38,6 +38,7 @@ var cam_snapped: bool = true
 var rider_dist: float = 0.0
 var rider_speed: float = 0.0
 var rider_cadence: float = 0.0
+var standing_blend: float = 0.0
 var anim_time: float = 0.0
 
 var player_actor: Dictionary = {}
@@ -45,6 +46,11 @@ var ghost_actor: Dictionary = {}
 var pacer_actor: Dictionary = {}
 var pack_actors: Array = []
 var pending_avatar_colors: Dictionary = {}
+
+var cockpit_root: Node3D = null
+var cockpit_label: Label3D = null
+var bird_root: Node3D = null
+var birds: Array = [] # Array of { "node": Node3D, "wing_l": Node3D, "wing_r": Node3D, "radius": float, "alt": float, "speed": float, "phase": float }
 
 var player_label: Label3D = null
 var pacer_label: Label3D = null
@@ -65,19 +71,22 @@ var gravel_enabled: bool = false
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
-var detail_textures: Dictionary = {} # key -> ImageTexture
+var foliage_shader: Shader = null
+var road_shader: Shader = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
 
 func _ready() -> void:
 	if Engine.has_singleton("TrailscapeBridge"):
 		bridge = Engine.get_singleton("TrailscapeBridge")
 
-	_load_surface_detail_textures()
+	foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
+	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	_load_tree_library()
 
 	# Load real 3D cyclist & bike models
 	player_actor = _setup_rider_actor(player_rig, "res://indoor/models/rider.glb", false, {})
 	_setup_bike_lights(player_rig)
+	_build_cockpit(player_rig)
 
 	ghost_actor = _setup_rider_actor(ghost_rig, "res://indoor/models/ghost.glb", true, {})
 
@@ -143,9 +152,10 @@ func _ready() -> void:
 	if not pending_avatar_colors.is_empty():
 		_apply_avatar_colors(player_actor, pending_avatar_colors)
 
+	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " detailTex=", detail_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null)
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -239,20 +249,33 @@ func _poll_state(delta: float) -> void:
 		world_root.position = -floating_origin
 		arch_root.position = -floating_origin
 
-	# Place player with realistic cornering lean & standing-climb rock
+	# Place player with realistic cornering lean & standing-climb posture
 	var lane_r: float = 0.85
 	var heading_deg: float = rider_pose["heading"]
 	var grade_pct: float = rider_pose["grade"]
 	var right_vec := Vector3(cos(deg_to_rad(heading_deg)), 0.0, sin(deg_to_rad(heading_deg)))
 	var p_pos: Vector3 = (rider_world + right_vec * lane_r) - floating_origin
-	var roll_rad: float = _rider_roll(rider_dist, rider_speed, grade_pct, rider_cadence, float(player_actor.get("crank", 0.0)))
+	var crank_val: float = float(player_actor.get("crank", 0.0))
+	var roll_rad: float = _rider_roll(rider_dist, rider_speed, grade_pct, rider_cadence, crank_val)
 	_place_rig(player_rig, p_pos, heading_deg, grade_pct, roll_rad)
-	player_rig.visible = (camera_mode != "HANDLEBAR")
 
-	# Update player 3D label
+	# Standing climb (Wiegetritt) when climbing steep grades (>= 6.5%)
+	var want_stand := 1.0 if (grade_pct >= 6.5 and rider_speed > 1.0 and not paused) else 0.0
+	standing_blend = lerpf(standing_blend, want_stand, clampf(delta * 3.0, 0.0, 1.0))
+	if player_actor.has("model") and player_actor["model"] is Node3D:
+		var mnode: Node3D = player_actor["model"]
+		var is_handlebar := (camera_mode == "HANDLEBAR")
+		mnode.visible = not is_handlebar
+		mnode.position.y = standing_blend * (0.09 + sin(crank_val * TAU * 2.0) * 0.015)
+		mnode.position.z = standing_blend * 0.06
+		mnode.rotation.x = standing_blend * deg_to_rad(4.5)
+	if cockpit_root != null:
+		cockpit_root.visible = (camera_mode == "HANDLEBAR")
+		if cockpit_label != null and cockpit_root.visible:
+			cockpit_label.text = "%d km/h\n%+.1f%%" % [int(roundf(rider_speed * 3.6)), grade_pct]
 	if player_label != null:
-		var kmh := int(roundf(rider_speed * 3.6))
-		player_label.text = "%d km/h" % kmh
+		player_label.visible = (camera_mode != "HANDLEBAR")
+		player_label.text = "%d km/h" % int(roundf(rider_speed * 3.6))
 
 	# Ghost
 	if s.has("ghost") and s["ghost"] != null:
@@ -311,6 +334,7 @@ func _poll_state(delta: float) -> void:
 		gravel_particles.emitting = gravel_enabled and not paused and rider_speed > 2.0
 		gravel_particles.global_position = p_pos + Vector3(0.0, 0.22, 0.0)
 
+	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
 	_stream_tiles(rider_dist)
 
@@ -447,8 +471,6 @@ func _stream_tiles(dist_m: float) -> void:
 		_update_coarse_terrain_subs()
 
 func _update_coarse_terrain_subs() -> void:
-	# Hide coarse terrain_sub_i_j patches whenever the finer L(level-1) child tile is loaded
-	# (mirrors TilePlanner.hiddenSubs with WORLD_LEVEL_FACTOR = 4).
 	for tid in loaded_tiles.keys():
 		var parts := str(tid).split("_")
 		if parts.size() != 3 or not parts[0].begins_with("L"):
@@ -478,17 +500,41 @@ func _clear_tiles() -> void:
 	for child in arch_root.get_children():
 		child.queue_free()
 
-func _load_surface_detail_textures() -> void:
-	var names: Array[String] = ["asphalt", "gravel", "grass", "dirt", "concrete", "stone", "sand"]
-	for key in names:
-		var path: String = "res://indoor/surface-detail/" + key + ".jpg"
-		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
-		if bytes.is_empty():
-			continue
-		var img := Image.new()
-		if img.load_jpg_from_buffer(bytes) == OK:
-			img.generate_mipmaps()
-			detail_textures[key] = ImageTexture.create_from_image(img)
+func _make_wind_foliage_material(orig: StandardMaterial3D) -> Material:
+	if foliage_shader == null or orig.albedo_texture == null:
+		var sm := orig.duplicate() as StandardMaterial3D
+		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		sm.alpha_scissor_threshold = 0.45
+		sm.roughness = 0.82
+		sm.backlight_enabled = true
+		sm.backlight = Color(0.28, 0.40, 0.14)
+		return sm
+	var sh := ShaderMaterial.new()
+	sh.shader = foliage_shader
+	sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	sh.set_shader_parameter("alpha_scissor", 0.45)
+	sh.set_shader_parameter("wind_strength", 0.13)
+	sh.set_shader_parameter("wind_speed", 1.55)
+	sh.set_shader_parameter("backlight_color", Color(0.28, 0.42, 0.14))
+	return sh
+
+func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Material:
+	if road_shader == null or orig.albedo_texture == null:
+		orig.roughness = 0.80 if "asphalt" in mname else 0.92
+		orig.metallic = 0.0
+		return orig
+	var sh := ShaderMaterial.new()
+	sh.shader = road_shader
+	sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	var is_asphalt := "asphalt" in mname
+	var is_gravel := "gravel" in mname or "compacted" in mname or "dirt" in mname
+	sh.set_shader_parameter("base_roughness", 0.80 if is_asphalt else 0.92)
+	sh.set_shader_parameter("grain_scale", 24.0 if is_asphalt else (12.0 if is_gravel else 9.0))
+	sh.set_shader_parameter("grain_strength", 0.08 if is_asphalt else 0.13)
+	return sh
 
 func _load_tree_library() -> void:
 	var bytes := FileAccess.get_file_as_bytes("res://indoor/models/trees.glb")
@@ -511,7 +557,6 @@ func _collect_tree_meshes(node: Node) -> void:
 		var mi := node as MeshInstance3D
 		var n: String = mi.name
 		if n.begins_with("x_tree_") and mi.mesh != null:
-			# Format: x_tree_<kind>_<variant>_<near|mid>
 			var body := n.substr(7)
 			var is_near := body.ends_with("_near")
 			var is_mid := body.ends_with("_mid")
@@ -522,19 +567,15 @@ func _collect_tree_meshes(node: Node) -> void:
 					for s in range(mesh_copy.get_surface_count()):
 						var mat := mesh_copy.surface_get_material(s)
 						if mat is StandardMaterial3D:
-							var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-							sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+							var sm := mat as StandardMaterial3D
 							var mname := sm.resource_name.to_lower()
 							if "card" in mname or "leave" in mname or sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-								sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-								sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-								sm.alpha_scissor_threshold = 0.45
-								sm.roughness = 0.82
-								sm.backlight_enabled = true
-								sm.backlight = Color(0.28, 0.40, 0.14)
+								mesh_copy.surface_set_material(s, _make_wind_foliage_material(sm))
 							else:
-								sm.roughness = 0.90
-							mesh_copy.surface_set_material(s, sm)
+								var bark := sm.duplicate() as StandardMaterial3D
+								bark.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+								bark.roughness = 0.90
+								mesh_copy.surface_set_material(s, bark)
 					tree_meshes[key] = mesh_copy
 	for c in node.get_children():
 		_collect_tree_meshes(c)
@@ -565,68 +606,44 @@ func _enhance_tile_materials(node: Node) -> void:
 					sm.clearcoat = 0.85
 					sm.clearcoat_roughness = 0.08
 				elif "tree_cards" in mname or "tree_leaves" in mname:
-					sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-					sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-					sm.alpha_scissor_threshold = 0.45
-					sm.roughness = 0.82
-					sm.backlight_enabled = true
-					sm.backlight = Color(0.26, 0.38, 0.14)
+					mi.set_surface_override_material(s, _make_wind_foliage_material(sm))
 				elif mname == "mat_tree_trunk":
 					sm.roughness = 0.90
 				elif mname == "mat_terrain":
 					sm.roughness = 0.92
 					sm.metallic = 0.0
-					sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 				elif "building" in mname or "roof" in mname:
 					sm.roughness = 0.84
 					sm.metallic = 0.04
 				elif mname.begins_with("mat_route_") or mname.begins_with("x_mat_road_"):
 					if not mname.ends_with("_edge"):
-						sm.roughness = 0.80 if "asphalt" in mname else 0.92
-						sm.metallic = 0.0
+						mi.set_surface_override_material(s, _make_road_detail_material(sm, mname))
 
 	for c in node.get_children():
 		_enhance_tile_materials(c)
 
-func _detail_key_for_material(mname: String) -> String:
-	if "asphalt" in mname:
-		return "asphalt"
-	if "gravel" in mname or "compacted" in mname:
-		return "gravel"
-	if "cobble" in mname or "paving" in mname or "stone" in mname:
-		return "stone"
-	if "concrete" in mname or "wood" in mname:
-		return "concrete"
-	if "dirt" in mname:
-		return "dirt"
-	if "grass" in mname:
-		return "grass"
-	if "sand" in mname:
-		return "sand"
-	return ""
-
 func _upgrade_tile_trees(tile_root: Node3D) -> void:
 	if tree_meshes.is_empty():
 		return
-	var baked_bins: Dictionary = {} # bin_str -> Node3D
+	var baked_bins: Dictionary = {}
 	var tree_markers: Array = []
 	_scan_tile_tree_nodes(tile_root, baked_bins, tree_markers)
 	if baked_bins.is_empty() or tree_markers.is_empty():
 		return
 
-	var groups: Dictionary = {} # template_key -> Array[Transform3D]
-	var covered_bins: Dictionary = {} # bin_str -> true
-	var skipped_bins: Dictionary = {} # bin_str -> true
+	var groups: Dictionary = {}
+	var covered_bins: Dictionary = {}
+	var skipped_bins: Dictionary = {}
 
 	for marker in tree_markers:
 		var mnode := marker as Node3D
-		var parts := mnode.name.substr(8).split("_") # strip "x_treei_"
+		var parts := mnode.name.substr(8).split("_")
 		if parts.size() < 3:
 			continue
 		var bin_str: String = parts[parts.size() - 1]
 		if not baked_bins.has(bin_str):
 			continue
-		var kind_var: String = parts[0] + "_" + parts[1]
+		var kind_var := parts[0] + "_" + parts[1]
 		if not tree_meshes.has(kind_var):
 			skipped_bins[bin_str] = true
 			continue
@@ -635,7 +652,6 @@ func _upgrade_tile_trees(tile_root: Node3D) -> void:
 		groups[kind_var].append(mnode.transform)
 		covered_bins[bin_str] = true
 
-	# Only hide baked bins where all tree markers had valid 3D templates
 	var spawned_any := false
 	for kind_var in groups.keys():
 		var xforms: Array = groups[kind_var]
@@ -669,7 +685,7 @@ func _scan_tile_tree_nodes(node: Node, baked_bins: Dictionary, tree_markers: Arr
 		_scan_tile_tree_nodes(c, baked_bins, tree_markers)
 
 # ==============================================================================
-# Real 3D Cyclist & Bike Models (rider.glb, rider_lod.glb, ghost.glb)
+# Real 3D Cyclist & Bike Models + Handlebar Cockpit
 # ==============================================================================
 
 func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit_colors: Dictionary) -> Dictionary:
@@ -680,7 +696,6 @@ func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit
 		"wheel_f": null,
 		"wheel_r": null,
 		"mats": {},
-		"frame_orig": [],
 		"crank": 0.0,
 		"wheel": 0.0,
 	}
@@ -709,7 +724,6 @@ func _setup_rider_actor(parent: Node3D, res_path: String, translucent: bool, kit
 					_apply_avatar_colors(actor, kit_colors)
 				return actor
 
-	# Fallback only if asset bytes are unavailable
 	_build_fallback_rider(parent, Color(0.98, 0.42, 0.08), translucent)
 	return actor
 
@@ -792,6 +806,93 @@ func _animate_actor(actor: Dictionary, delta: float, speed_mps: float, cadence_r
 	if wr != null:
 		wr.rotation.x = wheel * TAU
 
+func _build_cockpit(parent: Node3D) -> void:
+	cockpit_root = Node3D.new()
+	cockpit_root.visible = false
+	parent.add_child(cockpit_root)
+
+	var mat_carbon := StandardMaterial3D.new()
+	mat_carbon.albedo_color = Color(0.08, 0.09, 0.11)
+	mat_carbon.metallic = 0.35
+	mat_carbon.roughness = 0.32
+
+	var mat_tape := StandardMaterial3D.new()
+	mat_tape.albedo_color = Color(0.11, 0.11, 0.13)
+	mat_tape.roughness = 0.88
+
+	var mat_screen := StandardMaterial3D.new()
+	mat_screen.albedo_color = Color(0.05, 0.08, 0.12)
+	mat_screen.emission_enabled = true
+	mat_screen.emission = Color(0.08, 0.18, 0.28)
+	mat_screen.emission_energy_multiplier = 0.65
+
+	# Stem
+	var stem := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.015
+	sm.bottom_radius = 0.017
+	sm.height = 0.14
+	stem.mesh = sm
+	stem.material_override = mat_carbon
+	stem.position = Vector3(0.0, 0.96, 0.44)
+	stem.rotation_degrees = Vector3(84.0, 0.0, 0.0)
+	cockpit_root.add_child(stem)
+
+	# Aero handlebar top tube
+	var bar := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.015
+	bm.bottom_radius = 0.015
+	bm.height = 0.44
+	bar.mesh = bm
+	bar.material_override = mat_tape
+	bar.position = Vector3(0.0, 0.97, 0.50)
+	bar.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	cockpit_root.add_child(bar)
+
+	# Left & Right sleek aero brake/shift hoods
+	for side in [-1.0, 1.0]:
+		var reach := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.014
+		rm.bottom_radius = 0.014
+		rm.height = 0.11
+		reach.mesh = rm
+		reach.material_override = mat_tape
+		reach.position = Vector3(side * 0.215, 0.97, 0.55)
+		reach.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		cockpit_root.add_child(reach)
+
+		var hood := MeshInstance3D.new()
+		var hm := CapsuleMesh.new()
+		hm.radius = 0.019
+		hm.height = 0.095
+		hood.mesh = hm
+		hood.material_override = mat_carbon
+		hood.position = Vector3(side * 0.215, 1.015, 0.60)
+		hood.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
+		cockpit_root.add_child(hood)
+
+	# Out-front GPS bike computer with live speed/grade display
+	var comp := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.074, 0.012, 0.102)
+	comp.mesh = cm
+	comp.material_override = mat_screen
+	comp.position = Vector3(0.0, 0.992, 0.57)
+	comp.rotation_degrees = Vector3(-24.0, 0.0, 0.0)
+	cockpit_root.add_child(comp)
+
+	cockpit_label = Label3D.new()
+	cockpit_label.text = "0 km/h\n0.0%"
+	cockpit_label.modulate = Color(0.55, 0.95, 1.0)
+	cockpit_label.font_size = 30
+	cockpit_label.outline_size = 4
+	cockpit_label.pixel_size = 0.00058
+	cockpit_label.position = Vector3(0.0, 1.003, 0.568)
+	cockpit_label.rotation_degrees = Vector3(-66.0, 180.0, 0.0)
+	cockpit_root.add_child(cockpit_label)
+
 func _find_animation_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
 		return node as AnimationPlayer
@@ -831,7 +932,75 @@ func _apply_tron_visual(enabled: bool) -> void:
 		_apply_avatar_colors(player_actor, pending_avatar_colors)
 
 # ==============================================================================
-# Track Kinematics, Camera & Atmosphere
+# Living World: Circling Bird Flock
+# ==============================================================================
+
+func _setup_birds() -> void:
+	bird_root = Node3D.new()
+	add_child(bird_root)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.14, 0.15, 0.18)
+	mat.roughness = 0.85
+
+	var wing_mesh := BoxMesh.new()
+	wing_mesh.size = Vector3(0.42, 0.025, 0.14)
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.10, 0.07, 0.34)
+
+	for i in range(7):
+		var b := Node3D.new()
+		var body := MeshInstance3D.new()
+		body.mesh = body_mesh
+		body.material_override = mat
+		b.add_child(body)
+
+		var wl_pivot := Node3D.new()
+		wl_pivot.position = Vector3(-0.04, 0.01, 0.0)
+		var wl := MeshInstance3D.new()
+		wl.mesh = wing_mesh
+		wl.material_override = mat
+		wl.position = Vector3(-0.21, 0.0, 0.0)
+		wl_pivot.add_child(wl)
+		b.add_child(wl_pivot)
+
+		var wr_pivot := Node3D.new()
+		wr_pivot.position = Vector3(0.04, 0.01, 0.0)
+		var wr := MeshInstance3D.new()
+		wr.mesh = wing_mesh
+		wr.material_override = mat
+		wr.position = Vector3(0.21, 0.0, 0.0)
+		wr_pivot.add_child(wr)
+		b.add_child(wr_pivot)
+
+		bird_root.add_child(b)
+		birds.append({
+			"node": b,
+			"wl": wl_pivot,
+			"wr": wr_pivot,
+			"radius": 24.0 + float(i) * 5.5,
+			"alt": 20.0 + float(i % 4) * 4.5,
+			"speed": 0.22 + float(i % 3) * 0.06,
+			"phase": float(i) * 1.15,
+		})
+
+func _update_birds(_delta: float, anchor_pos: Vector3) -> void:
+	if bird_root == null:
+		return
+	var center := anchor_pos + Vector3(0.0, 0.0, 0.0)
+	for b in birds:
+		var ang: float = anim_time * float(b["speed"]) + float(b["phase"])
+		var rad: float = float(b["radius"])
+		var alt: float = float(b["alt"]) + sin(ang * 2.0) * 1.6
+		var pos := center + Vector3(cos(ang) * rad, alt, sin(ang) * rad)
+		var bnode: Node3D = b["node"]
+		bnode.position = pos
+		bnode.rotation.y = -ang
+		var flap := sin(anim_time * 5.8 + float(b["phase"]) * 3.0) * 0.42
+		(b["wl"] as Node3D).rotation.z = flap
+		(b["wr"] as Node3D).rotation.z = -flap
+
+# ==============================================================================
+# Track Kinematics, Slope-Aware Camera & Cloud Sky Atmosphere
 # ==============================================================================
 
 func _pose_at(dist_m: float) -> Dictionary:
@@ -859,9 +1028,9 @@ func _rider_roll(dist_m: float, speed_mps: float, grade_pct: float, cadence_rpm:
 	var kappa := deg_to_rad(dh) / 12.0
 	var v := clampf(speed_mps, 0.0, 25.0)
 	var corner_lean := clampf(-atan(v * v * kappa / 9.81) * 0.55, deg_to_rad(-11.0), deg_to_rad(11.0))
-	var climb_w := clampf((grade_pct - 6.0) / 3.0, 0.0, 1.0)
-	var cad_w := 1.0 if (cadence_rpm >= 35.0 and cadence_rpm <= 78.0) else 0.0
-	var rock := sin(crank * TAU) * deg_to_rad(4.5) * climb_w * cad_w
+	var climb_w := clampf((grade_pct - 5.5) / 3.0, 0.0, 1.0)
+	var cad_w := 1.0 if (cadence_rpm >= 35.0 and cadence_rpm <= 82.0) else 0.35
+	var rock := sin(crank * TAU) * deg_to_rad(5.8) * climb_w * cad_w
 	return clampf(corner_lean + rock, deg_to_rad(-14.0), deg_to_rad(14.0))
 
 func _place_rig(rig: Node3D, pos: Vector3, heading_deg: float, grade_pct: float, roll_rad: float) -> void:
@@ -873,35 +1042,41 @@ func _place_rig(rig: Node3D, pos: Vector3, heading_deg: float, grade_pct: float,
 func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_pct: float) -> void:
 	var fwd := Vector3(sin(deg_to_rad(heading_deg)), 0.0, -cos(deg_to_rad(heading_deg)))
 	var right := Vector3(cos(deg_to_rad(heading_deg)), 0.0, sin(deg_to_rad(heading_deg)))
-	var grade_lift := clampf(grade_pct * 0.025, -0.35, 0.45)
 	var desired_eye: Vector3
 	var desired_target: Vector3
 	match camera_mode:
 		"HANDLEBAR":
-			desired_eye = rider_pos + Vector3(0.0, 1.44, 0.0) + fwd * 0.12
-			desired_target = rider_pos + Vector3(0.0, 1.30 + grade_lift, 0.0) + fwd * 24.0
+			# Seated rider eye right behind the 3D cockpit & bike computer
+			var pitch_rad := atan(clampf(grade_pct, -25.0, 25.0) / 100.0)
+			desired_eye = rider_pos + Vector3(0.0, 1.38, 0.0) + fwd * 0.10
+			desired_target = rider_pos + Vector3(0.0, 1.12 + sin(pitch_rad) * 18.0, 0.0) + fwd * 18.0
 		"DRONE":
 			desired_eye = rider_pos - fwd * 14.0 + right * 15.0 + Vector3(0.0, 18.0, 0.0)
 			desired_target = rider_pos + fwd * 6.0 + Vector3(0.0, 1.1, 0.0)
 		_:
-			# Zwift-style dynamic chase camera: close enough to admire bike & rider detail
-			desired_eye = rider_pos - fwd * 4.15 + right * 0.18 + Vector3(0.0, 1.92 - grade_lift * 0.35, 0.0)
-			desired_target = rider_pos + fwd * 10.5 + Vector3(0.0, 1.18 + grade_lift * 0.5, 0.0)
+			# Slope-aware Zwift chase camera: follows road elevation behind & ahead of rider
+			var back_pose := _pose_at(rider_dist - 4.15)
+			var ahead_pose := _pose_at(rider_dist + 10.5)
+			var back_y: float = (back_pose["pos"] as Vector3).y - floating_origin.y
+			var ahead_y: float = (ahead_pose["pos"] as Vector3).y - floating_origin.y
+			var eye_y := maxf(back_y + 1.98, rider_pos.y + 1.55)
+			desired_eye = Vector3(rider_pos.x, eye_y, rider_pos.z) - fwd * 4.15 + right * 0.16
+			desired_target = Vector3(rider_pos.x, lerpf(rider_pos.y, ahead_y, 0.65) + 1.18, rider_pos.z) + fwd * 10.5
 
 	if cam_snapped:
 		cam_eye = desired_eye
 		cam_target = desired_target
 		cam_snapped = false
 	else:
-		var k := 1.0 - exp(-delta / 0.26)
+		var k := 1.0 - exp(-delta / 0.24)
 		cam_eye = cam_eye.lerp(desired_eye, k)
 		cam_target = cam_target.lerp(desired_target, k)
 
 	camera.position = cam_eye
 	camera.look_at(cam_target, Vector3.UP)
-	# Speed-reactive FOV sensation on fast descents (55° -> 63°)
+	var base_fov := 60.0 if camera_mode == "HANDLEBAR" else 55.0
 	var speed_boost := clampf((rider_speed * 3.6 - 30.0) / 35.0, 0.0, 1.0) * 8.0
-	camera.fov = lerpf(camera.fov, 55.0 + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
+	camera.fov = lerpf(camera.fov, base_fov + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
 
 func _apply_sky(hour: float, haze: float) -> void:
 	var is_night := hour < 6.5 or hour > 20.0
@@ -910,13 +1085,14 @@ func _apply_sky(hour: float, haze: float) -> void:
 	var sun_azim := lerpf(-72.0, 72.0, t)
 	sun_light.rotation_degrees = Vector3(-sun_elev, sun_azim, 0.0)
 	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
+	var night_f := 1.0 if is_night else 0.0
 
 	if is_night:
 		sun_light.light_color = Color(0.32, 0.42, 0.68)
 		sun_light.light_energy = 0.28
 	else:
-		sun_light.light_color = Color(1.0, lerpf(0.96, 0.82, warm), lerpf(0.90, 0.64, warm))
-		sun_light.light_energy = lerpf(1.32, 1.10, warm)
+		sun_light.light_color = Color(1.0, lerpf(0.96, 0.80, warm), lerpf(0.90, 0.60, warm))
+		sun_light.light_energy = lerpf(1.32, 1.08, warm)
 
 	if headlight != null:
 		headlight.visible = is_night
@@ -927,32 +1103,62 @@ func _apply_sky(hour: float, haze: float) -> void:
 		var env := world_env.environment
 		env.fog_density = lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_sky_contribution = 0.28
-		env.ambient_light_color = Color(0.20, 0.25, 0.38) if is_night else Color(0.88, 0.90, 0.92)
-		env.ambient_light_energy = 0.26 if is_night else 0.56
-		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
-			var sm := env.sky.sky_material as ProceduralSkyMaterial
-			if is_night:
-				sm.sky_top_color = Color(0.03, 0.05, 0.14)
-				sm.sky_horizon_color = Color(0.08, 0.12, 0.24)
-				env.fog_light_color = Color(0.08, 0.11, 0.20)
-			else:
-				sm.sky_top_color = Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.62, warm))
-				sm.sky_horizon_color = Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.76, warm), lerpf(0.94, 0.62, warm))
-				env.fog_light_color = sm.sky_horizon_color
+		env.ambient_light_sky_contribution = 0.78
+		env.ambient_light_color = Color(0.18, 0.24, 0.40) if is_night else Color(0.82, 0.88, 0.96)
+		env.ambient_light_energy = 0.26 if is_night else 0.48
+		if env.sky != null and env.sky.sky_material is ShaderMaterial:
+			var sm := env.sky.sky_material as ShaderMaterial
+			var top_col := Color(0.03, 0.05, 0.14) if is_night else Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.60, warm))
+			var hor_col := Color(0.08, 0.12, 0.24) if is_night else Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.74, warm), lerpf(0.94, 0.58, warm))
+			var cld_col := Color(0.28, 0.34, 0.48) if is_night else Color(1.0, lerpf(0.98, 0.86, warm), lerpf(0.99, 0.72, warm))
+			var cld_shd := Color(0.12, 0.16, 0.26) if is_night else Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.62, warm), lerpf(0.86, 0.64, warm))
+			sm.set_shader_parameter("sky_top_color", top_col)
+			sm.set_shader_parameter("sky_horizon_color", hor_col)
+			sm.set_shader_parameter("cloud_color", cld_col)
+			sm.set_shader_parameter("cloud_shadow_color", cld_shd)
+			sm.set_shader_parameter("night_factor", night_f)
+			env.fog_light_color = hor_col
 
 # ==============================================================================
-# Route Arches, Lights, Holo-Beacon, Labels & Particles
+# Auto-Detected KOM / Sprint Arches, Lights, Holo-Beacon, Labels & Particles
 # ==============================================================================
 
 func _place_route_arches() -> void:
 	if track_length_m < 200.0:
 		return
 	_spawn_arch(25.0, Color(0.98, 0.42, 0.08), "START")
-	var d := 5000.0
+
+	# Auto-detect real KOM climbs (>= 350 m with >= 4.0% avg grade)
+	var kom_count := 0
+	var i := 40 # start scanning after 200 m
+	var n := track_u.size()
+	var win := maxi(int(roundf(350.0 / maxf(track_step_m, 1.0))), 8)
+	while i + win < n and kom_count < 4:
+		var climb_m := track_u[i + win] - track_u[i]
+		var avg_grade := (climb_m / (float(win) * track_step_m)) * 100.0
+		if avg_grade >= 4.0:
+			var start_d := float(i) * track_step_m
+			var j := i + win
+			while j + 6 < n and (track_u[j + 6] - track_u[j]) / (6.0 * track_step_m) * 100.0 >= 2.2:
+				j += 6
+			var end_d := float(j) * track_step_m
+			_spawn_arch(start_d, Color(0.94, 0.22, 0.20), "KOM START")
+			_spawn_arch(end_d, Color(1.0, 0.76, 0.12), "KOM FINISH")
+			kom_count += 1
+			i = j + int(roundf(600.0 / maxf(track_step_m, 1.0)))
+		else:
+			i += 10
+
+	# Place Sprint / 5 km arches on remaining route
+	var d := 2500.0
+	var sprint_idx := 0
 	while d < track_length_m - 250.0:
-		_spawn_arch(d, Color(0.08, 0.82, 0.50), "%d KM" % int(roundf(d / 1000.0)))
-		d += 5000.0
+		if sprint_idx % 2 == 0:
+			_spawn_arch(d, Color(0.08, 0.85, 0.48), "SPRINT")
+		else:
+			_spawn_arch(d, Color(0.18, 0.65, 0.96), "%d KM" % int(roundf(d / 1000.0)))
+		d += 2500.0
+		sprint_idx += 1
 
 func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 	var pose := _pose_at(dist_m)
@@ -969,7 +1175,6 @@ func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 	mat_glow.emission = accent
 	mat_glow.emission_energy_multiplier = 2.0
 
-	# Sleek cylindrical gantry pillars with accent LED strips
 	for side in [-1.0, 1.0]:
 		var pillar := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
@@ -990,7 +1195,6 @@ func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
 		strip.position = Vector3(side * 2.94, 2.2, 0.0)
 		arch.add_child(strip)
 
-	# Overhead carbon truss + LED banner
 	var truss := MeshInstance3D.new()
 	var tm := BoxMesh.new()
 	tm.size = Vector3(6.5, 0.72, 0.24)
@@ -1101,14 +1305,13 @@ func _make_label3d(text_val: String, color: Color, height_y: float) -> Label3D:
 	lbl.text = text_val
 	lbl.modulate = color
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.font_size = 36
+	lbl.font_size = 38
 	lbl.outline_size = 8
-	lbl.pixel_size = 0.0032
+	lbl.pixel_size = 0.0040
 	lbl.position = Vector3(0.0, height_y, 0.0)
 	return lbl
 
 func _setup_particles() -> void:
-	# Draft slipstream wind streaks
 	draft_particles = GPUParticles3D.new()
 	draft_particles.amount = 24
 	draft_particles.lifetime = 0.45
@@ -1124,7 +1327,6 @@ func _setup_particles() -> void:
 	draft_particles.draw_pass_1 = streak
 	add_child(draft_particles)
 
-	# Arch crossing confetti burst
 	confetti_particles = GPUParticles3D.new()
 	confetti_particles.amount = 48
 	confetti_particles.lifetime = 1.6
@@ -1141,7 +1343,6 @@ func _setup_particles() -> void:
 	confetti_particles.draw_pass_1 = quad
 	add_child(confetti_particles)
 
-	# Ride-On golden burst
 	rideon_particles = GPUParticles3D.new()
 	rideon_particles.amount = 24
 	rideon_particles.lifetime = 1.1
@@ -1158,7 +1359,6 @@ func _setup_particles() -> void:
 	rideon_particles.draw_pass_1 = rmesh
 	add_child(rideon_particles)
 
-	# Dynamic rain streaks
 	rain_particles = GPUParticles3D.new()
 	rain_particles.amount = 96
 	rain_particles.lifetime = 0.75
@@ -1175,7 +1375,6 @@ func _setup_particles() -> void:
 	rain_particles.draw_pass_1 = drop
 	add_child(rain_particles)
 
-	# Rear-wheel gravel dust
 	gravel_particles = GPUParticles3D.new()
 	gravel_particles.amount = 28
 	gravel_particles.lifetime = 0.65

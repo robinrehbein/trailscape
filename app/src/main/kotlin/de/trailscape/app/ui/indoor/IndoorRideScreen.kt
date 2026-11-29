@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -50,6 +52,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -749,7 +753,7 @@ private fun LandscapeHud(
                     ) {
                         TopExtras(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
                     }
-                    Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 340.dp)) {
+                    Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 260.dp)) {
                         DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                     }
                 } else {
@@ -763,7 +767,7 @@ private fun LandscapeHud(
                         ) {
                             BigProfilePanel(ui = ui, session = session, modifier = Modifier.weight(1f).fillMaxHeight())
                             if (ui.demoPowerW != null || ui.demoCadenceRpm != null) {
-                                Box(modifier = Modifier.width(300.dp)) {
+                                Box(modifier = Modifier.widthIn(max = 260.dp)) {
                                     DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                                 }
                             }
@@ -787,7 +791,7 @@ private fun LandscapeHud(
                         TopExtras(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 340.dp)) {
+                        Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 260.dp)) {
                             DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                         }
                         ZwiftHudOverlays(ui = ui, session = session, showWorld = showWorld, chromeHidden = chromeHidden, actions = actions)
@@ -813,7 +817,7 @@ private fun LandscapeHud(
                         ) {
                             BigProfilePanel(ui = ui, session = session, modifier = Modifier.weight(1f).fillMaxHeight())
                             if (ui.demoPowerW != null || ui.demoCadenceRpm != null) {
-                                Box(modifier = Modifier.width(300.dp)) {
+                                Box(modifier = Modifier.widthIn(max = 260.dp)) {
                                     DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                                 }
                             }
@@ -1073,17 +1077,122 @@ private fun nextCamera(current: CameraMode): CameraMode {
     return all[(all.indexOf(current) + 1) % all.size]
 }
 
-/** Demo-Regler, wenn der Demo-Trainer faehrt (ausblendbar). */
+private const val DEMO_POWER_MAX_W = 600
+private const val DEMO_CADENCE_MAX_RPM = 130
+
+/**
+ * Demo-Regler, wenn der Demo-Trainer faehrt (standardmaessig als kompakter Chip
+ * eingeklappt, damit die 3D-Welt moeglichst frei bleibt; per Tipp aufklappbar).
+ */
 @Composable
 private fun DemoPanel(ui: IndoorRideUi, chromeHidden: Boolean, actions: HudActions) {
     if (ui.demoPowerW == null && ui.demoCadenceRpm == null) return
+    val cockpit = LocalCockpitColors.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val summary = buildString {
+        append("Demo")
+        ui.demoPowerW?.let { append(" · ").append(it).append(" W") }
+        ui.demoCadenceRpm?.let { append(" · ").append(it).append(" rpm") }
+    }
     ChromeVisibility(visible = !chromeHidden) {
-        HudDemoSliders(
-            powerW = ui.demoPowerW,
-            cadenceRpm = ui.demoCadenceRpm,
-            onDemoPower = actions.onDemoPower,
-            onDemoCadence = actions.onDemoCadence,
-            modifier = Modifier.fillMaxWidth(),
+        if (!expanded) {
+            Surface(
+                onClick = { expanded = true },
+                color = cockpit.hudBar,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, cockpit.border),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = summary,
+                        style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), cockpit.ink),
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = cockpit.inkMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        } else {
+            Surface(
+                color = cockpit.hudBar,
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.dp, cockpit.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = false }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = summary,
+                            style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), cockpit.ink),
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ExpandLess,
+                            contentDescription = null,
+                            tint = cockpit.inkMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    ui.demoPowerW?.let { power ->
+                        CompactDemoSliderRow(
+                            label = stringResource(R.string.indoor_app_demo_power, power),
+                            value = power,
+                            max = DEMO_POWER_MAX_W,
+                            description = stringResource(R.string.indoor_app_demo_power_cd),
+                            onChange = actions.onDemoPower,
+                        )
+                    }
+                    ui.demoCadenceRpm?.let { cadence ->
+                        CompactDemoSliderRow(
+                            label = stringResource(R.string.indoor_app_demo_cadence, cadence),
+                            value = cadence,
+                            max = DEMO_CADENCE_MAX_RPM,
+                            description = stringResource(R.string.indoor_app_demo_cadence_cd),
+                            onChange = actions.onDemoCadence,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactDemoSliderRow(
+    label: String,
+    value: Int,
+    max: Int,
+    description: String,
+    onChange: (Int) -> Unit,
+) {
+    val cockpit = LocalCockpitColors.current
+    Column {
+        Text(text = label, style = hudStyle(MaterialTheme.typography.labelMedium, cockpit.inkMuted), maxLines = 1)
+        Slider(
+            value = value.toFloat().coerceIn(0f, max.toFloat()),
+            onValueChange = { onChange(kotlin.math.round(it).toInt()) },
+            valueRange = 0f..max.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = cockpit.ink,
+                activeTrackColor = cockpit.good,
+                inactiveTrackColor = cockpit.border,
+            ),
+            modifier = Modifier.semantics { contentDescription = description },
         )
     }
 }
