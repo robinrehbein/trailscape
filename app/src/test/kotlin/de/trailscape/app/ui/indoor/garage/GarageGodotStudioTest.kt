@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,14 +16,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.unit.IntSize
 import de.trailscape.app.R
 import de.trailscape.app.indoor.godot.GarageGodotStageHost
 import de.trailscape.app.indoor.godot.GodotWorldBridge
+import de.trailscape.app.indoor.godot.computeGarageCameraOffset
 import de.trailscape.app.indoor.render.LocalGarage3DPreviewEnabled
 import de.trailscape.app.testing.TestLocales
 import de.trailscape.app.ui.ScreenshotApplication
 import de.trailscape.app.ui.map.ProvideTestLanguage
+import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TrailscapeTheme
+import de.trailscape.app.ui.theme.WindowLayoutClass
 import de.trailscape.core.garage.BikeAccessory
 import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.RiderAvatar
@@ -248,5 +253,52 @@ class GarageGodotStudioTest {
         compose.waitForIdle()
         assertEquals(1, recorded.size)
         assertEquals(GarageCatalog.BIANCHI_IMPULSO_PRO_ID, recorded.single().bikeModelId)
+    }
+
+    @Test
+    fun `inline garage viewport und kamera-versatz passen fuer zwei-spalten- und kompakt-layout`() {
+        val (leftOx, leftOy) = computeGarageCameraOffset(
+            rootSize = IntSize(1280, 800),
+            stageBoundsInRoot = Rect(0f, 120f, 588f, 680f),
+        )
+        assertTrue(leftOx < -0.2f && leftOx >= -0.45f)
+        assertTrue(leftOy in -0.1f..0.1f)
+
+        val (topOx, topOy) = computeGarageCameraOffset(
+            rootSize = IntSize(411, 891),
+            stageBoundsInRoot = Rect(0f, 120f, 411f, 390f),
+        )
+        assertEquals(0f, topOx, 1e-4f)
+        assertTrue(topOy > 0.2f && topOy <= 0.45f)
+
+        val (fullOx, fullOy) = computeGarageCameraOffset(
+            rootSize = IntSize(1280, 800),
+            stageBoundsInRoot = Rect(0f, 0f, 1280f, 800f),
+        )
+        assertEquals(0f, fullOx, 1e-4f)
+        assertEquals(0f, fullOy, 1e-4f)
+
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            TrailscapeTheme {
+                ProvideTestLanguage {
+                    CompositionLocalProvider(LocalWindowLayoutClass provides WindowLayoutClass.Expanded) {
+                        GarageScreen(avatar = RiderAvatar.DEFAULT, onChange = {}, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(app.getString(R.string.garage_preview_cd)).assertExists()
+        compose.onNodeWithContentDescription(app.getString(R.string.indoor_app_garage_studio_theme_cd))
+            .assertExists()
+            .performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_action))
+            .assertExists()
+            .performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_title)).assertExists()
     }
 }

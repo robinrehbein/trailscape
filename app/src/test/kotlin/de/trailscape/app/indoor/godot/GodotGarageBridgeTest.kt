@@ -32,6 +32,47 @@ class GodotGarageBridgeTest {
         assertEquals(true, obj["enabled"]?.jsonPrimitive?.boolean)
         assertEquals(28.0, obj["orbitDeg"]!!.jsonPrimitive.double, 1e-6)
         assertEquals(false, obj["darkTheme"]?.jsonPrimitive?.boolean)
+        assertEquals(0.0, obj["offsetX"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals(0.0, obj["offsetY"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals("", GodotWorldBridge.pollCommandJson())
+    }
+
+    @Test
+    fun enqueueGarageModeSerializesClampsAndSanitizesFramingOffsets() {
+        GodotWorldBridge.clear()
+        GodotWorldBridge.enqueueGarageMode(
+            enabled = true,
+            orbitDeg = 18f,
+            darkTheme = true,
+            offsetX = -0.24f,
+            offsetY = 0.25f,
+        )
+        GodotWorldBridge.enqueueGarageMode(
+            enabled = true,
+            orbitDeg = 18f,
+            darkTheme = false,
+            offsetX = -1.2f,
+            offsetY = 0.9f,
+        )
+        GodotWorldBridge.enqueueGarageMode(
+            enabled = true,
+            orbitDeg = 18f,
+            darkTheme = false,
+            offsetX = Float.NaN,
+            offsetY = Float.POSITIVE_INFINITY,
+        )
+
+        val normal = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals(-0.24, normal["offsetX"]!!.jsonPrimitive.double, 1e-5)
+        assertEquals(0.25, normal["offsetY"]!!.jsonPrimitive.double, 1e-5)
+
+        val clamped = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals(-0.45, clamped["offsetX"]!!.jsonPrimitive.double, 1e-5)
+        assertEquals(0.45, clamped["offsetY"]!!.jsonPrimitive.double, 1e-5)
+
+        val sanitized = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals(0.0, sanitized["offsetX"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals(0.0, sanitized["offsetY"]!!.jsonPrimitive.double, 1e-6)
         assertEquals("", GodotWorldBridge.pollCommandJson())
     }
 

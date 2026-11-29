@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +33,7 @@ import de.trailscape.app.ui.map.ProvideTestLanguage
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TrailscapeTheme
 import de.trailscape.app.ui.theme.WindowLayoutClass
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.GaragePalettes
 import de.trailscape.core.garage.GarageProgress
 import de.trailscape.core.garage.JerseyPattern
@@ -150,17 +153,22 @@ class GarageScreenshotTest {
         assertEquals("Bar tape", str(R.string.garage_slot_bar_tape))
     }
 
-    /** Alle Muster nebeneinander in der Vorschau (Grund Rot, Akzent Weiss). */
+    /** Alle Trikot- und Rahmen-Liveries aus dem Katalog im Ueberblick. */
     @Test
     fun alleMuster() = shot("garage-06-muster") {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (p in JerseyPattern.entries) {
-                Text(str(patternName(p)), style = MaterialTheme.typography.titleSmall)
-                GaragePreview(
-                    avatar = RiderAvatar(pattern = p, jersey = GaragePalettes.RED.srgb, jerseyAccent = GaragePalettes.WHITE.srgb),
-                    description = str(patternName(p)),
-                    modifier = Modifier.fillMaxWidth().height(150.dp),
-                )
+        Column(
+            modifier = Modifier
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (bike in GarageCatalog.BIKES) {
+                Text(bike.fullDisplayName, style = MaterialTheme.typography.titleSmall)
+                BikeLiverySwatchBar(bike = bike, modifier = Modifier.fillMaxWidth().height(20.dp))
+            }
+            for (kit in GarageCatalog.JERSEYS) {
+                Text("${kit.displayName} · ${str(patternName(kit.pattern))}", style = MaterialTheme.typography.titleSmall)
+                JerseyLiverySwatchBar(kit = kit, modifier = Modifier.fillMaxWidth().height(18.dp))
             }
         }
     }
