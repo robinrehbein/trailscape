@@ -78,14 +78,17 @@ var graphics_particles_enabled: bool = true
 var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
+var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
 var road_materials: Array = []
 var terrain_materials: Array = []
+var water_materials: Array = []
 var last_stats_ms: int = 0
 var frame_count: int = 0
 
 var foliage_shader: Shader = null
 var road_shader: Shader = null
 var terrain_shader: Shader = null
+var water_shader: Shader = null
 var terrain_textures: Dictionary = {} # key -> ImageTexture
 var fallback_white_tex: ImageTexture = null
 var tree_meshes: Dictionary = {} # "beech_0" -> Mesh
@@ -97,6 +100,7 @@ func _ready() -> void:
 	foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
+	_load_water_shader()
 	_load_terrain_assets()
 	_load_tree_library()
 
@@ -174,7 +178,7 @@ func _ready() -> void:
 	_setup_birds()
 	_setup_particles()
 	_apply_sky(15.5, 0.25)
-	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null, " terrainTex=", terrain_textures.size())
+	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null, " terrainTex=", terrain_textures.size())
 	if bridge != null:
 		bridge.call("notifyEngineReady", RenderingServer.get_video_adapter_name())
 
@@ -393,7 +397,7 @@ func _poll_state(delta: float) -> void:
 		if gravel_mat != null and spray_active:
 			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
 
-	# Smoothly transition road & terrain wetness for rain reflections
+	# Smoothly transition road, terrain & water wetness for rain reflections & ripples
 	var target_wet := 1.0 if rain_enabled else 0.0
 	if absf(current_wetness - target_wet) > 0.005:
 		current_wetness = lerpf(current_wetness, target_wet, clampf(delta * 1.4, 0.0, 1.0))
@@ -401,6 +405,7 @@ func _poll_state(delta: float) -> void:
 			current_wetness = target_wet
 		road_materials = _sync_shader_wetness(road_materials, current_wetness)
 		terrain_materials = _sync_shader_wetness(terrain_materials, current_wetness)
+		water_materials = _sync_shader_wetness(water_materials, current_wetness)
 
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
@@ -569,6 +574,7 @@ func _clear_tiles() -> void:
 	loaded_tiles.clear()
 	road_materials.clear()
 	terrain_materials.clear()
+	water_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
 	for child in arch_root.get_children():
@@ -677,6 +683,58 @@ func _make_terrain_detail_material(orig: StandardMaterial3D) -> Material:
 	terrain_materials.append(weakref(sh))
 	return sh
 
+func _load_water_shader() -> void:
+	water_shader = load("res://shaders/water_surface.gdshader") as Shader
+
+func _make_water_material(orig: StandardMaterial3D) -> Material:
+	if water_shader == null:
+		var fallback := (orig.duplicate() if orig != null else StandardMaterial3D.new()) as StandardMaterial3D
+		fallback.roughness = 0.08
+		fallback.metallic = 0.32
+		fallback.clearcoat_enabled = true
+		fallback.clearcoat = 0.85
+		fallback.clearcoat_roughness = 0.08
+		return fallback
+	var sh := ShaderMaterial.new()
+	sh.shader = water_shader
+	var base_col := Color(0.11, 0.25, 0.33, 1.0)
+	if orig != null:
+		var oc := orig.albedo_color
+		if oc.r < 0.95 or oc.g < 0.95 or oc.b < 0.95:
+			base_col = oc
+	sh.set_shader_parameter("albedo_color", base_col)
+	sh.set_shader_parameter("sky_tint", current_water_sky_tint)
+	sh.set_shader_parameter("wetness", current_wetness)
+	water_materials.append(weakref(sh))
+	return sh
+
+func _sync_water_atmosphere() -> void:
+	var hour := current_hour
+	var is_night := hour < 6.5 or hour > 20.0
+	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
+	var sun_elev := sin(t * PI) * 52.0 + 12.0
+	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
+	var rain_f := 1.0 if rain_enabled else 0.0
+
+	if is_night:
+		current_water_sky_tint = Color(0.08, 0.12, 0.28).lerp(Color(0.11, 0.13, 0.20), rain_f)
+	else:
+		var day_tint := Color(0.38, 0.64, 0.92)
+		var sunset_tint := Color(0.95, 0.68, 0.36)
+		var rain_tint := Color(0.42, 0.47, 0.54)
+		current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(rain_tint, rain_f)
+
+	var alive: Array = []
+	for wr in water_materials:
+		if wr is WeakRef:
+			var ref: Variant = (wr as WeakRef).get_ref()
+			if ref is ShaderMaterial and is_instance_valid(ref):
+				var sm := ref as ShaderMaterial
+				sm.set_shader_parameter("sky_tint", current_water_sky_tint)
+				sm.set_shader_parameter("wetness", current_wetness)
+				alive.append(wr)
+	water_materials = alive
+
 func _load_tree_library() -> void:
 	var bytes := FileAccess.get_file_as_bytes("res://indoor/models/trees.glb")
 	if bytes.is_empty():
@@ -734,18 +792,18 @@ func _enhance_tile_materials(node: Node) -> void:
 
 			for s in range(mesh.get_surface_count()):
 				var mat := mesh.surface_get_material(s)
+				if mat == null:
+					if "water" in nlow:
+						mi.set_surface_override_material(s, _make_water_material(null))
+					continue
 				if not (mat is StandardMaterial3D):
 					continue
 				var sm := mat as StandardMaterial3D
 				var mname := sm.resource_name.to_lower()
 				sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
-				if mname == "mat_water" or "water" in mname:
-					sm.roughness = 0.08
-					sm.metallic = 0.32
-					sm.clearcoat_enabled = true
-					sm.clearcoat = 0.85
-					sm.clearcoat_roughness = 0.08
+				if mname == "mat_water" or "water" in mname or "water" in nlow:
+					mi.set_surface_override_material(s, _make_water_material(sm))
 				elif "tree_cards" in mname or "tree_leaves" in mname:
 					mi.set_surface_override_material(s, _make_wind_foliage_material(sm))
 				elif mname == "mat_tree_trunk":
@@ -1386,6 +1444,8 @@ func _apply_atmosphere() -> void:
 			sm.set_shader_parameter("cloud_coverage", lerpf(0.46, 0.86, rain_f))
 			sm.set_shader_parameter("night_factor", night_f)
 			env.fog_light_color = hor_col
+
+	_sync_water_atmosphere()
 
 # ==============================================================================
 # Auto-Detected KOM / Sprint Arches, Lights, Holo-Beacon, Labels & Particles
