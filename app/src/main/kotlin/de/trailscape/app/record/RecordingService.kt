@@ -1230,7 +1230,11 @@ class RecordingService : Service() {
         override fun run() {
             if (!active) return
             val now = System.currentTimeMillis()
-            RecordingRepository.publishTick(elapsedMs(now), filter.currentSpeedKmh)
+            RecordingRepository.publishTick(
+                elapsedMs = elapsedMs(now),
+                speedKmh = filter.currentSpeedKmh,
+                gpsSilentMinutes = gpsStilleMs(now)?.let { (it / 60_000L).toInt() },
+            )
             pruefeStandortStrom(now)
             updateNotification(now, force = false)
             handler.postDelayed(this, TICK_INTERVAL_MS)

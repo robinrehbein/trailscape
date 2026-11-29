@@ -192,6 +192,8 @@
     <string name="map_compact_speed_paused_cd">Aufzeichnung pausiert</string>
     <string name="map_compact_speed_cd">Tempo %1$s Kilometer pro Stunde</string>
     <string name="map_compact_speed_unknown_cd">Tempo unbekannt</string>
+    <string name="map_compact_gps_waiting_status">Warte auf GPS-Signal …</string>
+    <string name="map_compact_gps_lost_status">Kein GPS-Signal seit %1$d min</string>
 
     <!-- RideModeScreen.kt -->
     <string name="map_ride_speed_cd">Tempo %1$s Kilometer pro Stunde</string>
@@ -213,6 +215,8 @@
     <string name="map_ride_status_auto_paused">Auto-Pause</string>
     <string name="map_ride_status_paused">Pausiert</string>
     <string name="map_ride_status_recording">Aufzeichnung</string>
+    <string name="map_ride_status_waiting_gps">Warte auf GPS …</string>
+    <string name="map_ride_status_no_gps">Kein GPS (%1$d min)</string>
     <string name="map_ride_show_map_cd">Zur Kartenseite des Fahrmodus wechseln, Aufzeichnung läuft weiter</string>
     <string name="map_ride_show_map_action">Karte</string>
     <string name="map_ride_nav_turn_cd">Nächste Kurve: %1$s Noch %2$s Kilometer auf %3$s.</string>
@@ -279,6 +283,8 @@
     <string name="map_live_status_auto_paused">Auto-Pause</string>
     <string name="map_live_status_paused">Pausiert</string>
     <string name="map_live_status_recording">Aufzeichnung läuft</string>
+    <string name="map_live_status_waiting_gps">Warte auf GPS-Signal …</string>
+    <string name="map_live_status_no_gps">Kein GPS-Signal (%1$d min)</string>
     <plurals name="map_live_points_count">
         <item quantity="one">%1$d Punkt</item>
         <item quantity="other">%1$d Punkte</item>
@@ -479,4 +485,7 @@
     <!-- %1$s = Name der Stufe, z. B. „1000 km gesamt" -->
     <string name="map_highlight_milestone">Meilenstein erreicht: %1$s</string>
     <string name="map_outdoor_climb_boss">BOSS-ANSTIEG</string>
+    <string name="map_outdoor_pill_cd">%1$d XP, %2$d neue Gebiete, %3$d Tropfen</string>
+    <string name="map_outdoor_toast_new_area">+%1$d XP · Neues Gebiet #%2$d!</string>
+    <string name="map_outdoor_toast_km">+%1$d XP · %2$d km</string>
 </resources>

@@ -14,9 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +43,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,30 +149,48 @@ fun HoldToEndButton(
         contentAlignment = Alignment.Center,
     ) {
         val contentColor = if (filled) colors.onError else colors.onErrorContainer
+        val compactButton = minHeight <= 48.dp
+        val maxLabelSize = if (textStyle.fontSize != TextUnit.Unspecified) textStyle.fontSize else 14.sp
+        val minLabelSize = if (maxLabelSize < 10.sp) maxLabelSize else 10.sp
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = if (compactButton) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(iconSize), tint = contentColor)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compactButton) 6.dp else 8.dp))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                BasicText(
                     text = if (showHint) holdHintText else label,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = textStyle,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = minLabelSize,
+                        maxFontSize = maxLabelSize,
+                        stepSize = 1.sp,
+                    ),
+                    style = textStyle.copy(
+                        fontSize = maxLabelSize,
+                        lineHeight = TextUnit.Unspecified,
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor,
+                    ),
                 )
                 if (holdHint != null && !showHint) {
-                    Text(
+                    BasicText(
                         text = holdHint,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor,
+                        softWrap = false,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 9.sp,
+                            maxFontSize = 11.sp,
+                            stepSize = 1.sp,
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            lineHeight = TextUnit.Unspecified,
+                            color = contentColor,
+                        ),
                     )
                 }
             }

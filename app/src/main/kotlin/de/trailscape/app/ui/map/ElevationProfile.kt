@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
@@ -95,11 +96,14 @@ internal fun ElevationProfile(
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.map_elevation_title),
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge,
             )
             Text(
@@ -108,6 +112,7 @@ internal fun ElevationProfile(
                 } else {
                     "${minEle.roundToInt()}–${maxEle.roundToInt()} m"
                 },
+                maxLines = 1,
                 style = MaterialTheme.typography.labelMedium,
                 color = labelColor,
             )
@@ -183,7 +188,11 @@ internal fun ElevationProfile(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("0 km", style = MaterialTheme.typography.labelSmall, color = labelColor)
+            Text(
+                text = stringResource(R.string.common_value_km, "0"),
+                style = MaterialTheme.typography.labelSmall,
+                color = labelColor,
+            )
             Text(
                 text = stringResource(R.string.common_value_km, formats.km(totalKm)),
                 style = MaterialTheme.typography.labelSmall,

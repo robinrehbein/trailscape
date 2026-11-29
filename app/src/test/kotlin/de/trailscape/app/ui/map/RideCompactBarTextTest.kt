@@ -5,6 +5,7 @@ import de.trailscape.app.ui.map.MapTestStrings.en
 import de.trailscape.core.i18n.AppLanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * Tests der reinen Textentscheidungen der Kompaktleiste
@@ -95,5 +96,35 @@ class RideCompactBarTextTest {
             "Recording on auto-pause",
             en(kompaktTempoSpoken(0.0, paused = true, autoPaused = true, language = AppLanguage.EN)),
         )
+    }
+
+    // ---------------------------------------------------------- GPS-Hinweis
+
+    @Test
+    fun `gps status zeigt warten vor dem ersten punkt und stille ab drei minuten`() {
+        assertEquals(
+            "Warte auf GPS-Signal …",
+            de(kompaktGpsStatus(paused = false, autoPaused = false, pointCount = 0, gpsSilentMinutes = null)!!),
+        )
+        assertEquals(
+            "Waiting for GPS signal …",
+            en(kompaktGpsStatus(paused = false, autoPaused = false, pointCount = 0, gpsSilentMinutes = null)!!),
+        )
+        assertEquals(
+            "Kein GPS-Signal seit 3 min",
+            de(kompaktGpsStatus(paused = false, autoPaused = false, pointCount = 12, gpsSilentMinutes = 3)!!),
+        )
+        assertEquals(
+            "No GPS signal for 3 min",
+            en(kompaktGpsStatus(paused = false, autoPaused = false, pointCount = 12, gpsSilentMinutes = 3)!!),
+        )
+        // Auch waehrend Auto-Pause bleibt der GPS-Ausfall sichtbar.
+        assertEquals(
+            "Kein GPS-Signal seit 4 min",
+            de(kompaktGpsStatus(paused = true, autoPaused = true, pointCount = 12, gpsSilentMinutes = 4)!!),
+        )
+        // Bei aktiver GPS-Aufzeichnung oder manueller Pause kein Hinweis.
+        assertNull(kompaktGpsStatus(paused = false, autoPaused = false, pointCount = 1, gpsSilentMinutes = null))
+        assertNull(kompaktGpsStatus(paused = true, autoPaused = false, pointCount = 0, gpsSilentMinutes = 5))
     }
 }
