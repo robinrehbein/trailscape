@@ -15,11 +15,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -44,7 +45,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +62,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,22 +76,28 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.app.indoor.godot.GarageGodotInlineViewport
+import de.trailscape.app.indoor.godot.GarageGodotSessionEffect
+import de.trailscape.app.indoor.godot.GarageGodotSessionState
 import de.trailscape.app.indoor.godot.GarageGodotStageHost
 import de.trailscape.app.indoor.godot.GodotWorldRenderer
-import de.trailscape.app.indoor.render.GarageRider3DPreview
+import de.trailscape.app.indoor.godot.computeGarageCameraOffset
 import de.trailscape.app.indoor.render.LocalGarage3DPreviewEnabled
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
+import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.ScreenHeader
 import de.trailscape.app.ui.components.TrailscapeSecondaryButton
-import de.trailscape.app.ui.indoor.IndoorPage
 import de.trailscape.app.ui.indoor.MutedText
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
+import de.trailscape.app.ui.theme.ScreenPadding
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
+import de.trailscape.app.ui.theme.WindowLayoutClass
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.garage.BikeAccessory
 import de.trailscape.core.garage.FramePattern
@@ -106,11 +116,11 @@ import de.trailscape.core.garage.WheelStyle
 /**
  * # Garage: Fahrer und Rad anpassen (docs/indoor/garage.md)
  *
- * Oben (bzw. auf Tablets quer links fest verankert) die drehbare 3D-Vorschau
- * ([GarageRider3DPreview] mit automatischem 2D-Rueckfall auf [GaragePreview]),
- * darunter bzw. rechts drei Abschnitte — **Fahrer** (Hautton, Helm),
- * **Kleidung** (Trikot, Muster, Akzentfarbe, Hose, Schuhe), **Rad** (Rahmen,
- * Rahmen-Akzent, Lenkerband) — jeweils aus kuratierten Paletten
+ * Oben (bzw. auf Tablets quer links fest verankert) das nicht-scrollende
+ * Live-3D-Fenster auf der Singleton-Godot-4-Ebene ([GarageGodotInlineViewport])
+ * mit nahtlosem Wechsel ins Vollbild-3D-Studio ([GarageGodotStageHost]),
+ * darunter bzw. rechts auf deckender Flaeche die Kategorien fuer Raeder, Helme,
+ * Kits, Laufraeder, Zubehoer und eigene Farben aus kuratierten Paletten
  * ([GaragePalettes]). Rein kosmetisch.
  *
  * Zustandslos: jede Wahl geht als neuer [RiderAvatar] an [onChange].
@@ -126,149 +136,205 @@ fun GarageScreen(
     safeMode: Boolean = false,
 ) {
     val context = LocalContext.current
-    val twoPane = useTwoPaneLayout(LocalWindowLayoutClass.current)
+    val layoutClass = LocalWindowLayoutClass.current
+    val twoPane = useTwoPaneLayout(layoutClass)
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val godotEnabled = remember(context) { GodotWorldRenderer.isEnabled(context) }
-    val showGodotStudioButton = LocalGarage3DPreviewEnabled.current && godotEnabled
+    val godotPreviewAllowed = LocalGarage3DPreviewEnabled.current && godotEnabled
     var godotStudioOpen by rememberSaveable { mutableStateOf(false) }
     val compactScrollState = rememberScrollState()
     val twoPaneScrollState = rememberScrollState()
 
-    if (godotStudioOpen) {
+    val session = remember {
+        GarageGodotSessionState(
+            initialDarkTheme = darkTheme,
+            initialOffsetX = if (twoPane) -0.24f else 0f,
+            initialOffsetY = if (twoPane) 0f else 0.25f,
+        )
+    }
+    LaunchedEffect(darkTheme) {
+        session.studioDarkTheme = darkTheme
+    }
+
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var stageBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+
+    LaunchedEffect(godotStudioOpen, twoPane, rootSize, stageBoundsInRoot) {
+        if (godotStudioOpen) {
+            stageBoundsInRoot = Rect.Zero
+            session.offsetX = 0f
+            session.offsetY = 0f
+        } else if (rootSize.width > 0 && rootSize.height > 0 && !stageBoundsInRoot.isEmpty) {
+            val (ox, oy) = computeGarageCameraOffset(rootSize = rootSize, stageBoundsInRoot = stageBoundsInRoot)
+            session.offsetX = ox
+            session.offsetY = oy
+        } else {
+            session.offsetX = if (twoPane) -0.24f else 0f
+            session.offsetY = if (twoPane) 0f else 0.25f
+        }
+    }
+
+    if (godotPreviewAllowed) {
+        GarageGodotSessionEffect(session = session, avatar = avatar)
+    }
+
+    if (godotStudioOpen && godotPreviewAllowed) {
         GarageGodotStageHost(
             avatar = avatar,
             darkTheme = darkTheme,
             onClose = { godotStudioOpen = false },
             onAvatarChange = onChange,
+            session = session,
             modifier = Modifier.fillMaxSize(),
         )
         return
     }
 
+    val previewCd = stringResource(R.string.garage_preview_cd)
+    val showStudioExpandButton = godotPreviewAllowed && !session.studioFailed
+
     if (twoPane) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { rootSize = it },
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                    .padding(horizontal = TabletScreenPadding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = TabletScreenPadding)
+                    .padding(bottom = 8.dp),
             ) {
                 ScreenHeader(
                     title = stringResource(R.string.garage_title),
                     backLabel = stringResource(R.string.indoor_app_action_back),
                     onBack = onBack,
                 )
-                Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(TabletCardGap),
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                GarageGodotInlineViewport(
+                    session = session,
+                    godotPreviewAllowed = godotPreviewAllowed,
+                    showStudioExpandButton = showStudioExpandButton,
+                    description = previewCd,
+                    onToggleStudioTheme = { session.studioDarkTheme = !session.studioDarkTheme },
+                    onOpenGodotStudio = { godotStudioOpen = true },
+                    stageInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Start).asPaddingValues(),
+                    onStageBoundsChanged = { stageBoundsInRoot = it },
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight(),
+                    bottomOverlay = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom),
+                                )
+                                .padding(horizontal = TabletScreenPadding, vertical = 12.dp),
+                        ) {
+                            BikeSpecsStrip(
+                                avatar = avatar,
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            )
+                        }
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
+                        .verticalScroll(twoPaneScrollState)
+                        .padding(start = TabletCardGap, end = TabletScreenPadding, top = 12.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(0.46f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        GaragePreviewCard(
-                            avatar = avatar,
-                            safeMode = safeMode,
-                            darkTheme = darkTheme,
-                            showGodotStudioButton = showGodotStudioButton,
-                            onOpenGodotStudio = { godotStudioOpen = true },
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            previewModifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 300.dp),
-                        )
-                        if (safeMode) MutedText(stringResource(R.string.garage_safe_mode_hint))
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(0.54f)
-                            .fillMaxHeight()
-                            .verticalScroll(twoPaneScrollState),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        GarageOptionsContent(
-                            avatar = avatar,
-                            onChange = onChange,
-                            progress = progress,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
+                    if (safeMode) MutedText(stringResource(R.string.garage_safe_mode_hint))
+                    GarageOptionsContent(
+                        avatar = avatar,
+                        onChange = onChange,
+                        progress = progress,
+                    )
                 }
             }
         }
     } else {
-        IndoorPage(
-            title = stringResource(R.string.garage_title),
-            onBack = onBack,
-            scrollState = compactScrollState,
-        ) {
-            GaragePreviewCard(
-                avatar = avatar,
-                safeMode = safeMode,
-                darkTheme = darkTheme,
-                showGodotStudioButton = showGodotStudioButton,
-                onOpenGodotStudio = { godotStudioOpen = true },
-                modifier = Modifier.fillMaxWidth(),
-                previewModifier = Modifier.fillMaxWidth().height(240.dp),
-            )
-            if (safeMode) MutedText(stringResource(R.string.garage_safe_mode_hint))
-            GarageOptionsContent(
-                avatar = avatar,
-                onChange = onChange,
-                progress = progress,
-            )
+        val horizontalPad = if (layoutClass == WindowLayoutClass.Compact) ScreenPadding else TabletScreenPadding
+        val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val bottomSpace = maxOf(LocalFloatingNavigationBarSpace.current, systemBottom)
+        val screenHeightDp = LocalConfiguration.current.screenHeightDp
+        val compactViewportHeight = when {
+            layoutClass == WindowLayoutClass.Medium && screenHeightDp >= 700 -> 340.dp
+            screenHeightDp < 560 -> 210.dp
+            else -> 270.dp
         }
-    }
-}
 
-@Composable
-private fun GaragePreviewCard(
-    avatar: RiderAvatar,
-    safeMode: Boolean,
-    darkTheme: Boolean,
-    showGodotStudioButton: Boolean,
-    onOpenGodotStudio: () -> Unit,
-    modifier: Modifier = Modifier,
-    previewModifier: Modifier = Modifier,
-) {
-    var usingFallback by remember { mutableStateOf(false) }
-    val previewCd = stringResource(R.string.garage_preview_cd)
-    AtlasCard(modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GarageRider3DPreview(
-                avatar = avatar,
-                safeMode = safeMode,
-                darkTheme = darkTheme,
-                description = previewCd,
-                modifier = previewModifier,
-                onFallbackChanged = { usingFallback = it },
-            ) { fallbackModifier ->
-                GaragePreview(
-                    avatar = avatar,
-                    description = previewCd,
-                    modifier = fallbackModifier,
-                    darkTheme = darkTheme,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { rootSize = it },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(start = horizontalPad, top = horizontalPad, end = horizontalPad),
+            ) {
+                ScreenHeader(
+                    title = stringResource(R.string.garage_title),
+                    backLabel = stringResource(R.string.indoor_app_action_back),
+                    onBack = onBack,
                 )
             }
-            MutedText(
-                stringResource(
-                    if (usingFallback) R.string.garage_preview_fallback_hint else R.string.garage_preview_hint,
-                ),
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            GarageGodotInlineViewport(
+                session = session,
+                godotPreviewAllowed = godotPreviewAllowed,
+                showStudioExpandButton = showStudioExpandButton,
+                description = previewCd,
+                onToggleStudioTheme = { session.studioDarkTheme = !session.studioDarkTheme },
+                onOpenGodotStudio = { godotStudioOpen = true },
+                stageInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                onStageBoundsChanged = { stageBoundsInRoot = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(compactViewportHeight),
             )
-            if (showGodotStudioButton) {
-                TrailscapeSecondaryButton(
-                    onClick = onOpenGodotStudio,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        Icons.Outlined.ViewInAr,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.indoor_app_garage_studio_action))
-                }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .verticalScroll(compactScrollState)
+                    .padding(horizontal = horizontalPad, vertical = 12.dp)
+                    .padding(bottom = bottomSpace),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BikeSpecsStrip(avatar = avatar)
+                if (safeMode) MutedText(stringResource(R.string.garage_safe_mode_hint))
+                GarageOptionsContent(
+                    avatar = avatar,
+                    onChange = onChange,
+                    progress = progress,
+                )
             }
-            BikeSpecsStrip(avatar = avatar)
         }
     }
 }
@@ -534,7 +600,11 @@ private fun BikeModelCard(
 }
 
 @Composable
-private fun BikeSpecsStrip(avatar: RiderAvatar, modifier: Modifier = Modifier) {
+private fun BikeSpecsStrip(
+    avatar: RiderAvatar,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+) {
     val formats = LocalAppFormats.current
     val specs = remember(avatar) { GarageCatalog.effectiveSpecs(avatar) }
     val weightText = stringResource(
@@ -544,7 +614,7 @@ private fun BikeSpecsStrip(avatar: RiderAvatar, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = containerColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(

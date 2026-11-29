@@ -30,8 +30,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Prueft das Fallback-Verhalten von [GarageRider3DPreview] unter Robolectric
- * (ohne native Filament-Bibliotheken) sowie bei explizit abgeschalteter 3D-Vorschau.
+ * Prueft das Studio-Platzhalter-Verhalten von [GarageRider3DPreview] und
+ * [GarageScreen] unter Robolectric (ohne native 3D-Bibliothek / [MainActivity])
+ * sowie bei explizit abgeschalteter 3D-Vorschau.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = TestLocales.DE, application = ScreenshotApplication::class)
@@ -49,7 +50,8 @@ class GarageRider3DPreviewTest {
     )
 
     @Test
-    fun `deaktivierte 3D-Vorschau rendert direkt den Canvas-Fallback und meldet Fallback`() {
+    fun `deaktivierte 3D-Vorschau rendert Studio-Platzhalter und meldet Fallback`() {
+        val app = RuntimeEnvironment.getApplication()
         val fallbackStates = mutableListOf<Boolean>()
         val cd = "Garagen-Vorschau Test"
         compose.setContent {
@@ -71,10 +73,12 @@ class GarageRider3DPreviewTest {
         compose.waitForIdle()
         assertEquals(listOf(true), fallbackStates)
         compose.onNodeWithContentDescription(cd).assertExists()
+        compose.onNodeWithText(app.getString(R.string.garage_preview_fallback_hint)).assertExists()
     }
 
     @Test
-    fun `ohne native Filament-Bibliothek faellt die Vorschau sauber und ohne Absturz auf Canvas zurueck`() {
+    fun `ohne native Filament-Bibliothek faellt die Vorschau sauber auf den Studio-Platzhalter zurueck`() {
+        val app = RuntimeEnvironment.getApplication()
         var fallback = false
         val cd = "Garagen-Vorschau ohne Grafik"
         compose.setContent {
@@ -94,10 +98,29 @@ class GarageRider3DPreviewTest {
         compose.waitForIdle()
         assertTrue("ohne native Bibliothek muss der Fallback aktiv sein", fallback)
         compose.onAllNodesWithContentDescription(cd).assertCountEquals(1)
+        compose.onNodeWithText(app.getString(R.string.garage_preview_fallback_hint)).assertExists()
     }
 
     @Test
-    fun `GarageScreen zeigt bei fehlender 3D-Grafik die Ersatzansicht samt Hinweis`() {
+    fun `GarageScreen zeigt bei deaktivierter 3D-Vorschau den Studio-Platzhalter samt Hinweis`() {
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            TrailscapeTheme {
+                ProvideTestLanguage {
+                    CompositionLocalProvider(LocalGarage3DPreviewEnabled provides false) {
+                        GarageScreen(avatar = customAvatar, onChange = {}, onBack = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(app.getString(R.string.garage_preview_cd)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.garage_preview_fallback_hint)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_action)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `GarageScreen zeigt ohne MainActivity den 3D-Ladeplatzhalter mit Studio-Knopf`() {
         val app = RuntimeEnvironment.getApplication()
         compose.setContent {
             TrailscapeTheme {
@@ -108,6 +131,7 @@ class GarageRider3DPreviewTest {
         }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(app.getString(R.string.garage_preview_cd)).assertExists()
-        compose.onNodeWithText(app.getString(R.string.garage_preview_fallback_hint)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_loading)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_action)).assertExists()
     }
 }

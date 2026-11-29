@@ -203,13 +203,23 @@ internal object GodotWorldBridge {
         )
     }
 
-    private fun encodeGarageMode(enabled: Boolean, orbitDeg: Float, darkTheme: Boolean): String {
+    private fun encodeGarageMode(
+        enabled: Boolean,
+        orbitDeg: Float,
+        darkTheme: Boolean,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
+    ): String {
         val safeOrbitDeg = if (orbitDeg.isFinite()) orbitDeg else 28f
+        val safeOffsetX = if (offsetX.isFinite()) offsetX.coerceIn(-0.45f, 0.45f) else 0f
+        val safeOffsetY = if (offsetY.isFinite()) offsetY.coerceIn(-0.45f, 0.45f) else 0f
         return buildJsonObject {
             put("type", "GARAGE_MODE")
             put("enabled", enabled)
             put("orbitDeg", safeOrbitDeg)
             put("darkTheme", darkTheme)
+            put("offsetX", safeOffsetX)
+            put("offsetY", safeOffsetY)
         }.toString()
     }
 
@@ -217,10 +227,12 @@ internal object GodotWorldBridge {
         enabled: Boolean,
         orbitDeg: Float = 28f,
         darkTheme: Boolean = false,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
     ) {
         synchronized(queueLock) {
             garageModeRequested.set(enabled)
-            commands.add(encodeGarageMode(enabled, orbitDeg, darkTheme))
+            commands.add(encodeGarageMode(enabled, orbitDeg, darkTheme, offsetX, offsetY))
         }
     }
 
