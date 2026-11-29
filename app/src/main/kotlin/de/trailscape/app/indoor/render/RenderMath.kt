@@ -91,30 +91,76 @@ fun translationMatrix(x: Double, y: Double, z: Double): FloatArray = identityMat
  * bringt +Z auf die Fahrtrichtung ([headingForward]), die Drehung um X hebt
  * die Nase. Ergebnis spaltenweise.
  */
-fun modelMatrix(position: V3, headingDeg: Double, gradePct: Double): FloatArray {
+fun modelMatrix(position: V3, headingDeg: Double, gradePct: Double, rollRad: Double = 0.0): FloatArray {
     val a = Math.toRadians(180.0 - headingDeg)
     val p = -atan(gradePct.coerceIn(-60.0, 60.0) / 100.0)
     val ca = cos(a)
     val sa = sin(a)
     val cp = cos(p)
     val sp = sin(p)
-    // R_y(a) = [ca 0 sa; 0 1 0; -sa 0 ca], R_x(p) = [1 0 0; 0 cp -sp; 0 sp cp]
-    // R = R_y · R_x
-    val r00 = ca
-    val r01 = sa * sp
-    val r02 = sa * cp
-    val r10 = 0.0
-    val r11 = cp
-    val r12 = -sp
-    val r20 = -sa
-    val r21 = ca * sp
-    val r22 = ca * cp
+    // R_y(a) · R_x(p)
+    val yx00 = ca
+    val yx01 = sa * sp
+    val yx02 = sa * cp
+    val yx10 = 0.0
+    val yx11 = cp
+    val yx12 = -sp
+    val yx20 = -sa
+    val yx21 = ca * sp
+    val yx22 = ca * cp
+
+    if (kotlin.math.abs(rollRad) < 1e-6) {
+        return floatArrayOf(
+            yx00.toFloat(), yx10.toFloat(), yx20.toFloat(), 0f,
+            yx01.toFloat(), yx11.toFloat(), yx21.toFloat(), 0f,
+            yx02.toFloat(), yx12.toFloat(), yx22.toFloat(), 0f,
+            position.x.toFloat(), position.y.toFloat(), position.z.toFloat(), 1f,
+        )
+    }
+    // Rechtsmultiplikation mit R_z(rollRad): Neigung um die Laengsachse (+Z)
+    val cr = cos(rollRad)
+    val sr = sin(rollRad)
+    val r00 = yx00 * cr + yx01 * sr
+    val r01 = -yx00 * sr + yx01 * cr
+    val r10 = yx10 * cr + yx11 * sr
+    val r11 = -yx10 * sr + yx11 * cr
+    val r20 = yx20 * cr + yx21 * sr
+    val r21 = -yx20 * sr + yx21 * cr
     return floatArrayOf(
         r00.toFloat(), r10.toFloat(), r20.toFloat(), 0f,
         r01.toFloat(), r11.toFloat(), r21.toFloat(), 0f,
-        r02.toFloat(), r12.toFloat(), r22.toFloat(), 0f,
+        yx02.toFloat(), yx12.toFloat(), yx22.toFloat(), 0f,
         position.x.toFloat(), position.y.toFloat(), position.z.toFloat(), 1f,
     )
+}
+
+/**
+ * Natuerliche Seitenneigung (Kurvenlage + Wiegetritt am steilen Berg) fuer
+ * den 3D-Fahrer in Bogenmass. Positiv = nach links gelehnt.
+ */
+fun riderRollRad(
+    track: WorldTrack,
+    distM: Double,
+    speedMps: Double,
+    gradePct: Double,
+    cadenceRpm: Double,
+    crankPhase: Double,
+): Double {
+    val p0 = track.poseExtended(distM - 6.0)
+    val p1 = track.poseExtended(distM + 6.0)
+    var dh = p1.headingDeg - p0.headingDeg
+    while (dh > 180.0) dh -= 360.0
+    while (dh < -180.0) dh += 360.0
+    val kappa = Math.toRadians(dh) / 12.0
+    val v = speedMps.coerceIn(0.0, 25.0)
+    // Kurvenlage in die Kurve hinein
+    val cornerLean = (-atan(v * v * kappa / 9.81) * 0.55)
+        .coerceIn(-Math.toRadians(11.0), Math.toRadians(11.0))
+    // Wiegetritt am steilen Berg (>= 6.5 % Steigung, niedrige/mittlere Trittfrequenz)
+    val climbWeight = ((gradePct - 6.0) / 3.0).coerceIn(0.0, 1.0)
+    val cadenceWeight = if (cadenceRpm in 35.0..78.0) 1.0 else 0.0
+    val rock = sin(crankPhase * 2.0 * Math.PI) * Math.toRadians(4.5) * climbWeight * cadenceWeight
+    return (cornerLean + rock).coerceIn(-Math.toRadians(14.0), Math.toRadians(14.0))
 }
 
 /** Wendet eine spaltenweise 4×4-Matrix auf einen Punkt an. */

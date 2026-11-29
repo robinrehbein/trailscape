@@ -16,6 +16,8 @@ import de.trailscape.app.ui.MoreSection
 import de.trailscape.app.ui.prepareShareDirectory
 import de.trailscape.app.ui.withCause
 import de.trailscape.core.Ride
+import de.trailscape.core.SHARE_END_RADIUS_M
+import de.trailscape.core.rideToFit
 import de.trailscape.core.rideToGpx
 import de.trailscape.core.safeFileName
 import java.io.File
@@ -74,7 +76,19 @@ internal fun RideShareDialog(
             onDismiss()
             scope.launch {
                 try {
-                    shareRideGpx(context, ride)
+                    shareRideGpx(context, ride, hideEnds = hideEnds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    appViewModel.showMessage(withCause(context.getString(R.string.rides_share_gpx_error), e))
+                }
+            }
+        },
+        onShareFit = {
+            onDismiss()
+            scope.launch {
+                try {
+                    shareRideFit(context, ride, hideEnds = hideEnds)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -127,11 +141,12 @@ internal fun RideShareDialog(
  * mitwaechst; frische bleiben liegen, weil die Empfaenger-App sie erst nach
  * dem Chooser liest.
  */
-internal suspend fun shareRideGpx(context: Context, ride: Ride) {
+internal suspend fun shareRideGpx(context: Context, ride: Ride, hideEnds: Boolean = false) {
+    val trimM = if (hideEnds) SHARE_END_RADIUS_M else 0.0
     val uri = withContext(Dispatchers.IO) {
         val dir = prepareShareDirectory(context.cacheDir)
         val file = File(dir, "${safeFileName(ride.name)}.gpx")
-        file.writeText(rideToGpx(ride), Charsets.UTF_8)
+        file.writeText(rideToGpx(ride, privacyTrimMeters = trimM), Charsets.UTF_8)
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
@@ -140,6 +155,29 @@ internal suspend fun shareRideGpx(context: Context, ride: Ride) {
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_SUBJECT, ride.name)
         putExtra(Intent.EXTRA_TITLE, ride.name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, context.getString(R.string.rides_share_gpx_chooser_title)))
+}
+
+/**
+ * Teilt eine Tour als standardkonforme `.fit`-Datei (Garmin/Strava/Wahoo/intervals.icu),
+ * optional mit ausgeblendetem Start/Ziel ([hideEnds]).
+ */
+internal suspend fun shareRideFit(context: Context, ride: Ride, hideEnds: Boolean = false) {
+    val trimM = if (hideEnds) SHARE_END_RADIUS_M else 0.0
+    val uri = withContext(Dispatchers.IO) {
+        val dir = prepareShareDirectory(context.cacheDir)
+        val file = File(dir, "${safeFileName(ride.name)}.fit")
+        file.writeBytes(rideToFit(ride, privacyTrimMeters = trimM))
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/octet-stream"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, ride.name)
+        putExtra(Intent.EXTRA_TITLE, "${ride.name}.fit")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(send, context.getString(R.string.rides_share_gpx_chooser_title)))

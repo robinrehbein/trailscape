@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BluetoothConnected
@@ -154,6 +155,9 @@ fun IndoorRideScreen(
     onNudgeStart: (Double) -> Unit = {},
     onReleaseStart: () -> Unit = {},
     onDismissDayEnd: () -> Unit = {},
+    onSkipErgStep: () -> Unit = {},
+    onActivatePowerUp: () -> Unit = {},
+    onRideOn: () -> Unit = {},
 ) {
     CockpitTheme {
         val session = ui.session
@@ -181,6 +185,9 @@ fun IndoorRideScreen(
             onDemoPower = onDemoPower,
             onDemoCadence = onDemoCadence,
             onErgAdjust = onErgAdjust,
+            onSkipErgStep = onSkipErgStep,
+            onActivatePowerUp = onActivatePowerUp,
+            onRideOn = onRideOn,
             onDismissNotice = onDismissNotice,
             onRideWithoutWorld = onRideWithoutWorld,
             onShowDevices = { showDevices = true },
@@ -273,6 +280,121 @@ fun IndoorRideScreen(
     }
 }
 
+/**
+ * Zwift-Overlays im Mittelbereich des HUD: Windschatten-Badge, 2D-Minimap,
+ * Fahrerliste (Pacer/Geist) und farbiges ERG-Intervallprofil mit Ueberspringen.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
+    ui: IndoorRideUi,
+    session: IndoorSessionState,
+    chromeHidden: Boolean,
+    actions: HudActions,
+) {
+    // Oben mittig: Zwift Level/XP/Drops-Leiste + Windschatten-Badge + XP/Ride-On/Level-Up-Banner
+    Column(
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ui.progression?.let { prog ->
+            ZwiftXpDropsBar(progression = prog)
+            prog.levelUpTo?.let { lvl ->
+                Surface(color = Color(0xFFFC6719), shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        text = stringResource(R.string.indoor_app_level_up_banner, lvl),
+                        style = hudStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            prog.recentToast?.let { toast ->
+                Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        text = toast,
+                        style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), Color(0xFFFC6719)),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+        if (ui.rideOnActive) {
+            Surface(color = Color(0xFF0EA5E9), shape = RoundedCornerShape(999.dp)) {
+                Text(
+                    text = stringResource(R.string.indoor_app_ride_on_toast),
+                    style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                )
+            }
+        }
+        if (ui.draftSavingsPct >= 5) {
+            DraftingHudBadge(savingsPct = ui.draftSavingsPct)
+        }
+    }
+
+    // Oben rechts: 2D-Minimap & Fahrerliste (Pacer, Peloton, Geist)
+    if (!chromeHidden && (ui.minimapPoints.size >= 2 || ui.nearbyRiders.isNotEmpty())) {
+        Column(
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (ui.minimapPoints.size >= 2) {
+                val len = (ui.profile?.lengthM ?: 1.0).coerceAtLeast(1.0)
+                val rFrac = ((session.routeDistM % len) / len).toFloat().coerceIn(0f, 1f)
+                val gFrac = session.ghost?.let { ((it.distM % len) / len).toFloat().coerceIn(0f, 1f) }
+                val pFrac = ui.pacerDistM?.let { ((it % len) / len).toFloat().coerceIn(0f, 1f) }
+                IndoorRouteMinimap(
+                    pointsXY = ui.minimapPoints,
+                    riderFraction = rFrac,
+                    ghostFraction = gFrac,
+                    pacerFraction = pFrac,
+                    pacerColor = ui.pacerColorHex?.let { Color(it) } ?: Color(0xFFF59E0B),
+                )
+            }
+            if (ui.nearbyRiders.isNotEmpty()) {
+                NearbyRidersHudPanel(riders = ui.nearbyRiders)
+            }
+        }
+    }
+
+    // Unten links: Power-Up-Slot & Ride-On 👍 (waehrend der Fahrt)
+    if (!chromeHidden && ui.start == null && ui.progression != null) {
+        ZwiftActionCluster(
+            powerUp = ui.powerUp,
+            onActivatePowerUp = actions.onActivatePowerUp,
+            onRideOn = actions.onRideOn,
+            rideOnActive = ui.rideOnActive,
+            modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 56.dp),
+        )
+    }
+
+    // Unten mittig: ERG-Intervallprofil oder Live-Leistungs-Zonenband
+    val ergWkt = ui.ergWorkout
+    val ergSt = session.erg
+    if (ui.start == null) {
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (ergWkt != null && ergSt != null) {
+                ErgWorkoutHudBar(
+                    workout = ergWkt,
+                    erg = ergSt,
+                    onSkipStep = actions.onSkipErgStep,
+                    ergStar = ui.ergStar,
+                )
+            } else if (!chromeHidden && ui.powerHistoryW.size >= 4) {
+                ZwiftPowerTimelineGraph(
+                    powerHistoryW = ui.powerHistoryW,
+                    hrHistoryBpm = ui.hrHistoryBpm,
+                    ftpW = ui.ftpW,
+                )
+            }
+        }
+    }
+}
+
 /** Alle Rueckrufe des HUD gebuendelt, damit die Layouts schlank bleiben. */
 private class HudActions(
     val onShift: (ShifterEvent) -> Unit,
@@ -282,6 +404,9 @@ private class HudActions(
     val onDemoPower: (Int) -> Unit,
     val onDemoCadence: (Int) -> Unit,
     val onErgAdjust: (Int) -> Unit,
+    val onSkipErgStep: () -> Unit,
+    val onActivatePowerUp: () -> Unit,
+    val onRideOn: () -> Unit,
     val onDismissNotice: () -> Unit,
     val onRideWithoutWorld: (() -> Unit)?,
     val onShowDevices: () -> Unit,
@@ -505,6 +630,7 @@ private fun PortraitHud(
                     }
                 }
             }
+            ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
             if (ui.start == null) {
                 val cardModifier = if (showWorld) {
                     // Mit Welt oben in der Mitte: frei von der Knopfspalte unten rechts.
@@ -642,6 +768,7 @@ private fun LandscapeHud(
                         }
                     }
                 }
+                ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
                 if (ui.start == null) {
                     val dayEnd = ui.dayEnd
                     if (dayEnd != null) {
@@ -661,6 +788,7 @@ private fun LandscapeHud(
                         Box(modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 340.dp)) {
                             DemoPanel(ui = ui, chromeHidden = chromeHidden, actions = actions)
                         }
+                        ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
                         if (ui.start == null) {
                             val dayEnd = ui.dayEnd
                             if (dayEnd != null) {
@@ -688,6 +816,7 @@ private fun LandscapeHud(
                                 }
                             }
                         }
+                        ZwiftHudOverlays(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
                         if (ui.start == null) {
                             val dayEnd = ui.dayEnd
                             if (dayEnd != null) {

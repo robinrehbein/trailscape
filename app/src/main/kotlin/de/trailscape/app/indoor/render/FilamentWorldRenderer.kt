@@ -103,6 +103,8 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
     private var cockpit: CockpitActor? = null
     private var ghost: AvatarActor? = null
     private var life: LifeLayer? = null
+    private var arches: RouteArchLayer? = null
+    private var pacerLayer: Pacer3DLayer? = null
     private var otherRidersEnabled = true
     private var staticScene: LoadedAsset? = null
     private var streamer: TileStreamer? = null
@@ -567,6 +569,9 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
         }
         track = newTrack
         life?.setTrack(newTrack)
+        if (arches == null && !guard.safeMode) arches = RouteArchLayer(c)
+        arches?.setTrack(newTrack)
+        if (pacerLayer == null && !guard.safeMode) pacerLayer = Pacer3DLayer(c)
         offset = startOffset(newTrack)
         c.setWorldOffset(offset)
         runStage(RenderStage.SCENE) { applySky(c) }
@@ -696,6 +701,7 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
         staticScene = null
         track = null
         life?.setTrack(null)
+        arches?.setTrack(null)
     }
 
     private fun teardownFilament() {
@@ -705,6 +711,10 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
         rider?.let { runCatching { it.destroy() } }
         life?.let { runCatching { it.destroy() } }
         life = null
+        arches?.let { runCatching { it.destroy() } }
+        arches = null
+        pacerLayer?.let { runCatching { it.destroy() } }
+        pacerLayer = null
         cockpit?.let { runCatching { it.destroy() } }
         cockpit = null
         ghost?.let { runCatching { it.destroy() } }
@@ -798,11 +808,19 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
                 c.applyFog(settings.fog, skyLighting?.fogDensity ?: 1e-4, skyLighting?.fogColor ?: Rgb(0.7, 0.75, 0.8), fogHeight())
             }
 
-            // Fahrer
+            // Fahrer (mit Kurvenlage und Wiegetritt am steilen Berg)
             val laneR = riderLane.step(laneOffsetM(widthAt(t, riderMotion.distM)), dt)
             rider?.let { a ->
                 val p = here.lateral(laneR) - offset
-                a.place(modelMatrix(p, here.headingDeg, here.gradePct))
+                val roll = riderRollRad(
+                    track = t,
+                    distM = riderMotion.distM,
+                    speedMps = riderMotion.speedMps,
+                    gradePct = here.gradePct,
+                    cadenceRpm = state?.rider?.cadenceRpm ?: 0.0,
+                    crankPhase = riderMotion.crankPhase,
+                )
+                a.place(modelMatrix(p, here.headingDeg, here.gradePct, roll))
                 a.animate(riderMotion.crankPhase, riderMotion.wheelPhase)
             }
             // Geist
@@ -818,11 +836,23 @@ internal class FilamentWorldRenderer(context: Context) : WorldRenderer {
                 }
             }
 
-            // Andere Radfahrer und Voegel (rein dekorativ)
+            // Andere Radfahrer und Voegel (rein dekorativ) + 3D-Streckenboegen
             life?.let { l ->
                 stage = RenderStage.FRAME
                 l.update(dt, riderMotion.distM, riderMotion.speedMps, laneR, riderWorld, headingForward(here.headingDeg), offset, settings, otherRidersEnabled)
             }
+            arches?.let { a ->
+                a.setEnabled(settings.props)
+                a.update(t, riderMotion.distM, offset)
+            }
+            pacerLayer?.update(
+                track = t,
+                pacer = state?.pacer,
+                pack = state?.packRiders.orEmpty(),
+                offset = offset,
+                dt = dt,
+                paused = state?.paused == true,
+            )
 
             // Kamera; am Lenker statt des Fahrers das Cockpit (die Kamera saesse sonst in seinem Kopf)
             val pose = rig.update(t, riderMotion.distM, laneR, dt, riderMotion.speedMps)

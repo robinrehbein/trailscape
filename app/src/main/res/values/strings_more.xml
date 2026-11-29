@@ -456,4 +456,12 @@
     <string name="more_report_discard_action">Verwerfen</string>
     <string name="more_report_no_browser_error">Kein Browser gefunden — bitte „Teilen“ benutzen.</string>
     <string name="more_report_github_action">Auf GitHub melden</string>
+    <!-- Raeder & Verschleiss -->
+    <string name="more_gear_title">Räder &amp; Verschleiß</string>
+    <string name="more_gear_add">Hinzufügen</string>
+    <string name="more_gear_empty">Noch kein Rad angelegt. Lege deine Räder an, um Kilometerstand und Ketten-/Reifenverschleiß zu verfolgen.</string>
+    <string name="more_gear_reset_cd">Komponente als erneuert markieren</string>
+    <string name="more_gear_add_title">Neues Rad</string>
+    <string name="more_gear_name_label">Name (z. B. Rennrad, Gravel)</string>
+    <string name="more_gear_initial_km_label">Start-Kilometerstand (km)</string>
 </resources>

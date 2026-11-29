@@ -59,6 +59,23 @@ private val prettyJson: Json = Json {
 fun rideToGpx(ride: Ride): String = buildGpx(ride.name, ride.points, time = ride.createdAt)
 
 /**
+ * GPX-Export mit optionaler Privatzone (kuerzt Start und Ziel bei Aussenfahrten
+ * um [privacyTrimMeters], falls > 0).
+ */
+fun rideToGpx(ride: Ride, privacyTrimMeters: Double): String {
+    val pts = if (privacyTrimMeters > 0.0 && !ride.indoor) {
+        trimTrackEnds(ride.points, radiusM = privacyTrimMeters).ifEmpty { ride.points }
+    } else {
+        ride.points
+    }
+    return buildGpx(ride.name, pts, time = ride.createdAt)
+}
+
+/** FIT-Export einer einzelnen Tour (optional mit Privatzone am Start/Ziel). */
+fun rideToFit(ride: Ride, privacyTrimMeters: Double = 0.0): ByteArray =
+    FitEncoder.encodeFitActivity(ride, privacyTrimMeters = privacyTrimMeters)
+
+/**
  * Macht einen Tournamen dateisystemtauglich (nur Buchstaben, Ziffern, `-`
  * und `_`), z. B. fuer den Dateinamen eines GPX- oder Backup-Exports.
  */

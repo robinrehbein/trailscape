@@ -166,6 +166,11 @@ fun IndoorHomeScreen(
     headerExtra: (@Composable () -> Unit)? = null,
     onOpenGarage: (() -> Unit)? = null,
     onLoadPreview: (suspend (String) -> List<Float>)? = null,
+    selectedPacer: de.trailscape.core.indoor.PacerTier? = null,
+    onSelectPacer: ((de.trailscape.core.indoor.PacerTier?) -> Unit)? = null,
+    onOpenWorkoutLibrary: (() -> Unit)? = null,
+    riderProgression: de.trailscape.core.indoor.RiderProgression? = null,
+    selectedWorkoutTitle: String? = null,
 ) {
     val lang = LocalAppFormats.current.language.tag
     val readiness = indoorRouteReadiness(
@@ -228,6 +233,15 @@ fun IndoorHomeScreen(
                             ) {
                                 headerExtra?.invoke()
                                 TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
+                                if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
+                                    ZwiftHomeHubCard(
+                                        progression = riderProgression,
+                                        selectedPacer = selectedPacer,
+                                        selectedWorkoutTitle = selectedWorkoutTitle,
+                                        onSelectPacer = onSelectPacer,
+                                        onOpenWorkouts = onOpenWorkoutLibrary,
+                                    )
+                                }
                                 day?.let {
                                     IndoorDayCard(
                                         ui = it,
@@ -243,6 +257,9 @@ fun IndoorHomeScreen(
                                     onModeChange = onModeChange,
                                     onGhostChange = onGhostChange,
                                     initiallyOpen = initialOptionsOpen,
+                                    selectedPacer = selectedPacer,
+                                    onSelectPacer = onSelectPacer,
+                                    onOpenWorkoutLibrary = onOpenWorkoutLibrary,
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                             }
@@ -377,6 +394,15 @@ fun IndoorHomeScreen(
         },
     ) {
         TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
+        if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
+            ZwiftHomeHubCard(
+                progression = riderProgression,
+                selectedPacer = selectedPacer,
+                selectedWorkoutTitle = selectedWorkoutTitle,
+                onSelectPacer = onSelectPacer,
+                onOpenWorkouts = onOpenWorkoutLibrary,
+            )
+        }
 
         // Training des Tages: eine passende Strecke ohne weitere Auswahl.
         day?.let {
@@ -390,7 +416,15 @@ fun IndoorHomeScreen(
             )
         }
 
-        OptionsCard(route = route, onModeChange = onModeChange, onGhostChange = onGhostChange, initiallyOpen = initialOptionsOpen)
+        OptionsCard(
+            route = route,
+            onModeChange = onModeChange,
+            onGhostChange = onGhostChange,
+            initiallyOpen = initialOptionsOpen,
+            selectedPacer = selectedPacer,
+            onSelectPacer = onSelectPacer,
+            onOpenWorkoutLibrary = onOpenWorkoutLibrary,
+        )
 
         Eyebrow(stringResource(R.string.indoor_app_route_tab_own))
         ownOptions.forEach { option ->
@@ -724,6 +758,11 @@ private fun OptionsCard(
     onModeChange: (IndoorMode) -> Unit,
     onGhostChange: (IndoorGhostOption) -> Unit,
     initiallyOpen: Boolean,
+    selectedPacer: de.trailscape.core.indoor.PacerTier? = null,
+    onSelectPacer: ((de.trailscape.core.indoor.PacerTier?) -> Unit)? = null,
+    onOpenWorkoutLibrary: (() -> Unit)? = null,
+    riderProgression: de.trailscape.core.indoor.RiderProgression? = null,
+    selectedWorkoutTitle: String? = null,
 ) {
     var open by rememberSaveable { mutableStateOf(initiallyOpen) }
     val summary = listOf(
@@ -780,9 +819,22 @@ private fun OptionsCard(
                 if (route.ergTitle == null && !route.loadingOptions) {
                     MutedText(stringResource(R.string.indoor_app_mode_erg_unavailable))
                 }
+                if (onOpenWorkoutLibrary != null) {
+                    TrailscapeSecondaryButton(
+                        onClick = onOpenWorkoutLibrary,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.indoor_app_workouts_title))
+                    }
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(stringResource(R.string.indoor_app_route_section_ghost), style = MaterialTheme.typography.titleSmall)
                 GhostChooser(ui = route, onGhostChange = onGhostChange)
+                if (onSelectPacer != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(stringResource(R.string.indoor_app_pacer_section_title), style = MaterialTheme.typography.titleSmall)
+                    PacerSelectorRow(selected = selectedPacer, onSelect = onSelectPacer)
+                }
             }
         }
     }

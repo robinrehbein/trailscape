@@ -38,11 +38,26 @@ data class ActorState(val distM: Double, val speedMps: Double, val cadenceRpm: D
  *   (`SystemClock.elapsedRealtime()`) — dieselbe Uhr wie `IndoorSessionState.nowMs`.
  * @property paused die Fahrt steht (Pause): nichts fortschreiben, Beine und Raeder anhalten.
  */
+/**
+ * Ein 3D-Tempomacher (RoboPacer) oder Peloton-Mitfahrer fuer die 3D-Darstellung.
+ *
+ * @property badgeColorHex Farbe des leuchtenden Holo-Beacons ueber dem Pacer (ARGB).
+ */
+data class PacerWorldActor(
+    val distM: Double,
+    val speedMps: Double,
+    val cadenceRpm: Double,
+    val lateralOffsetM: Double = 0.0,
+    val badgeColorHex: Long = 0xFFF59E0B,
+)
+
 data class WorldState(
     val timeMs: Long,
     val rider: ActorState,
     val ghost: ActorState? = null,
     val paused: Boolean = false,
+    val pacer: PacerWorldActor? = null,
+    val packRiders: List<PacerWorldActor> = emptyList(),
 )
 
 /** Kameraeinstellung. */

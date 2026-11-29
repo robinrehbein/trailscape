@@ -201,6 +201,10 @@ fun ProgressContent(
                 onShortSleeperHintShown = appViewModel::markShortSleeperHintShown,
             )
         }
+        if (rides.isNotEmpty()) {
+            item(key = "calendar") { TrainingCalendarCard(rides = rides) }
+            item(key = "yearly-recap") { YearlyRecapCard(rides = rides, year = today.year) }
+        }
     }
 
     if (showYearGoal) {

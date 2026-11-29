@@ -101,6 +101,7 @@ internal fun ShareRideDialog(
     onDismiss: () -> Unit,
     onShareGpx: () -> Unit,
     onShareImage: (ShareCardFormat) -> Unit,
+    onShareFit: (() -> Unit)? = null,
     extraRows: (@Composable () -> Unit)? = null,
 ) {
     var selected by rememberSaveable(ride.id) { mutableIntStateOf(SEGMENT_STORY) }
@@ -136,13 +137,15 @@ internal fun ShareRideDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                val options = buildList {
+                    add(stringResource(R.string.rides_share_story_option))
+                    add(stringResource(R.string.rides_share_square_option))
+                    add(stringResource(R.string.rides_share_gpx_option))
+                    if (onShareFit != null) add("FIT")
+                }
                 PillSegments(
-                    options = listOf(
-                        stringResource(R.string.rides_share_story_option),
-                        stringResource(R.string.rides_share_square_option),
-                        stringResource(R.string.rides_share_gpx_option),
-                    ),
-                    selectedIndex = selected,
+                    options = options,
+                    selectedIndex = selected.coerceAtMost(options.lastIndex),
                     onSelect = { selected = it },
                     // Der Dialog ist selbst surfaceContainerHigh; eine leichte
                     // Toenung aus der Textfarbe hebt die Spur in beiden Themen ab.
@@ -175,6 +178,14 @@ internal fun ShareRideDialog(
                         )
                     }
                 } else {
+                    if (!ride.indoor && ride.points.size >= 2) {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.rides_share_hide_ends_title),
+                            subtitle = stringResource(R.string.rides_share_hide_ends_subtitle, SHARE_END_RADIUS_M.toInt()),
+                            checked = hideEnds,
+                            onCheckedChange = onHideEndsChange,
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.rides_share_gpx_hint),
                         style = MaterialTheme.typography.bodyMedium,
@@ -189,7 +200,11 @@ internal fun ShareRideDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (format == null) onShareGpx() else onShareImage(format)
+                    when {
+                        format != null -> onShareImage(format)
+                        selected == SEGMENT_FIT && onShareFit != null -> onShareFit()
+                        else -> onShareGpx()
+                    }
                 },
             ) { Text(stringResource(R.string.common_action_share)) }
         },
@@ -199,6 +214,8 @@ internal fun ShareRideDialog(
 
 private const val SEGMENT_STORY = 0
 private const val SEGMENT_SQUARE = 1
+private const val SEGMENT_GPX = 2
+private const val SEGMENT_FIT = 3
 
 /**
  * Hoechste Hoehe der Vorschau — passt die Story auch auf kleinen Telefonen in

@@ -676,7 +676,11 @@ private fun SettingsPageContent(
         verticalArrangement = Arrangement.spacedBy(CardGap),
     ) {
         when (page) {
-            SettingsPage.PROFILE -> SettingsSection { ProfileCardContent(appViewModel) }
+            SettingsPage.PROFILE -> {
+                val allRides by appViewModel.rides.collectAsStateWithLifecycle()
+                SettingsSection { ProfileCardContent(appViewModel) }
+                GearSectionCard(rides = allRides)
+            }
             SettingsPage.HEALTH -> SettingsSection { HealthCardContent(appViewModel) }
             SettingsPage.SENSORS -> SettingsSection { SensorsCardContent() }
             SettingsPage.RECORDING -> {

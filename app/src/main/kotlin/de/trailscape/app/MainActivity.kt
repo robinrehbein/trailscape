@@ -3,12 +3,12 @@ package de.trailscape.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import de.trailscape.app.feedback.CrashReportPrompt
 import de.trailscape.app.health.HealthPermissionRequester
@@ -21,7 +21,27 @@ import de.trailscape.app.ui.theme.TrailscapeTheme
 import de.trailscape.app.ui.training.PlanRecipeImportHost
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
+
+    private var godotInstance: org.godotengine.godot.Godot? = null
+
+    override fun getActivity(): android.app.Activity = this
+
+    override fun getGodot(): org.godotengine.godot.Godot? = godotInstance
+
+    internal fun attachGodot(godot: org.godotengine.godot.Godot?) {
+        godotInstance = godot
+    }
+
+    override fun getCommandLine(): MutableList<String> = mutableListOf(
+        "--path",
+        "godot",
+        "--rendering-driver",
+        "opengl3",
+    )
+
+    override fun getHostPlugins(godot: org.godotengine.godot.Godot): MutableSet<org.godotengine.godot.plugin.GodotPlugin> =
+        mutableSetOf(de.trailscape.app.indoor.godot.TrailscapeGodotPlugin(godot))
 
     /**
      * Registriert den Health-Connect-Berechtigungsdialog.

@@ -358,6 +358,12 @@ dependencies {
     implementation("com.google.android.filament:filament-android:1.75.1")
     implementation("com.google.android.filament:gltfio-android:1.75.1")
 
+    // Eingebettete Godot-4-Game-Engine (MIT-Lizenz) fuer die 3D-Indoor-Welt:
+    // laedt bestehende glTF-2.0/GLB-Kacheln zur Laufzeit (GLTFDocument) und
+    // liefert Label3D-Namensschilder, GPUParticles3D (Windschatten/Konfetti/Regen),
+    // volumetrischen Dunst und sanfte Animationen im Zwift-Stil.
+    implementation("org.godotengine:godot:4.4.1.stable")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // Nur Test-Klassenpfad, kein Bestandteil des APK. Die normalen Unit-Tests

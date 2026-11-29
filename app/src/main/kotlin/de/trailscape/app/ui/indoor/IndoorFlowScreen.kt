@@ -490,6 +490,23 @@ private fun HomeStage(
     val catalog by vm.catalog.collectAsStateWithLifecycle()
     val catalogExtras by vm.catalogExtras.collectAsStateWithLifecycle()
     val day by vm.day.collectAsStateWithLifecycle()
+    val selectedPacer by vm.selectedPacer.collectAsStateWithLifecycle()
+    val selectedWorkout by vm.selectedLibraryWorkout.collectAsStateWithLifecycle()
+    val riderProgression by vm.riderProgression.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val workoutStore = remember(context) { de.trailscape.app.indoor.WorkoutStore(context) }
+    val progressionStore = remember(context) { de.trailscape.app.indoor.ProgressionStore(context) }
+    LaunchedEffect(progressionStore) {
+        vm.setInitialProgression(progressionStore.load())
+    }
+    LaunchedEffect(riderProgression) {
+        if (riderProgression.totalXp > 0L || riderProgression.totalDrops > 0L) {
+            progressionStore.save(riderProgression)
+        }
+    }
+    var customWorkouts by remember { mutableStateOf(workoutStore.loadCustom()) }
+    var showWorkouts by rememberSaveable { mutableStateOf(false) }
+    val german = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
     BackHandler(enabled = onExit != null) { onExit?.invoke() }
     // Eine geladene Strecke ändert, ob eine Herausforderung fahrbar ist (Mitfahrer-Pille).
     LaunchedEffect(catalog) { vm.refreshChallenges() }
@@ -518,7 +535,30 @@ private fun HomeStage(
         catalogExtras = catalogExtras,
         onOpenGarage = onOpenGarage,
         onLoadPreview = vm::routePreviewPoints,
+        selectedPacer = selectedPacer,
+        onSelectPacer = vm::selectPacer,
+        onOpenWorkoutLibrary = { showWorkouts = true },
+        riderProgression = riderProgression,
+        selectedWorkoutTitle = selectedWorkout?.title(german),
     )
+    if (showWorkouts) {
+        WorkoutLibraryDialog(
+            customWorkouts = customWorkouts,
+            selectedWorkoutId = selectedWorkout?.id,
+            ftpW = 240.0,
+            onSelect = { wkt ->
+                vm.selectLibraryWorkout(wkt, german)
+                showWorkouts = false
+            },
+            onSaveCustom = { wkt ->
+                customWorkouts = workoutStore.saveCustom(wkt)
+            },
+            onDeleteCustom = { id ->
+                customWorkouts = workoutStore.deleteCustom(id)
+            },
+            onDismiss = { showWorkouts = false },
+        )
+    }
 }
 
 /**
@@ -775,6 +815,9 @@ private fun RideStage(vm: IndoorViewModel) {
         onDemoPower = vm::setDemoPower,
         onDemoCadence = vm::setDemoCadence,
         onErgAdjust = vm::adjustErg,
+        onSkipErgStep = vm::skipErgStep,
+        onActivatePowerUp = vm::activatePowerUp,
+        onRideOn = vm::sendRideOn,
         onDismissNotice = vm::dismissNotice,
         onRideWithoutWorld = null,
         onBack = { vm.back() },
