@@ -64,6 +64,8 @@ data class WorldState(
     val draftSavingsPct: Int = 0,
     val surface: String = "ASPHALT",
     val gradePct: Double = 0.0,
+    val workoutTargetW: Int = 0,
+    val workoutRemainingSec: Int = 0,
 )
 
 /** Kameraeinstellung. */

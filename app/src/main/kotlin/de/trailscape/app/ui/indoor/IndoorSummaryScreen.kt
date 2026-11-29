@@ -2,6 +2,7 @@ package de.trailscape.app.ui.indoor
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,6 +25,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
@@ -86,7 +92,11 @@ fun IndoorSummaryScreen(
                 else -> {
                     TrailscapePrimaryButton(onClick = onSave, enabled = !ui.saving, modifier = Modifier.fillMaxWidth()) {
                         if (ui.saving) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = LocalContentColor.current,
+                            )
                             Text(
                                 text = stringResource(R.string.indoor_app_summary_saving),
                                 modifier = Modifier.padding(start = 8.dp),
@@ -107,8 +117,17 @@ fun IndoorSummaryScreen(
             }
         },
     ) {
-        Text(text = ui.routeName, style = MaterialTheme.typography.titleLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ui.routeName.isNotBlank()) {
+            Text(
+                text = ui.routeName,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             TagPill(text = stringResource(R.string.indoor_app_tag_indoor))
             TagPill(text = modeLabel(ui.mode))
             ui.startKm?.let { km ->
@@ -144,7 +163,11 @@ fun IndoorSummaryScreen(
             )
         }
 
-        SummaryFacts(ui)
+        val hasMetrics = hasRecordedMetrics(ui)
+        when {
+            hasMetrics -> SummaryFacts(ui)
+            !ui.recordMissing -> EmptyRideSummaryCard()
+        }
         ui.lootSummary?.let { loot ->
             de.trailscape.app.ui.components.PostRideLootCard(loot = loot)
         }
@@ -169,24 +192,43 @@ fun IndoorSummaryScreen(
         IndoorTrailClimbs(ui.climbs)
         ui.ftpTestResult?.let { ftp ->
             var applied by rememberSaveable(ftp.estimatedFtpW) { mutableStateOf(false) }
+            val windowMin = (ftp.windowSeconds / 60).coerceAtLeast(1)
+            val factorPct = if (ftp.windowSeconds >= 1200) 95 else 75
             NoticeBox(
                 icon = Icons.Filled.CheckCircle,
                 color = LocalSignalColors.current.good,
                 title = stringResource(R.string.indoor_app_ftp_result_title, ftp.estimatedFtpW),
-                text = "Best 1 min: ${ftp.peakWindowPowerW} W · 75 % = ${ftp.estimatedFtpW} W",
-                action = if (onApplyFtp != null && !applied) {
-                    {
-                        TextButton(
-                            onClick = {
-                                onApplyFtp(ftp.estimatedFtpW)
-                                applied = true
-                            },
-                        ) {
-                            Text(stringResource(R.string.indoor_app_ftp_result_apply))
+                text = stringResource(
+                    R.string.indoor_app_ftp_result_body,
+                    windowMin,
+                    ftp.peakWindowPowerW,
+                    factorPct,
+                    ftp.estimatedFtpW,
+                ),
+                action = when {
+                    onApplyFtp != null && !applied -> {
+                        {
+                            TextButton(
+                                onClick = {
+                                    onApplyFtp(ftp.estimatedFtpW)
+                                    applied = true
+                                },
+                            ) {
+                                Text(stringResource(R.string.indoor_app_ftp_result_apply))
+                            }
                         }
                     }
-                } else {
-                    null
+                    applied -> {
+                        {
+                            Text(
+                                text = stringResource(R.string.indoor_app_ftp_result_applied),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = LocalSignalColors.current.good,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
+                    else -> null
                 },
             )
         }
@@ -208,6 +250,7 @@ fun IndoorSummaryScreen(
                         confirmDiscard = false
                         onDiscard()
                     },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Text(stringResource(R.string.indoor_app_summary_discard_action))
                 }
@@ -216,24 +259,54 @@ fun IndoorSummaryScreen(
     }
 }
 
+private fun hasRecordedMetrics(ui: IndoorSummaryUi): Boolean =
+    ui.movingS > 0 ||
+        (ui.distanceKm.isFinite() && ui.distanceKm > 0.001) ||
+        (ui.ascentM.isFinite() && ui.ascentM >= 0.5) ||
+        ui.avgPowerW != null ||
+        ui.normalizedPowerW != null ||
+        ui.avgCadenceRpm != null ||
+        ui.avgHrBpm != null ||
+        ui.workKj > 0
+
+@Composable
+private fun EmptyRideSummaryCard() {
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(IndoorCardPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.indoor_app_summary_empty_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            MutedText(stringResource(R.string.indoor_app_summary_empty_body))
+        }
+    }
+}
+
 /** Kennzahlen in zwei Spalten; fehlende Sensorwerte erscheinen als „–". */
 @Composable
 private fun SummaryFacts(ui: IndoorSummaryUi) {
     val formats = LocalAppFormats.current
     val none = INDOOR_NO_VALUE
+    val noValueCd = stringResource(R.string.indoor_app_summary_no_value_cd)
+    val safeDistanceKm = ui.distanceKm.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val safeAscentM = ui.ascentM.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val safeSpeedKmh = ui.avgSpeedKmh.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
     val facts = buildList {
         add(stringResource(R.string.indoor_app_summary_time) to formatIndoorClock(ui.movingS))
         add(
             stringResource(R.string.indoor_app_summary_distance) to
-                stringResource(R.string.indoor_app_value_km, formats.km(ui.distanceKm)),
+                stringResource(R.string.indoor_app_value_km, formats.km(safeDistanceKm)),
         )
         add(
             stringResource(R.string.indoor_app_summary_ascent) to
-                stringResource(R.string.indoor_app_value_elevation, formats.indoorAscent(ui.ascentM)),
+                stringResource(R.string.indoor_app_value_elevation, formats.indoorAscent(safeAscentM)),
         )
         add(
             stringResource(R.string.indoor_app_summary_speed) to
-                stringResource(R.string.indoor_app_value_kmh, formats.decimal(ui.avgSpeedKmh, 1)),
+                stringResource(R.string.indoor_app_value_kmh, formats.decimal(safeSpeedKmh, 1)),
         )
         add(
             stringResource(R.string.indoor_app_summary_power) to
@@ -251,7 +324,7 @@ private fun SummaryFacts(ui: IndoorSummaryUi) {
             stringResource(R.string.indoor_app_summary_heart_rate) to
                 (ui.avgHrBpm?.let { stringResource(R.string.indoor_app_value_bpm, it) } ?: none),
         )
-        add(stringResource(R.string.indoor_app_summary_work) to stringResource(R.string.indoor_app_value_kj, ui.workKj))
+        add(stringResource(R.string.indoor_app_summary_work) to stringResource(R.string.indoor_app_value_kj, ui.workKj.coerceAtLeast(0)))
         if (ui.laps > 1) {
             add(stringResource(R.string.indoor_app_summary_laps) to ui.laps.toString())
         }
@@ -260,7 +333,18 @@ private fun SummaryFacts(ui: IndoorSummaryUi) {
         Column(modifier = Modifier.padding(IndoorCardPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             facts.chunked(2).forEach { pair ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pair.forEach { (label, value) -> Fact(label = label, value = value, modifier = Modifier.weight(1f)) }
+                    pair.forEach { (label, value) ->
+                        val desc = if (value == none) "$label: $noValueCd" else null
+                        Fact(
+                            label = label,
+                            value = value,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics(mergeDescendants = true) {
+                                    if (desc != null) contentDescription = desc
+                                },
+                        )
+                    }
                     if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }

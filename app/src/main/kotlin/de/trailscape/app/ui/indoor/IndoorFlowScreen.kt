@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -886,7 +887,7 @@ private fun SummaryStage(vm: IndoorViewModel, onExit: () -> Unit, onOpenTour: (S
     val summary by vm.summary.collectAsStateWithLifecycle()
     var askDiscard by rememberSaveable { mutableStateOf(false) }
     val ui = summary
-    val unsaved = ui != null && !ui.tooShort && ui.savedRideId == null
+    val unsaved = ui != null && !ui.tooShort && !ui.recordMissing && ui.savedRideId == null
     BackHandler {
         if (unsaved) askDiscard = true else onExit()
     }
@@ -925,6 +926,7 @@ private fun SummaryStage(vm: IndoorViewModel, onExit: () -> Unit, onOpenTour: (S
                         vm.discardRide()
                         onExit()
                     },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text(stringResource(R.string.indoor_app_summary_discard_action)) }
             },
         )

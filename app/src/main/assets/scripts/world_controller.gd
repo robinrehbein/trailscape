@@ -1001,9 +1001,11 @@ func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
 	var power_w: float = float(s.get("powerW", 0.0)) if has_power else 0.0
 	var ftp_w: float = maxf(float(s.get("ftpW", 200.0)), 1.0)
 	var hr_bpm: int = int(s.get("hrBpm", 0)) if (s.has("hrBpm") and s["hrBpm"] != null) else 0
+	var workout_target_w: int = int(s.get("workoutTargetW", 0)) if (s.has("workoutTargetW") and s["workoutTargetW"] != null) else 0
+	var workout_rem_sec: int = maxi(int(s.get("workoutRemainingSec", 0)) if (s.has("workoutRemainingSec") and s["workoutRemainingSec"] != null) else 0, 0)
 
 	if cockpit_zone_mat != null and is_instance_valid(cockpit_zone_mat):
-		var zcol := _coggan_zone_color(power_w, ftp_w, has_power)
+		var zcol := _workout_zone_color(power_w, workout_target_w, has_power) if workout_target_w > 0 else _coggan_zone_color(power_w, ftp_w, has_power)
 		cockpit_zone_mat.albedo_color = zcol
 		cockpit_zone_mat.emission = zcol
 
@@ -1013,12 +1015,31 @@ func _update_cockpit_display(s: Dictionary, grade_pct: float) -> void:
 		var line2 := "%d rpm  %+.1f%%" % [int(roundf(rider_cadence)), grade_pct]
 		if hr_bpm > 0:
 			line2 += "  ♥%d" % hr_bpm
-		var line3 := _next_arch_text(rider_dist)
-		if line3.is_empty():
-			var draft_pct: int = int(s.get("draftSavingsPct", s.get("draftPct", 0)))
-			if draft_pct >= 5:
-				line3 = "%d%% DRAFT" % draft_pct
+		var line3 := ""
+		if workout_target_w > 0:
+			var mm: int = int(float(workout_rem_sec) / 60.0)
+			var ss: int = workout_rem_sec % 60
+			line3 = "ERG %dW  %02d:%02d" % [workout_target_w, mm, ss]
+		else:
+			line3 = _next_arch_text(rider_dist)
+			if line3.is_empty():
+				var draft_pct: int = int(s.get("draftSavingsPct", s.get("draftPct", 0)))
+				if draft_pct >= 5:
+					line3 = "%d%% DRAFT" % draft_pct
 		cockpit_label.text = ("%s\n%s\n%s" % [line1, line2, line3]) if not line3.is_empty() else ("%s\n%s" % [line1, line2])
+
+func _workout_zone_color(power_w: float, target_w: int, has_power: bool) -> Color:
+	if not has_power or target_w <= 0:
+		return Color(0.55, 0.58, 0.64)
+	var target_f := float(target_w)
+	var tol := target_f * 0.05 + 0.001
+	if power_w < target_f - tol:
+		return Color(0.22, 0.56, 0.98)
+	if power_w <= target_f + tol:
+		return Color(0.18, 0.84, 0.44)
+	if power_w <= target_f * 1.15:
+		return Color(0.98, 0.46, 0.12)
+	return Color(0.96, 0.18, 0.20)
 
 func _coggan_zone_color(power_w: float, ftp_w: float, has_power: bool) -> Color:
 	if not has_power:
