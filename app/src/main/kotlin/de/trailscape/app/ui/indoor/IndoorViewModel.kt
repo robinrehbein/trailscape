@@ -472,6 +472,66 @@ class IndoorViewModel(
     /** Stelle in der Runde, an der die Fahrt mit dem ersten Tritt begann; `null` vorher. */
     private var rideStartRouteM: Double? = null
 
+    private val _selectedPacer = MutableStateFlow<de.trailscape.core.indoor.PacerTier?>(null)
+    val selectedPacer: StateFlow<de.trailscape.core.indoor.PacerTier?> = _selectedPacer.asStateFlow()
+
+    private val _selectedLibraryWorkout = MutableStateFlow<de.trailscape.core.indoor.LibraryWorkout?>(null)
+    val selectedLibraryWorkout: StateFlow<de.trailscape.core.indoor.LibraryWorkout?> = _selectedLibraryWorkout.asStateFlow()
+
+    private var pacerSim: de.trailscape.core.indoor.PacerSimulation? = null
+    private var lastPacerStepMs: Long = 0L
+    private var latestPacerState: de.trailscape.core.indoor.PacerState? = null
+    private var progressionTracker: de.trailscape.core.indoor.RideProgressionTracker? = null
+    private var powerUpController: de.trailscape.core.indoor.PowerUpController? = null
+    private var lastHistorySec: Int = -1
+    private val powerHistoryRing = ArrayDeque<Int>()
+    private val hrHistoryRing = ArrayDeque<Int?>()
+    private var lastArchMilestoneIdx: Int = 0
+    private var rideOnUntilMs: Long = 0L
+    private var lastProgressionState: de.trailscape.core.indoor.RideProgressionState? = null
+    private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
+    private var lastCountdownSec: Int = -1
+    private var lastKnownLevel: Int = 1
+
+    private val _riderProgression = MutableStateFlow(de.trailscape.core.indoor.RiderProgression())
+    val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
+
+    fun setInitialProgression(prog: de.trailscape.core.indoor.RiderProgression) {
+        _riderProgression.value = prog
+    }
+
+    fun activatePowerUp() {
+        val ctrl = powerUpController ?: return
+        if (ctrl.activate()) {
+            activeRuntime?.setPowerUpModifiers(ctrl.currentModifiers())
+            de.trailscape.app.indoor.IndoorGameAudio.playPowerUpSound()
+            republishRide()
+        }
+    }
+
+    fun sendRideOn() {
+        rideOnUntilMs = clock() + 2500L
+        de.trailscape.app.indoor.IndoorGameAudio.playRideOnPop()
+        de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueRideOn()
+        republishRide()
+    }
+
+    fun selectPacer(tier: de.trailscape.core.indoor.PacerTier?) {
+        _selectedPacer.value = tier
+    }
+
+    fun selectLibraryWorkout(workout: de.trailscape.core.indoor.LibraryWorkout, german: Boolean) {
+        _selectedLibraryWorkout.value = workout
+        val erg = workout.toErgWorkout(german)
+        ergWorkout = erg
+        _route.update { cur ->
+            cur.copy(
+                mode = IndoorMode.ERG,
+                ergTitle = erg.title,
+            )
+        }
+    }
+
     /** Was sich waehrend der Fahrt nicht aus der Laufzeit ergibt. */
     private data class RideStatic(
         val routeName: String,
@@ -497,6 +557,8 @@ class IndoorViewModel(
         val ghostOutdoor: Boolean = false,
         /** Die Fahrt gehoert zum offenen Raum: Start bei 0, gehalten bis zum gemeinsamen Start. */
         val roomRide: Boolean = false,
+        /** Normierte 2D-Minimap-Punkte `(x, y)` in `[0..1]`. */
+        val minimapPoints: List<Pair<Float, Float>> = emptyList(),
     )
 
     init {
@@ -1924,6 +1986,23 @@ class IndoorViewModel(
         val initialM = dayStartM ?: resumeM
         dismissedDayEnd = null
         trail.start(route, routeUi.selected?.key ?: "route:${route.id}")
+        val chosenPacer = if (roomRide) null else _selectedPacer.value
+        pacerSim = chosenPacer?.let { tier ->
+            de.trailscape.core.indoor.PacerSimulation(tier = tier, route = route, startDistM = initialM ?: 0.0)
+        }
+        lastPacerStepMs = 0L
+        latestPacerState = null
+        progressionTracker = de.trailscape.core.indoor.RideProgressionTracker(_riderProgression.value)
+        powerUpController = de.trailscape.core.indoor.PowerUpController()
+        lastHistorySec = -1
+        powerHistoryRing.clear()
+        hrHistoryRing.clear()
+        lastArchMilestoneIdx = 0
+        rideOnUntilMs = 0L
+        lastProgressionState = null
+        ergStarTracker.reset()
+        lastCountdownSec = -1
+        lastKnownLevel = _riderProgression.value.level
         rideStatic = RideStatic(
             routeName = routeName,
             trainerName = if (demo) texts.demoTrainerName() else (_pair.value.trainerName ?: ""),
@@ -1943,6 +2022,7 @@ class IndoorViewModel(
             startMaxM = IndoorStartPoints.maxStartM(route.lengthM, route.isLoop),
             routeLengthM = route.lengthM,
             routeIsLoop = route.isLoop,
+            minimapPoints = minimapPointsOf(route),
         )
         _stage.value = IndoorStage.RIDE
 
@@ -2139,6 +2219,107 @@ class IndoorViewModel(
         }
         applySky(force = false)
         val trailLive = trail.update(rs.session)?.takeIf { _pair.value.trailOverlays }
+        val pSim = pacerSim
+        val sess = rs.session
+        var pState = latestPacerState
+        val dtS = if (sess != null && sess.phase == IndoorPhase.RUNNING) {
+            val d = if (lastPacerStepMs == 0L) 0.0 else ((sess.nowMs - lastPacerStepMs) / 1000.0).coerceIn(0.0, 2.0)
+            lastPacerStepMs = sess.nowMs
+            d
+        } else {
+            0.0
+        }
+        if (pSim != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
+            pState = pSim.step(dtS, sess.distM, sess.speedMps)
+            latestPacerState = pState
+            activeRuntime?.setDraftFactor(pState.draftFactor)
+            activeRuntime?.setPacerActors(
+                pacer = de.trailscape.core.indoor.world.PacerWorldActor(
+                    distM = pState.pacerDistM,
+                    speedMps = pState.pacerSpeedMps,
+                    cadenceRpm = pState.pacerCadenceRpm,
+                    badgeColorHex = pState.tier.badgeColorHex,
+                ),
+                pack = pState.packRiders.map { bot ->
+                    de.trailscape.core.indoor.world.PacerWorldActor(
+                        distM = bot.distM,
+                        speedMps = bot.speedMps,
+                        cadenceRpm = pState.pacerCadenceRpm,
+                        badgeColorHex = pState.tier.badgeColorHex,
+                    )
+                },
+            )
+        } else if (pSim == null) {
+            activeRuntime?.setPacerActors(null, emptyList())
+        }
+        // Power-Up ticken + an jedem 2-km-Bogen ein neues Power-Up + +30 XP vergeben
+        val puCtrl = powerUpController
+        if (puCtrl != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
+            val mods = puCtrl.tick(dtS)
+            activeRuntime?.setPowerUpModifiers(mods)
+            val archIdx = (sess.totals.distanceM / 2000.0).toInt()
+            if (archIdx > lastArchMilestoneIdx) {
+                lastArchMilestoneIdx = archIdx
+                puCtrl.awardNext(sess.gradePct)
+                progressionTracker?.awardArchBonus(sess.nowMs, "+30 XP · Power-Up!")
+            }
+        }
+        // XP, Level, Drops & Pacer-Multiplikator fortschreiben
+        val progState = if (sess != null && progressionTracker != null) {
+            progressionTracker!!.step(
+                nowMs = sess.nowMs,
+                dtS = if (sess.phase == IndoorPhase.RUNNING) dtS else 0.0,
+                riddenM = sess.totals.distanceM,
+                powerW = sess.powerW,
+                gradePct = sess.gradePct,
+                ergStepIndex = sess.erg?.stepIndex,
+                pacerGapM = pState?.gapM,
+            ).also { lastProgressionState = it }
+        } else {
+            lastProgressionState
+        }
+        // 1-Hz Live-Leistungs- & Puls-Verlauf (letzte 120 Sekunden) fuer das Zwift-Zonenband
+        if (sess != null && sess.phase == IndoorPhase.RUNNING && sess.totals.movingS != lastHistorySec) {
+            lastHistorySec = sess.totals.movingS
+            powerHistoryRing.addLast(sess.powerW ?: 0)
+            hrHistoryRing.addLast(sess.hrBpm)
+            while (powerHistoryRing.size > 120) powerHistoryRing.removeFirst()
+            while (hrHistoryRing.size > 120) hrHistoryRing.removeFirst()
+        }
+        val rideOnNow = sess != null && sess.nowMs <= rideOnUntilMs
+        val ergStarState = ergStarTracker.step(sess?.erg, sess?.powerW)
+        if (ergStarState.justEarnedStar) {
+            de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
+        }
+        sess?.erg?.takeIf { !it.done }?.let { erg ->
+            val rem = erg.stepRemainingS
+            if (rem in 0..3 && rem != lastCountdownSec) {
+                lastCountdownSec = rem
+                de.trailscape.app.indoor.IndoorGameAudio.playCountdownBeep(finalGo = rem == 0)
+            }
+        }
+        if (progState != null && progState.level > lastKnownLevel) {
+            lastKnownLevel = progState.level
+            de.trailscape.app.indoor.IndoorGameAudio.playLevelUpFanfare()
+            de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
+        }
+        val prof = profile()
+        val nearby = if (pSim != null && pState != null && sess != null) {
+            pSim.nearbyList(
+                state = pState,
+                riderDistM = sess.distM,
+                riderSpeedMps = sess.speedMps,
+                riderPowerW = sess.powerW,
+                riderMassKg = prof.weightKg,
+                selfLabel = "Du",
+                german = true,
+                ghostDistM = sess.ghost?.distM,
+                ghostLabel = st.ghostLabel,
+                ghostPowerW = sess.ghost?.powerW,
+            )
+        } else {
+            emptyList()
+        }
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
             session = rs.session,
@@ -2161,6 +2342,19 @@ class IndoorViewModel(
             dayEnd = dayEndOf(rs, st),
             trail = trailLive,
             room = if (st.roomRide) roomController?.ride?.value else null,
+            ergWorkout = st.dayWorkout,
+            draftSavingsPct = pState?.draftSavingsPct ?: 0,
+            nearbyRiders = nearby,
+            minimapPoints = st.minimapPoints,
+            pacerDistM = pState?.pacerDistM,
+            pacerColorHex = pState?.tier?.badgeColorHex,
+            progression = progState,
+            powerUp = puCtrl?.state ?: de.trailscape.core.indoor.PowerUpState(),
+            powerHistoryW = powerHistoryRing.toList(),
+            hrHistoryBpm = hrHistoryRing.toList(),
+            ftpW = prof.eftpW,
+            rideOnActive = rideOnNow,
+            ergStar = ergStarState,
         )
     }
 
@@ -2235,6 +2429,38 @@ class IndoorViewModel(
 
     fun adjustErg(deltaPct: Int) {
         activeRuntime?.adjustErg(deltaPct)
+    }
+
+    fun skipErgStep() {
+        activeRuntime?.skipErgStep()
+    }
+
+    private fun minimapPointsOf(route: IndoorRoute): List<Pair<Float, Float>> {
+        val pts = route.points
+        if (pts.size < 2) return emptyList()
+        val step = maxOf(1, pts.size / 100)
+        val sampled = buildList {
+            var i = 0
+            while (i < pts.size) {
+                add(pts[i])
+                i += step
+            }
+            if (last() !== pts.last()) add(pts.last())
+        }
+        val minLat = sampled.minOf { it.lat }
+        val maxLat = sampled.maxOf { it.lat }
+        val minLon = sampled.minOf { it.lon }
+        val maxLon = sampled.maxOf { it.lon }
+        val spanLat = (maxLat - minLat).coerceAtLeast(1e-5)
+        val spanLon = (maxLon - minLon).coerceAtLeast(1e-5)
+        val span = maxOf(spanLat, spanLon)
+        val padLon = (span - spanLon) / 2.0
+        val padLat = (span - spanLat) / 2.0
+        return sampled.map { p ->
+            val nx = ((p.lon - minLon + padLon) / span).toFloat().coerceIn(0f, 1f)
+            val ny = (1.0 - (p.lat - minLat + padLat) / span).toFloat().coerceIn(0f, 1f)
+            nx to ny
+        }
     }
 
     fun pauseRide() {
@@ -2377,14 +2603,33 @@ class IndoorViewModel(
             java.time.Instant.ofEpochMilli(it.startedAtEpochMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
         }
         val totals = record?.totals ?: rs.session?.totals
+        val progBefore = _riderProgression.value
+        progressionTracker?.let { tracker ->
+            _riderProgression.value = tracker.snapshot(
+                completedRouteId = record?.routeId,
+                previousCompleted = _riderProgression.value.completedRoutes,
+            )
+        }
         val movingS = totals?.movingS ?: 0
         val distanceM = totals?.distanceM ?: 0.0
+        val finalDistKm = record?.stats?.distanceKm ?: (distanceM / 1000.0)
+        val finalAscM = totals?.ascentM ?: 0.0
+        val computedLoot = if (movingS >= MIN_INDOOR_RIDE_S) {
+            de.trailscape.core.GameQuestsAndShop.computeRideLoot(
+                distanceKm = finalDistKm,
+                ascentM = finalAscM,
+                newTilesCount = 0,
+                before = progBefore,
+            )
+        } else {
+            null
+        }
         return IndoorSummaryUi(
             routeName = name,
             mode = record?.mode ?: st?.mode ?: IndoorMode.SIM,
-            distanceKm = record?.stats?.distanceKm ?: (distanceM / 1000.0),
+            distanceKm = finalDistKm,
             movingS = movingS,
-            ascentM = totals?.ascentM ?: 0.0,
+            ascentM = finalAscM,
             avgPowerW = totals?.avgPowerW?.roundToInt(),
             normalizedPowerW = totals?.normalizedPowerW?.roundToInt(),
             avgCadenceRpm = totals?.avgCadenceRpm?.roundToInt(),
@@ -2410,6 +2655,15 @@ class IndoorViewModel(
             // Teilbar: bekannte Strecke oder Teststrecke, ab dem Start, lang genug, mit Aufzeichnung.
             canShareChallenge = pendingRide != null && shareRef != null && startKm == null &&
                 record != null && record.totals.movingS >= MIN_INDOOR_RIDE_S,
+            ftpTestResult = if (_selectedLibraryWorkout.value?.isRampTest == true && record != null) {
+                de.trailscape.core.indoor.FtpRampTest.evaluateRampTest(
+                    record.points,
+                    previousFtpW = profile().eftpW.roundToInt(),
+                )
+            } else {
+                null
+            },
+            lootSummary = computedLoot,
         )
     }
 

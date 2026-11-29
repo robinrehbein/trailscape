@@ -71,3 +71,11 @@
 -keepclassmembers class com.google.android.filament.Material {
     long getNativeObject();
 }
+
+# Godot 4 Android Library & TrailscapeGodotPlugin (JNI / @UsedByGodot)
+-keep class org.godotengine.godot.** { *; }
+-dontwarn org.godotengine.godot.**
+-keep class de.trailscape.app.indoor.godot.TrailscapeGodotPlugin { *; }
+-keepclassmembers class * extends org.godotengine.godot.plugin.GodotPlugin {
+    @org.godotengine.godot.plugin.UsedByGodot <methods>;
+}

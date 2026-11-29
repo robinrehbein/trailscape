@@ -127,7 +127,7 @@ private const val NP_WINDOW_S = 30
  *    Geist beginnt an der neuen Stelle neu (Vergleich ab dort), der
  *    Endabstand gilt fuer den Abschnitt seit dem letzten Versetzen.
  */
-internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : MovableIndoorSession {
+internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : AdvancedIndoorSession {
     private val route = config.route
     private val rider = config.rider
     private val lengthM = route.lengthM
@@ -177,6 +177,8 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Mova
     private var lastTargetW: Int? = null
     private var ergMs = 0L
     private var ergAdjustPct = 0
+    private var currentDraftFactor = 1.0
+    private var powerUpMods = PowerUpModifiers.NONE
 
     // Ende
     private var stopPending = false
@@ -325,6 +327,20 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Mova
         }
         val dtS = dtMs / 1000.0
         val s = route.sampleAt(dist)
+        val effectiveDraft = if (powerUpMods.draftBoostMultiplier > 1.0 && currentDraftFactor < 1.0) {
+            (1.0 - (1.0 - currentDraftFactor) * powerUpMods.draftBoostMultiplier).coerceIn(0.60, 1.0)
+        } else {
+            currentDraftFactor
+        }
+        val effectiveCdaFactor = (effectiveDraft * powerUpMods.cdaMultiplier).coerceIn(0.55, 1.0)
+        val effectiveRider = if (effectiveCdaFactor < 0.999 || powerUpMods != PowerUpModifiers.NONE) {
+            rider.copy(
+                riderMassKg = (rider.riderMassKg * powerUpMods.massMultiplier + powerUpMods.extraMassKg).coerceAtLeast(35.0),
+                cdaM2 = rider.cdaM2 * effectiveCdaFactor,
+            )
+        } else {
+            rider
+        }
         val step = advancePhysics(
             speedMps = speed,
             powerW = power,
@@ -332,7 +348,7 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Mova
             crr = effectiveCrr(s.surface.kind, rider.profileCrr, rider.surfaceStrength),
             eleM = s.eleM,
             headwindMps = headwindMps(config.wind, s.headingDeg),
-            rider = rider,
+            rider = effectiveRider,
             dtS = dtS,
         )
         val from = dist
@@ -675,6 +691,33 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Mova
 
     override fun adjustErg(deltaPct: Int) {
         ergAdjustPct = (ergAdjustPct.toLong() + deltaPct).coerceIn(-ERG_ADJUST_LIMIT_PCT.toLong(), ERG_ADJUST_LIMIT_PCT.toLong()).toInt()
+    }
+
+    override fun skipErgStep(): Boolean {
+        val w = workout ?: return false
+        if (mode != IndoorMode.ERG || phase == IndoorPhase.FINISHED) return false
+        var endMs = 0L
+        for (s in w.steps) {
+            endMs += s.durationS * 1000L
+            if (ergMs < endMs) {
+                ergMs = endMs
+                resendMode = true
+                state = buildState(state.nowMs)
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun setDraftFactor(factor: Double) {
+        if (!factor.isFinite()) return
+        currentDraftFactor = factor.coerceIn(0.70, 1.0)
+    }
+
+    override val draftFactor: Double get() = currentDraftFactor
+
+    override fun setPowerUpModifiers(modifiers: PowerUpModifiers) {
+        powerUpMods = modifiers
     }
 
     override fun pause() {

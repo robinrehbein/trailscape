@@ -440,6 +440,39 @@ fun MapScreen(appViewModel: AppViewModel) {
     val livePoints by RecordingRepository.points.collectAsStateWithLifecycle()
     val speedKmh by RecordingRepository.speedKmh.collectAsStateWithLifecycle()
     val recordingError by RecordingRepository.lastError.collectAsStateWithLifecycle()
+    var outdoorGameLoop by remember { mutableStateOf(de.trailscape.core.OutdoorGameLoop()) }
+    var outdoorGameState by remember { mutableStateOf(de.trailscape.core.OutdoorGameState()) }
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            outdoorGameLoop = de.trailscape.core.OutdoorGameLoop()
+            outdoorGameState = de.trailscape.core.OutdoorGameState()
+        } else if (outdoorGameState.sessionXp > 0L || outdoorGameState.sessionDrops > 0L) {
+            de.trailscape.app.data.GameMetaStore(context).addReward(
+                xp = outdoorGameState.sessionXp,
+                drops = outdoorGameState.sessionDrops,
+            )
+            outdoorGameState = de.trailscape.core.OutdoorGameState()
+        }
+    }
+    LaunchedEffect(isRecording, livePoints.size) {
+        if (!isRecording) return@LaunchedEffect
+        val pt = livePoints.lastOrNull() ?: return@LaunchedEffect
+        val prev = livePoints.getOrNull(livePoints.size - 2)
+        val gradePct = if (prev != null && pt.ele != null && prev.ele != null) {
+            val dM = de.trailscape.core.haversineM(prev, pt).coerceAtLeast(1.0)
+            ((pt.ele!! - prev.ele!!) / dM * 100.0).coerceIn(-25.0, 25.0)
+        } else {
+            0.0
+        }
+        outdoorGameState = outdoorGameLoop.update(
+            nowMs = System.currentTimeMillis(),
+            lat = pt.lat,
+            lon = pt.lon,
+            eleM = pt.ele,
+            distanceKm = recordedKm,
+            gradePct = gradePct,
+        )
+    }
 
     // Der Download laeuft ausserhalb der Komposition weiter (siehe
     // OfflineDownloadController) — hier wird nur sein Fortschritt gelesen.
@@ -3437,6 +3470,16 @@ fun MapScreen(appViewModel: AppViewModel) {
                     )
                 }
                 }
+            }
+
+            // Live Outdoor-RPG-Overlay (Fog-of-War-Kacheln, XP & Boss-Anstieg) waehrend Aufzeichnung
+            if (isRecording) {
+                OutdoorGameOverlay(
+                    state = outdoorGameState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = overlayTopInset + 12.dp),
+                )
             }
 
             // ----------------------------------------------------------- unten

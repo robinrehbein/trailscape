@@ -287,4 +287,14 @@
     <string name="rides_route_effort_this">%1$s · diese Tour</string>
     <string name="rides_route_effort_open_cd">Tour öffnen</string>
     <string name="rides_route_caption">Verglichen werden ganze Touren auf (fast) derselben Strecke, nach Bewegungszeit – Ampelstopps zählen also nicht.</string>
+    <!-- Zonen, Leistungskurve, RPE & Notizen -->
+    <string name="rides_zones_power_title">Zeit in Leistungszonen</string>
+    <string name="rides_zones_hr_title">Zeit in Pulszonen</string>
+    <string name="rides_power_curve_title">Leistungskurve (Bestwerte)</string>
+    <string name="rides_meta_title">Anstrengung, Rad &amp; Notizen</string>
+    <string name="rides_meta_rpe_value">Gefühlte Anstrengung: %1$d / 10</string>
+    <string name="rides_meta_rpe_unset">Gefühlte Anstrengung noch nicht eingetragen</string>
+    <string name="rides_meta_bike_label">Rad</string>
+    <string name="rides_meta_notes_label">Notizen zur Tour</string>
+    <string name="rides_meta_notes_placeholder">Wie haben sich die Beine angefühlt?</string>
 </resources>

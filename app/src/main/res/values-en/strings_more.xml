@@ -455,4 +455,12 @@
     <string name="more_report_discard_action">Discard</string>
     <string name="more_report_no_browser_error">No browser found — please use “Share”.</string>
     <string name="more_report_github_action">Report on GitHub</string>
+    <!-- Bikes & gear wear -->
+    <string name="more_gear_title">Bikes &amp; gear wear</string>
+    <string name="more_gear_add">Add</string>
+    <string name="more_gear_empty">No bikes added yet. Add your bikes to track mileage and chain/tire wear.</string>
+    <string name="more_gear_reset_cd">Mark component as replaced</string>
+    <string name="more_gear_add_title">New bike</string>
+    <string name="more_gear_name_label">Name (e.g. Road, Gravel)</string>
+    <string name="more_gear_initial_km_label">Starting mileage (km)</string>
 </resources>

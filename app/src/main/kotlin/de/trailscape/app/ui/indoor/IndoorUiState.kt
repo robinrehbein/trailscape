@@ -476,6 +476,28 @@ data class IndoorRideUi(
     val trail: de.trailscape.core.indoor.climb.TrailLive? = null,
     /** Die Fahrt gehoert zu einem Raum fuer Gruppenfahrten ([RoomRideUi]); `null` = nicht. */
     val room: RoomRideUi? = null,
+    /** Aktives ERG-Workout fuer das farbige Intervall-Balkenprofil im HUD. */
+    val ergWorkout: de.trailscape.core.indoor.ErgWorkout? = null,
+    /** Aktuelle Windschatten-Ersparnis in Prozent (`0..30`). */
+    val draftSavingsPct: Int = 0,
+    /** Nahe Fahrer (Tempomacher, Peloton, Geist) fuer die Zwift-artige Fahrerliste. */
+    val nearbyRiders: List<de.trailscape.core.indoor.NearbyRiderInfo> = emptyList(),
+    /** Normierte 2D-Streckenpunkte `(x, y)` in `[0..1]` fuer die Minimap im HUD. */
+    val minimapPoints: List<Pair<Float, Float>> = emptyList(),
+    /** Laufmeter des aktiven Tempomachers (fuer die Minimap); `null` ohne Tempomacher. */
+    val pacerDistM: Double? = null,
+    val pacerColorHex: Long? = null,
+    /** Zwift-Fortschritt (Level, XP, Drops, Pacer-Multiplikator) waehrend der Fahrt. */
+    val progression: de.trailscape.core.indoor.RideProgressionState? = null,
+    /** Aktives oder gehaltenes Power-Up (Feder, Aero, Windschatten, Amboss). */
+    val powerUp: de.trailscape.core.indoor.PowerUpState = de.trailscape.core.indoor.PowerUpState(),
+    /** Live-Leistungsverlauf (bis 120 s) fuer das farbige Zwift-Zonenband unten. */
+    val powerHistoryW: List<Int> = emptyList(),
+    val hrHistoryBpm: List<Int?> = emptyList(),
+    val ftpW: Double = 220.0,
+    val rideOnActive: Boolean = false,
+    /** ERG-Intervall-Goldsterne & Combo-Zaehler. */
+    val ergStar: de.trailscape.core.indoor.ErgStarState = de.trailscape.core.indoor.ErgStarState(),
 )
 
 // ---------------------------------------------------------------------------
@@ -517,12 +539,16 @@ data class IndoorSummaryUi(
     val ghostOutdoor: Boolean = false,
     /** Vergleich mit der Aussenfahrt auf demselben Abschnitt; `null` ohne Aussenfahrt. */
     val ghostSection: GhostSection? = null,
+    /** Ergebnis eines FTP-Stufentests oder 20-min-Tests, falls erkannt. */
+    val ftpTestResult: de.trailscape.core.indoor.FtpTestEvaluation? = null,
     /** Gefahrene Anstiege mit Zeiten (Bergwertung), in Reihenfolge; leer = keine. */
     val climbs: List<de.trailscape.core.indoor.climb.ClimbEffort> = emptyList(),
     /** Name des Absenders, wenn die Fahrt gegen eine Herausforderung ging; sonst `null`. */
     val challengeOpponent: String? = null,
     /** Die Fahrt lässt sich als Herausforderung teilen (docs/herausforderung.md). */
     val canShareChallenge: Boolean = false,
+    /** Post-Ride RPG-Loot (XP, Drops, Level-Up), falls die Fahrt gewertet wurde. */
+    val lootSummary: de.trailscape.core.RideLootSummary? = null,
 )
 
 // ---------------------------------------------------------------------------

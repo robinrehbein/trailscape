@@ -231,4 +231,13 @@
     <string name="training_vitals_vo2_body">Deine maximale Sauerstoffaufnahme unter Volllast, geschätzt aus Touren mit Puls und Höhenprofil – deshalb ein Bereich, keine Messung.</string>
     <string name="training_vitals_vo2_unavailable">Noch nicht schätzbar.</string>
     <string name="training_vitals_done_action">Verstanden</string>
+    <!-- Trainingskalender & Jahresrueckblick -->
+    <string name="training_calendar_title">Trainingskalender</string>
+    <string name="training_calendar_summary">%1$d Fahrten · %2$d km in diesem Monat</string>
+    <string name="training_recap_title">Jahresrückblick %1$d</string>
+    <string name="training_recap_distance">Distanz</string>
+    <string name="training_recap_ascent">Höhenmeter</string>
+    <string name="training_recap_time">Fahrzeit</string>
+    <string name="training_recap_rides">Fahrten</string>
+    <string name="training_recap_split">%1$d draußen · %2$d drinnen · %3$d aktive Tage</string>
 </resources>

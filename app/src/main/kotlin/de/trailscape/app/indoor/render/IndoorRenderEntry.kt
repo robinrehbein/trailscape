@@ -1,9 +1,12 @@
 package de.trailscape.app.indoor.render
 
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import de.trailscape.app.indoor.godot.GodotWorldRenderer
+import de.trailscape.app.indoor.godot.GodotWorldSurface
 import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.RenderFailure
 import de.trailscape.core.indoor.world.RenderSettings
@@ -32,7 +35,12 @@ import java.io.File
  * `WorldRendererListener.onFailure` — diese Funktion wirft nie.
  */
 fun createWorldRenderer(context: Context): WorldRenderer = try {
-    FilamentWorldRenderer(context)
+    val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    if (!isRobolectric && GodotWorldRenderer.isEnabled(context)) {
+        GodotWorldRenderer(context)
+    } else {
+        FilamentWorldRenderer(context)
+    }
 } catch (t: Throwable) {
     // Kann praktisch nicht passieren (der Konstruktor beruehrt nichts Natives) — aber nie werfen.
     AusfallRenderer("Darstellung, Stufe „Engine starten“: ${t.javaClass.simpleName}: ${t.message}")
@@ -49,6 +57,7 @@ fun createWorldRenderer(context: Context): WorldRenderer = try {
 @Composable
 fun WorldSurface(renderer: WorldRenderer, modifier: Modifier = Modifier) {
     when (renderer) {
+        is GodotWorldRenderer -> GodotWorldSurface(renderer = renderer, modifier = modifier)
         is FilamentWorldRenderer -> FilamentSurface(renderer = renderer, modifier = modifier)
         // Fremde Umsetzung (Attrappe im Test) oder der Ausfall-Platzhalter: nichts zu zeichnen.
         else -> Box(modifier)
