@@ -33,6 +33,9 @@
     <string name="map_explore_build_loop_action">Build a loop</string>
     <string name="map_explore_saved_routes_label">Saved routes</string>
     <string name="map_explore_recent_label">Recent searches</string>
+    <string name="map_explore_empty_title">No routes or places yet</string>
+    <string name="map_explore_empty_body">Saved routes and recent places will appear here.</string>
+    <string name="map_explore_empty_hint">Tip: Search for a place or long-press the map to plan a route.</string>
     <string name="map_route_distance_value">%1$s km</string>
     <string name="map_route_ascent_value">%1$d m ↑</string>
     <string name="map_route_duration_approx">approx. %1$s</string>
