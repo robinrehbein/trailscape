@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.R
+import de.trailscape.app.i18n.UiText
 import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.MoreSection
 import de.trailscape.app.ui.components.EmptyState
@@ -50,6 +52,8 @@ import de.trailscape.core.weekStreak
 import de.trailscape.core.weeklyBuckets
 import de.trailscape.core.yearGoalProgress
 import java.time.YearMonth
+import java.time.ZoneId
+import kotlin.math.roundToInt
 
 /**
  * # Die Sicht „Fortschritt": was war und wohin es geht
@@ -88,6 +92,7 @@ fun ProgressContent(
 ) {
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
+    val profile by appViewModel.profile.collectAsStateWithLifecycle()
     val vitalsSyncedAt by appViewModel.vitalsSyncedAt.collectAsStateWithLifecycle()
     val assessment = remember(rides) { assessFitness(rides) }
     // Ob Alter und Gewicht vom Nutzer stammen — sonst rechnet diese Sicht mit
@@ -103,6 +108,51 @@ fun ProgressContent(
 
     val now = rememberNow()
     val today = now.toLocalDate()
+    val nowMs = remember(now) { now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+    val currentFtpW = profile.eftpOverrideW?.roundToInt()
+
+    // Stationary indoor power rides (< 200 m GPS distance) skip the physics model in `RideLoadFacts`.
+    // Load only those rare power-measured rides so eFTP stays accurate without extra disk IO on normal rides.
+    var stationaryAutoEftp by remember { mutableStateOf<EftpEstimate?>(null) }
+    val stationaryPowerIds = remember(rides, insights.rideLoads, nowMs) {
+        val cutoffMs = nowMs - EFTP_WINDOW_DAYS * 86_400_000L
+        rides.filter { summary ->
+            !summary.planned &&
+                summary.powerMeasured &&
+                summary.createdAt in cutoffMs..nowMs &&
+                insights.rideLoads[summary.id]?.physics?.available != true
+        }.map { it.id to it.updatedAt }
+    }
+    LaunchedEffect(stationaryPowerIds, nowMs) {
+        stationaryAutoEftp = if (stationaryPowerIds.isEmpty()) {
+            null
+        } else {
+            val loaded = stationaryPowerIds.mapNotNull { (id, _) -> appViewModel.loadRide(id) }
+            estimateEftp(loaded, currentFtpW = null, nowMs = nowMs)
+        }
+    }
+    val rawAutoEftp = remember(insights.autoEftp, stationaryAutoEftp) {
+        val base = insights.autoEftp
+        val stationary = stationaryAutoEftp
+        when {
+            base == null -> stationary
+            stationary == null -> base
+            else -> {
+                val combinedCount = base.basedOnRides + stationary.basedOnRides
+                val winner = if (stationary.watts > base.watts ||
+                    (stationary.watts == base.watts && stationary.sourceDateMs > base.sourceDateMs)
+                ) {
+                    stationary
+                } else {
+                    base
+                }
+                winner.copy(basedOnRides = combinedCount)
+            }
+        }
+    }
+    val autoEftp = remember(rawAutoEftp, currentFtpW) {
+        rawAutoEftp?.copy(deltaFromCurrentFtp = currentFtpW?.let { rawAutoEftp.watts - it })
+    }
     val facts = rememberRideFacts(rides)
     val fitnessTrend = remember(rides, today) {
         fitnessComparison(rides, { localOfEpochMs(it).toLocalDate() }, today)
@@ -185,6 +235,18 @@ fun ProgressContent(
             item(key = "sec-form") { SectionEyebrow(stringResource(R.string.training_screen_form_eyebrow)) }
             item(key = "form") {
                 FormSummaryCard(insights, onClick = { showForm = true })
+            }
+            item(key = "load-form") {
+                TrainingLoadFormCard(
+                    summary = insights.loadSummary,
+                    eftpEstimate = autoEftp,
+                    onApplyEftp = { watts ->
+                        appViewModel.setProfile(profile.copy(eftpOverrideW = watts.toDouble()))
+                        appViewModel.showMessage(
+                            UiText.Res(R.string.training_eftp_applied_status, listOf(watts)),
+                        )
+                    },
+                )
             }
         }
 
