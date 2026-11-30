@@ -1014,4 +1014,83 @@ class IndoorViewModelDemoFlowTest {
         vm.toggleSound()
         assertEquals(!beforeMute, assertNotNull(vm.ride.value).soundEnabled)
     }
+
+    @Test
+    fun godotWorldRendererReceivesSegmentsWinterAtmosphereAndSegmentComplete() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        de.trailscape.app.indoor.godot.GodotWorldBridge.clear()
+        try {
+            val parts = FakeIndoorParts(
+                sessionFactory = { de.trailscape.core.indoor.createIndoorSession(it) },
+                rendererFactory = { de.trailscape.app.indoor.godot.GodotWorldRenderer(ctx) },
+            )
+            val vm = viewModel(parts)
+            vm.pairWithDemo()
+            vm.selectRoute(IndoorRouteOption.TestWorld)
+            vm.continueFromRoute()
+            assertEquals(IndoorStage.RIDE, vm.stage.value)
+
+            fun drainCommands(): List<kotlinx.serialization.json.JsonObject> = buildList {
+                while (true) {
+                    val raw = de.trailscape.app.indoor.godot.GodotWorldBridge.pollCommandJson()
+                    if (raw.isEmpty()) break
+                    add(kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject)
+                }
+            }
+
+            val initialCmds = drainCommands()
+            val segsCmd = initialCmds.lastOrNull {
+                (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "SEGMENTS"
+            }
+            assertNotNull(segsCmd, "SEGMENTS command must be pushed when world starts: $initialCmds")
+            val segsArr = segsCmd["segments"] as kotlinx.serialization.json.JsonArray
+            assertTrue(segsArr.isNotEmpty(), "TestWorld route should emit finish sprint segment")
+            val firstSeg = segsArr[0] as kotlinx.serialization.json.JsonObject
+            assertEquals("SPRINT", (firstSeg["kind"] as kotlinx.serialization.json.JsonPrimitive).content)
+
+            // Cycle DAY -> GOLDEN -> NIGHT -> RAIN -> WINTER
+            repeat(4) { vm.cycleAtmosphere() }
+            assertEquals(IndoorAtmosphere.WINTER, assertNotNull(vm.ride.value).atmosphere)
+            val winterCmds = drainCommands()
+            assertTrue(
+                winterCmds.any {
+                    (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "SKY_MODE" &&
+                        (it["mode"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "WINTER"
+                },
+                "Expected SKY_MODE=WINTER in $winterCmds",
+            )
+            assertTrue(
+                winterCmds.any {
+                    (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "WEATHER" &&
+                        (it["snow"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true" &&
+                        (it["rain"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "false"
+                },
+                "Expected WEATHER(snow=true, rain=false) in $winterCmds",
+            )
+
+            // Move into finish sprint (2700..3000 m) and ride across 3000 m finish gate
+            val runtime = assertNotNull(vm.activeRuntime)
+            clock.advance(100)
+            runtime.tickOnce()
+            assertNotNull(vm.ride.value?.start, "Start picker must be active before moving start")
+            vm.moveStart(2_900.0)
+            clock.advance(100)
+            runtime.tickOnce()
+            assertEquals(2_900.0, assertNotNull(vm.ride.value?.session).routeDistM, 1e-6)
+            vm.setDemoPower(400)
+            vm.rideFor(30)
+            val afterRouteDist = assertNotNull(vm.ride.value?.session).routeDistM
+            assertTrue(afterRouteDist < 500.0, "Expected loop wrap past 3000 m sprint finish, got routeDistM=$afterRouteDist")
+            val completeCmds = drainCommands()
+            assertTrue(
+                completeCmds.any {
+                    (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "SEGMENT_COMPLETE" &&
+                        (it["kind"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "SPRINT"
+                },
+                "Expected SEGMENT_COMPLETE for SPRINT after crossing 3000 m in $completeCmds",
+            )
+        } finally {
+            de.trailscape.app.indoor.godot.GodotWorldBridge.clear()
+        }
+    }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import de.trailscape.app.indoor.IndoorSegment
 import de.trailscape.app.indoor.render.loadOwnAvatar
 import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.RenderDeviceInfo
@@ -52,6 +53,8 @@ internal class GodotWorldRenderer(
     @Volatile private var lastSkyMode: String? = null
     @Volatile private var lastRain: Boolean = false
     @Volatile private var lastGravel: Boolean = false
+    @Volatile private var lastSnow: Boolean = false
+    @Volatile private var lastSegments: List<IndoorSegment>? = null
     @Volatile private var lastSettings: RenderSettings? = null
     @Volatile private var destroyed = false
 
@@ -127,9 +130,10 @@ internal class GodotWorldRenderer(
             lastSkyMode?.let { GodotWorldBridge.enqueueSkyMode(it) }
         }
         lastSettings?.let { enqueueGraphics(it) }
-        if (lastRain || lastGravel) {
-            GodotWorldBridge.enqueueWeather(lastRain, lastGravel)
+        if (lastRain || lastGravel || lastSnow) {
+            GodotWorldBridge.enqueueWeather(lastRain, lastGravel, lastSnow)
         }
+        lastSegments?.let { GodotWorldBridge.enqueueSegments(it) }
     }
 
     private fun pushAvatarColors() {
@@ -141,6 +145,7 @@ internal class GodotWorldRenderer(
         worldReady = false
         fallbackTrack = null
         lastState = null
+        lastSegments = null
         GodotWorldBridge.clear()
     }
 
@@ -201,11 +206,23 @@ internal class GodotWorldRenderer(
         if (!destroyed) GodotWorldBridge.enqueueConfetti()
     }
 
-    fun setWeather(rain: Boolean, gravel: Boolean = false) {
+    fun setSegments(segments: List<IndoorSegment>) {
+        if (destroyed) return
+        val copy = segments.toList()
+        lastSegments = copy
+        GodotWorldBridge.enqueueSegments(copy)
+    }
+
+    fun triggerSegmentComplete(segment: IndoorSegment) {
+        if (!destroyed) GodotWorldBridge.enqueueSegmentComplete(segment)
+    }
+
+    fun setWeather(rain: Boolean, gravel: Boolean = false, snow: Boolean = false) {
         if (destroyed) return
         lastRain = rain
         lastGravel = gravel
-        GodotWorldBridge.enqueueWeather(rain, gravel)
+        lastSnow = snow
+        GodotWorldBridge.enqueueWeather(rain, gravel, snow)
     }
 
     fun setSkyMode(mode: String) {

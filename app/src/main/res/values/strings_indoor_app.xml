@@ -179,6 +179,7 @@
     <string name="indoor_app_atmosphere_golden">Abendlicht</string>
     <string name="indoor_app_atmosphere_night">Nacht</string>
     <string name="indoor_app_atmosphere_rain">Regen</string>
+    <string name="indoor_app_atmosphere_winter">Winter</string>
     <string name="indoor_app_atmosphere_dynamic">Dynamisch</string>
     <string name="indoor_app_phase_paused">Pausiert</string>
     <string name="indoor_app_phase_auto_paused">Pausiert, tritt wieder in die Pedale</string>

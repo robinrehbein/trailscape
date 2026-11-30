@@ -756,6 +756,7 @@ class IndoorViewModel(
         rideStatic = rideStatic?.copy(atmosphere = IndoorAtmosphere.DAY)
         (_renderer.value as? GodotWorldRenderer)?.let { r ->
             indoorCatching(IndoorPart.RENDER) { r.setSkyMode("STATIC") }
+            indoorCatching(IndoorPart.RENDER) { r.setWeather(rain = false, gravel = false, snow = false) }
         }
         applySky(force = true)
     }
@@ -2260,6 +2261,9 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(segmentTracker?.segments.orEmpty())
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
             rendererWorldQuality = manifest?.quality
             graphicsApplied = null
@@ -2445,6 +2449,16 @@ class IndoorViewModel(
                 running = s.phase == IndoorPhase.RUNNING,
                 routeDistM = s.routeDistM,
             )
+        }
+        val completedSegment = segmentTracker?.pollCompletedSegment()
+        if (completedSegment != null && sess != null && !finishing && startUi == null) {
+            (_renderer.value as? GodotWorldRenderer)?.let { r ->
+                indoorCatching(IndoorPart.RENDER) { r.triggerSegmentComplete(completedSegment) }
+            }
+            soundEngine?.triggerArchChime()
+            if (sess.phase == IndoorPhase.FINISHED && st.soundEnabled) {
+                de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
+            }
         }
         val baseDraftFactor = pState?.draftFactor ?: 1.0
         val draftBoost = puCtrl?.currentModifiers()?.draftBoostMultiplier ?: 1.0
@@ -2714,31 +2728,33 @@ class IndoorViewModel(
         republishRide()
     }
 
-    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Dynamisch). */
+    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Winter -> Dynamisch). */
     fun cycleAtmosphere() {
         val st = rideStatic ?: return
         val next = when (st.atmosphere) {
             IndoorAtmosphere.DAY -> IndoorAtmosphere.GOLDEN
             IndoorAtmosphere.GOLDEN -> IndoorAtmosphere.NIGHT
             IndoorAtmosphere.NIGHT -> IndoorAtmosphere.RAIN
-            IndoorAtmosphere.RAIN -> IndoorAtmosphere.DYNAMIC
+            IndoorAtmosphere.RAIN -> IndoorAtmosphere.WINTER
+            IndoorAtmosphere.WINTER -> IndoorAtmosphere.DYNAMIC
             IndoorAtmosphere.DYNAMIC -> IndoorAtmosphere.DAY
         }
         atmosphereManualOverride = true
         rideStatic = st.copy(atmosphere = next)
         republishRide()
-        val (sky, rain) = when (next) {
-            IndoorAtmosphere.DAY -> SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22) to false
-            IndoorAtmosphere.GOLDEN -> SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35) to false
-            IndoorAtmosphere.NIGHT -> SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20) to false
-            IndoorAtmosphere.RAIN -> SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78) to true
-            IndoorAtmosphere.DYNAMIC -> SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28) to false
+        val (sky, rain, snow) = when (next) {
+            IndoorAtmosphere.DAY -> Triple(SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22), false, false)
+            IndoorAtmosphere.GOLDEN -> Triple(SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35), false, false)
+            IndoorAtmosphere.NIGHT -> Triple(SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20), false, false)
+            IndoorAtmosphere.RAIN -> Triple(SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78), true, false)
+            IndoorAtmosphere.WINTER -> Triple(SkySetting(hourOfDay = 11.2, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.68), false, true)
+            IndoorAtmosphere.DYNAMIC -> Triple(SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28), false, false)
         }
         _renderer.value?.let { r ->
             indoorCatching(IndoorPart.RENDER) {
                 r.setSky(sky)
                 (r as? GodotWorldRenderer)?.setSkyMode(next.name)
-                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false)
+                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false, snow = snow)
             }
         }
     }
@@ -3109,6 +3125,9 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(IndoorSegmentTracker.deriveSegments(route))
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
         }
         _preview.value = controller.ui.value
