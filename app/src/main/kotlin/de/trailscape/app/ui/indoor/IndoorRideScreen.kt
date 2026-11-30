@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.ExpandLess
@@ -1064,6 +1065,7 @@ private fun ShiftRow(
                         remainingS = erg.stepRemainingS,
                         done = erg.done,
                         modifier = Modifier.padding(horizontal = 8.dp),
+                        targetCadenceRpm = ui.ergTargetCadenceRpm,
                     )
                 } else {
                     HudGearPill(index = gear.index, count = gear.count)
@@ -1199,6 +1201,7 @@ private fun atmosphereIcon(atmosphere: IndoorAtmosphere): ImageVector = when (at
     IndoorAtmosphere.GOLDEN -> Icons.Filled.WbTwilight
     IndoorAtmosphere.NIGHT -> Icons.Filled.NightsStay
     IndoorAtmosphere.RAIN -> Icons.Filled.WaterDrop
+    IndoorAtmosphere.WINTER -> Icons.Filled.AcUnit
     IndoorAtmosphere.DYNAMIC -> Icons.Filled.Schedule
 }
 

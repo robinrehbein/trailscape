@@ -345,7 +345,7 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Adva
             speedMps = speed,
             powerW = power,
             gradePct = s.gradePct,
-            crr = effectiveCrr(s.surface.kind, rider.profileCrr, rider.surfaceStrength),
+            crr = effectiveCrr(s.surface.kind, rider),
             eleM = s.eleM,
             headwindMps = headwindMps(config.wind, s.headingDeg),
             rider = effectiveRider,
@@ -516,7 +516,7 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Adva
         val s = route.sampleAt(dist)
         return simulationCommand(
             gradePct = s.gradePct,
-            crr = effectiveCrr(s.surface.kind, rider.profileCrr, rider.surfaceStrength),
+            crr = effectiveCrr(s.surface.kind, rider),
             cwKgPerM = aeroCoefficient(PhysicsRider.of(rider).cdaM2, s.eleM),
             headwindMps = headwindMps(config.wind, s.headingDeg),
             gearRatio = gearState(gearIndex, gearTable).ratio,
@@ -641,7 +641,7 @@ internal class IndoorSessionImpl(private val config: IndoorSessionConfig) : Adva
             hrBpm = lastHr,
             gradePct = s.gradePct,
             surface = s.surface.kind,
-            crr = effectiveCrr(s.surface.kind, rider.profileCrr, rider.surfaceStrength),
+            crr = effectiveCrr(s.surface.kind, rider),
             headwindMps = headwindMps(config.wind, s.headingDeg),
             gear = gearState(gearIndex, gearTable),
             ghost = ghostNow(),

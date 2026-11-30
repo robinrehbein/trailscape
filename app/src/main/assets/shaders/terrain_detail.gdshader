@@ -15,6 +15,7 @@ uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, 
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float detail_fade_start : hint_range(20.0, 200.0) = 65.0;
 uniform float detail_fade_end : hint_range(60.0, 360.0) = 165.0;
 uniform float normal_fade_end : hint_range(40.0, 260.0) = 125.0;
@@ -349,6 +350,17 @@ void fragment() {
 		SPECULAR = mix(0.38, 0.76, wetness);
 	} else {
 		SPECULAR = mix(0.32, 0.52, wts.w);
+	}
+
+	// Subtle winter frost & snow dusting on flatter terrain
+	if (snow_amount > 0.01) {
+		float sn1 = periodic_noise(v_world_pos.xz, 8.0, 32.0);
+		float sn2 = periodic_noise(v_world_pos.xz + vec2(13.0, 29.0), 4.0, 64.0);
+		float slope_keep = smoothstep(0.48, 0.86, n_geo.y);
+		float snow_patch = smoothstep(0.24, 0.78, sn1 * 0.65 + sn2 * 0.35);
+		float frost = snow_amount * slope_keep * (0.45 + 0.55 * snow_patch);
+		col = mix(col, vec3(0.82, 0.86, 0.91), frost * 0.74);
+		rough = mix(rough, 0.88, frost * 0.55);
 	}
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(0.92));

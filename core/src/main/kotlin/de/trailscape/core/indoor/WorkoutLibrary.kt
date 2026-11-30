@@ -33,9 +33,14 @@ data class LibraryWorkout(
     val steps: List<ErgStep>,
     val isRampTest: Boolean = false,
     val isCustom: Boolean = false,
+    val targetCadencesRpm: List<Int?> = emptyList(),
 ) {
     val totalSeconds: Int get() = steps.sumOf { it.durationS }
     val durationMinutes: Int get() = (totalSeconds / 60.0).roundToInt()
+
+    /** Optional target cadence (RPM) for step [stepIndex], or `null` if unspecified. */
+    fun cadenceTargetForStep(stepIndex: Int): Int? =
+        if (stepIndex in targetCadencesRpm.indices) targetCadencesRpm[stepIndex] else null
 
     /**
      * Geschaetzter Intensity Factor (IF) aus den gewichteten Leistungsanteilen:

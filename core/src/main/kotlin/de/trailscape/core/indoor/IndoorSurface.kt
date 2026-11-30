@@ -1,6 +1,7 @@
 package de.trailscape.core.indoor
 
 import de.trailscape.core.SurfaceClass
+import de.trailscape.core.garage.BikePhysicsMapper
 
 /**
  * # Feine Belagsklassen des Indoor-Trainings
@@ -118,6 +119,21 @@ fun effectiveCrr(kind: SurfaceKind, profileCrr: Double, strength: Double): Doubl
 
 /** Untergrenze des Crr nach der Spreizung (nie negativ oder 0, sonst rollt es „von selbst"). */
 const val MIN_EFFECTIVE_CRR: Double = 0.002
+
+/**
+ * Wirksamer Rollwiderstandsbeiwert auf [kind] fuer ein konkretes [RiderSetup]:
+ * nutzt bei aktiver realistischer Rad-Physik ([RiderSetup.gravelRating] gesetzt)
+ * das Reifen-/Gravel-Profil des Rads, sonst die gleichgesetzte Skalierung ueber
+ * [RiderSetup.profileCrr] und [RiderSetup.surfaceStrength].
+ */
+fun effectiveCrr(kind: SurfaceKind, rider: RiderSetup): Double {
+    val g = rider.gravelRating
+    return if (g != null) {
+        BikePhysicsMapper.crrForSurface(g, kind, rider.surfaceStrength)
+    } else {
+        effectiveCrr(kind, rider.profileCrr, rider.surfaceStrength)
+    }
+}
 
 private val SURFACE_VALUES: Map<String, SurfaceKind> = mapOf(
     "asphalt" to SurfaceKind.ASPHALT,

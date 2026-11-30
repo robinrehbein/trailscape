@@ -39,6 +39,10 @@ import de.trailscape.app.ui.progress.rememberRideFacts
 import de.trailscape.app.ui.rememberNow
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.ContentMaxWidth
+import de.trailscape.core.PowerCurve
+import de.trailscape.core.PowerCurveSummary
+import de.trailscape.core.Ride
+import de.trailscape.core.RidePowerSummary
 import de.trailscape.core.assessFitness
 import de.trailscape.core.challengeHistory
 import de.trailscape.core.challengeProgress
@@ -54,6 +58,8 @@ import de.trailscape.core.yearGoalProgress
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * # Die Sicht „Fortschritt": was war und wohin es geht
@@ -153,6 +159,53 @@ fun ProgressContent(
     val autoEftp = remember(rawAutoEftp, currentFtpW) {
         rawAutoEftp?.copy(deltaFromCurrentFtp = currentFtpW?.let { rawAutoEftp.watts - it })
     }
+
+    // 90-day peak power curve across all measured-power rides (indoor & outdoor), with graceful
+    // fallback to ride-level summary stats if a ride lacks per-second TrackPoint.power samples.
+    var powerCurveSummary by remember { mutableStateOf(PowerCurveSummary(points = emptyList())) }
+    val recentPowerRideIds = remember(rides, insights.rideLoads, nowMs) {
+        val cutoffMs = nowMs - PowerCurve.WINDOW_DAYS_90 * 86_400_000L
+        rides.filter { summary ->
+            !summary.planned &&
+                summary.createdAt in cutoffMs..nowMs &&
+                (summary.powerMeasured || insights.rideLoads[summary.id]?.physics?.let { it.available && it.measured } == true)
+        }.map { it.id to it.updatedAt }
+    }
+    LaunchedEffect(recentPowerRideIds, nowMs, profile.weightKg, insights.rideLoads) {
+        if (recentPowerRideIds.isEmpty()) {
+            powerCurveSummary = PowerCurveSummary(points = emptyList())
+        } else {
+            val loaded = mutableListOf<Ride>()
+            val fallbacks = mutableListOf<RidePowerSummary>()
+            for ((id, _) in recentPowerRideIds) {
+                val full = appViewModel.loadRide(id)
+                if (full != null && full.points.any { it.power != null }) {
+                    loaded += full
+                } else {
+                    val summary = rides.firstOrNull { it.id == id }
+                    val physics = insights.rideLoads[id]?.physics
+                    if (summary != null && physics != null && physics.available && physics.measured) {
+                        fallbacks += RidePowerSummary(
+                            rideId = id,
+                            createdAt = summary.createdAt,
+                            durationS = physics.movingTimeS.roundToInt(),
+                            avgPowerW = physics.avgPowerW,
+                            normalizedPowerW = physics.normalizedPowerW,
+                            measured = true,
+                        )
+                    }
+                }
+            }
+            powerCurveSummary = withContext(Dispatchers.Default) {
+                PowerCurve.ninetyDayCurve(
+                    rides = loaded,
+                    summaryFallbacks = fallbacks,
+                    riderMassKg = profile.weightKg,
+                    nowMs = nowMs,
+                )
+            }
+        }
+    }
     val facts = rememberRideFacts(rides)
     val fitnessTrend = remember(rides, today) {
         fitnessComparison(rides, { localOfEpochMs(it).toLocalDate() }, today)
@@ -247,6 +300,9 @@ fun ProgressContent(
                         )
                     },
                 )
+            }
+            item(key = "power-curve") {
+                PowerCurveCard(summary = powerCurveSummary)
             }
         }
 

@@ -205,7 +205,7 @@ fun evaluateFeel(samples: List<FeelSample>, rider: RiderSetup): FeelResult {
     }
 
     val r = PhysicsRider.of(rider)
-    val crr = effectiveCrr(SurfaceKind.COMPACTED, rider.profileCrr, rider.surfaceStrength)
+    val crr = effectiveCrr(SurfaceKind.COMPACTED, rider)
     val gearRatio = median(clean.map { it.gearRatio })
     val vG = cMed / 60.0 * gearRatio * WHEEL_CIRCUMFERENCE_M
     // Die Sitzung muss zur Leistung passen (gleiche Physik, gleiches Setup).

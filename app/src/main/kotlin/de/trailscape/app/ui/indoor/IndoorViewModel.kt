@@ -52,6 +52,11 @@ import de.trailscape.app.challenge.ChallengeStore
 import de.trailscape.app.challenge.challengeRouteInfo
 import de.trailscape.core.challenge.ChallengeRoute
 import de.trailscape.core.challenge.routeOfKey
+import de.trailscape.core.garage.BikePhysicsMapper
+import de.trailscape.core.garage.BikePhysicsPrefs
+import de.trailscape.core.garage.GarageCatalog
+import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.RiderAvatarStore
 import de.trailscape.core.i18n.CoreTexts
 import de.trailscape.core.i18n.sessionTitle
 import de.trailscape.core.indoor.BleLink
@@ -105,6 +110,7 @@ import de.trailscape.core.indoor.world.WorldRenderer
 import de.trailscape.core.indoor.dayRideEnd
 import de.trailscape.core.indoor.ergRemainingS
 import de.trailscape.core.indoor.moveStartTo
+import de.trailscape.core.indoor.sampleAt
 import de.trailscape.core.sessionsForDay
 import java.io.File
 import kotlin.math.roundToInt
@@ -202,7 +208,7 @@ class IndoorViewModel(
     catalogOnline: () -> Boolean = { false },
     serverDeps: IndoorServerDeps? = null,
     challengeStore: ChallengeStore? = null,
-    avatarJson: () -> String? = { null },
+    private val avatarJson: () -> String? = { null },
     challengeDrafts: ChallengeDraftStore? = null,
     var onRideSaved: (String) -> Unit = {},
     var onPlanRoute: (RouteTarget) -> Unit = {},
@@ -319,6 +325,10 @@ class IndoorViewModel(
     private val _stage = MutableStateFlow(IndoorStage.ROUTE)
     val stage: StateFlow<IndoorStage> = _stage.asStateFlow()
 
+    private val avatarStore = RiderAvatarStore(store)
+    private val _avatar = MutableStateFlow(loadActiveAvatar())
+    val avatar: StateFlow<RiderAvatar> = _avatar.asStateFlow()
+
     private var remembered: Map<IndoorDeviceRole, IndoorDeviceRef> = emptyMap()
     private val _pair = MutableStateFlow(
         IndoorPairUi(
@@ -331,6 +341,7 @@ class IndoorViewModel(
             otherRiders = readOtherRiders(),
             trailOverlays = IndoorTrailController.readOverlays(store),
             graphics = readGraphics(),
+            realisticBikePhysics = readRealisticBikePhysics(),
         ),
     )
     val pair: StateFlow<IndoorPairUi> = _pair.asStateFlow()
@@ -407,7 +418,7 @@ class IndoorViewModel(
     /** Von „Heute" gewaehlter Vorschlag zum direkten Starten, sobald Einheit und Strecken geladen sind. */
     private var pendingDayStartKey: String? = null
 
-    private enum class PendingAfterPair { DAY_SUGGESTION, DAY_GENERATED }
+    private enum class PendingAfterPair { DAY_SUGGESTION, DAY_GENERATED, START_ERG }
 
     private var pendingAfterPair: PendingAfterPair? = null
     private val _pairFromRideFlow = MutableStateFlow(false)
@@ -538,7 +549,51 @@ class IndoorViewModel(
             cur.copy(
                 mode = IndoorMode.ERG,
                 ergTitle = erg.title,
+                ergMinutes = (erg.totalS + 30) / 60,
             )
+        }
+    }
+
+    /**
+     * Waehlt [workout] fuer den ERG-Modus und startet die Indoor-Fahrt direkt
+     * (oder leitet zuerst in „Trainer koppeln“, falls noch kein Trainer bereit ist).
+     */
+    fun startErgWorkout(workout: de.trailscape.core.indoor.LibraryWorkout, german: Boolean) {
+        when (_stage.value) {
+            IndoorStage.RIDE -> return
+            IndoorStage.WORLD -> {
+                cancelRunningWorldJob()
+                serverController.close()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PREVIEW -> {
+                closePreview()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.SUMMARY -> {
+                _summary.value = null
+                pendingRide = null
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PAIR, IndoorStage.SETTINGS -> {
+                pendingAfterPair = null
+                _pairFromRideFlow.value = false
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.ROUTE -> Unit
+        }
+        selectLibraryWorkout(workout, german)
+        val cur = _route.value
+        if (cur.selected == null) {
+            val fallback = cur.options.firstOrNull { it is IndoorRouteOption.Catalog }
+                ?: cur.options.firstOrNull()
+                ?: IndoorRouteOption.TestWorld
+            selectRoute(fallback)
+        }
+        if (trainerIssue() != null) {
+            openPairFromRideFlow(PendingAfterPair.START_ERG)
+        } else {
+            continueFromRoute()
         }
     }
 
@@ -745,6 +800,7 @@ class IndoorViewModel(
         rideStatic = rideStatic?.copy(atmosphere = IndoorAtmosphere.DAY)
         (_renderer.value as? GodotWorldRenderer)?.let { r ->
             indoorCatching(IndoorPart.RENDER) { r.setSkyMode("STATIC") }
+            indoorCatching(IndoorPart.RENDER) { r.setWeather(rain = false, gravel = false, snow = false) }
         }
         applySky(force = true)
     }
@@ -765,6 +821,44 @@ class IndoorViewModel(
         _pair.update { it.copy(trailOverlays = enabled) }
         republishRide()
     }
+
+    /** Schalter „Realistische Rad-Physik" — wirkt ab der naechsten Fahrt und auf Zeit-Schaetzungen. */
+    fun setRealisticBikePhysics(enabled: Boolean) {
+        BikePhysicsPrefs.write(store, enabled)
+        _pair.update { it.copy(realisticBikePhysics = enabled) }
+        refreshCatalogExtrasAsync()
+    }
+
+    /** Ruestet ein empfohlenes Rad aus der 1-Tipp-Karte sofort in der Garage aus. */
+    fun equipRecommendedBike(bike: GarageCatalog.BikeSpec) {
+        val updated = GarageCatalog.applyBike(loadActiveAvatar(), bike)
+        avatarStore.save(updated)
+        _avatar.value = updated
+        refreshCatalogExtrasAsync()
+    }
+
+    /** Laedt Avatar und Physik-Einstellung nach (z. B. nach Rueckkehr aus der Garage). */
+    fun refreshGaragePreferences() {
+        val latestAvatar = loadActiveAvatar()
+        val realistic = readRealisticBikePhysics()
+        val changed = latestAvatar != _avatar.value || realistic != _pair.value.realisticBikePhysics
+        _avatar.value = latestAvatar
+        _pair.update { it.copy(realisticBikePhysics = realistic) }
+        if (changed && routeOptionsRequested) refreshCatalogExtrasAsync()
+    }
+
+    private fun refreshCatalogExtrasAsync() {
+        scope.launch {
+            _catalogExtras.value = withContext(io) { readCatalogExtras() }
+        }
+    }
+
+    private fun loadActiveAvatar(): RiderAvatar = when {
+        avatarStore.hasSaved() -> avatarStore.load()
+        else -> runCatching { avatarJson()?.let(RiderAvatar::parse) }.getOrNull() ?: RiderAvatar.DEFAULT
+    }
+
+    private fun readRealisticBikePhysics(): Boolean = BikePhysicsPrefs.read(store)
 
     private fun readOtherRiders(): Boolean = runCatching { store.getString(KEY_OTHER_RIDERS) != "false" }.getOrDefault(true)
 
@@ -846,6 +940,7 @@ class IndoorViewModel(
                     pendingDayStartKey = INDOOR_DAY_GENERATED_KEY
                     loadRouteOptions()
                 }
+            PendingAfterPair.START_ERG -> continueFromRoute()
         }
     }
 
@@ -958,6 +1053,7 @@ class IndoorViewModel(
             ensureRouteOptions()
             return
         }
+        _avatar.value = loadActiveAvatar()
         _pair.update {
             it.copy(
                 demoTrainer = readDemoFlag(),
@@ -967,6 +1063,7 @@ class IndoorViewModel(
                 otherRiders = readOtherRiders(),
                 trailOverlays = IndoorTrailController.readOverlays(store),
                 graphics = readGraphics(),
+                realisticBikePhysics = readRealisticBikePhysics(),
             )
         }
         feelController.reload()
@@ -986,7 +1083,8 @@ class IndoorViewModel(
         scope.launch {
             val (saved, erg) = withContext(io) { savedOptions() to computeErg() }
             catalogController.awaitDiskLoad()
-            ergWorkout = erg
+            val activeErg = if (_selectedLibraryWorkout.value != null && ergWorkout != null) ergWorkout else erg
+            ergWorkout = activeErg
             _catalogExtras.value = withContext(io) { readCatalogExtras() }
             launchDaySearch()
             val ghostWatts = defaultGhostWatts()
@@ -995,13 +1093,17 @@ class IndoorViewModel(
                 val selected = current.selected?.let { sel -> options.firstOrNull { it.key == sel.key } }
                     ?: current.selected as? IndoorRouteOption.Catalog
                     ?: current.selected as? IndoorRouteOption.Generated
-                val mode = if (erg == null) IndoorMode.SIM else current.mode
+                val mode = when {
+                    activeErg == null -> IndoorMode.SIM
+                    _selectedLibraryWorkout.value != null -> IndoorMode.ERG
+                    else -> current.mode
+                }
                 current.copy(
                     options = options,
                     selected = selected,
                     mode = mode,
-                    ergTitle = erg?.title,
-                    ergMinutes = erg?.let { (it.totalS + 30) / 60 },
+                    ergTitle = activeErg?.title,
+                    ergMinutes = activeErg?.let { (it.totalS + 30) / 60 },
                     ghostPastRideAvailable = isPastRideAvailable(selected),
                     ghost = sanitizeGhost(current.ghost, selected),
                     defaultGhostWatts = ghostWatts,
@@ -1015,7 +1117,7 @@ class IndoorViewModel(
 
     private fun readCatalogExtras(): IndoorCatalogExtras = runCatching {
         IndoorCatalogExtras(
-            rider = catalogRiderOf(profile()),
+            rider = catalogRiderOf(profile(), loadActiveAvatar(), readRealisticBikePhysics()),
             rides = catalogRideRecordsOf(rideStorage.listSummaries().summaries),
         )
     }.getOrDefault(IndoorCatalogExtras())
@@ -1046,10 +1148,15 @@ class IndoorViewModel(
 
     private fun savedOptions(): List<IndoorRouteOption.Saved> {
         val summaries = runCatching { rideStorage.listSummaries().summaries }.getOrDefault(emptyList())
-        val withWorld = runCatching {
-            worlds.listWorlds().filter { it.complete }.mapNotNull { it.source?.rideId }.toSet()
-        }.getOrDefault(emptySet())
-        val rider = runCatching { catalogRiderOf(profile()) }.getOrDefault(de.trailscape.core.indoor.catalog.CatalogRider.NEUTRAL)
+        val worldByRideId = runCatching {
+            worlds.listWorlds()
+                .filter { it.complete }
+                .mapNotNull { info -> info.source?.rideId?.let { it to info } }
+                .toMap()
+        }.getOrDefault(emptyMap())
+        val rider = runCatching {
+            catalogRiderOf(profile(), loadActiveAvatar(), readRealisticBikePhysics())
+        }.getOrDefault(de.trailscape.core.indoor.catalog.CatalogRider.NEUTRAL)
         return summaries
             .filter { !it.indoor && it.pointCount >= 2 }
             .sortedByDescending { it.createdAt }
@@ -1057,6 +1164,10 @@ class IndoorViewModel(
                 val durationS = s.stats.movingTimeS
                     ?: s.stats.durationS
                     ?: estimateCatalogRideSeconds(s.stats.distanceKm * 1000.0, s.stats.ascentM, null, emptyMap(), rider)
+                val worldInfo = worldByRideId[s.id]
+                val gravelRatio = worldInfo?.manifest?.track?.let { track ->
+                    BikePhysicsMapper.gravelRatioOf(track.surfaces, track.lengthM)
+                } ?: 0.0
                 IndoorRouteOption.Saved(
                     rideId = s.id,
                     name = s.name,
@@ -1064,8 +1175,9 @@ class IndoorViewModel(
                     ascentM = s.stats.ascentM,
                     createdAt = s.createdAt,
                     planned = s.planned,
-                    hasWorld = s.id in withWorld,
+                    hasWorld = worldInfo != null,
                     durationS = durationS,
+                    gravelRatio = gravelRatio,
                 )
             }
     }
@@ -2100,6 +2212,9 @@ class IndoorViewModel(
         // Sitzung
         // Echte Uebersetzung am Trainer (gewaehltes Kettenblatt auf dem Zwift
         // Cog) und Gangtabelle aus den Einstellungen.
+        val startSurface = route.sampleAt(initialM ?: 0.0).surface.kind
+        val activeAvatar = loadActiveAvatar()
+        val realisticPhysics = _pair.value.realisticBikePhysics
         val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }
             .getOrElse { fallbackRiderSetup(profile()) }
             .copy(
@@ -2107,6 +2222,7 @@ class IndoorViewModel(
                 gearTable = _pair.value.gearTable,
             )
             .let { feelController.feel.value.applyTo(it) }
+            .let { BikePhysicsMapper.applyTo(it, activeAvatar, startSurface, realisticPhysics) }
         val config = IndoorSessionConfig(
             route = route,
             mode = mode,
@@ -2195,6 +2311,9 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(segmentTracker?.segments.orEmpty())
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
             rendererWorldQuality = manifest?.quality
             graphicsApplied = null
@@ -2381,6 +2500,16 @@ class IndoorViewModel(
                 routeDistM = s.routeDistM,
             )
         }
+        val completedSegment = segmentTracker?.pollCompletedSegment()
+        if (completedSegment != null && sess != null && !finishing && startUi == null) {
+            (_renderer.value as? GodotWorldRenderer)?.let { r ->
+                indoorCatching(IndoorPart.RENDER) { r.triggerSegmentComplete(completedSegment) }
+            }
+            soundEngine?.triggerArchChime()
+            if (sess.phase == IndoorPhase.FINISHED && st.soundEnabled) {
+                de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
+            }
+        }
         val baseDraftFactor = pState?.draftFactor ?: 1.0
         val draftBoost = puCtrl?.currentModifiers()?.draftBoostMultiplier ?: 1.0
         val effectiveDraftFactor = if (draftBoost > 1.0 && baseDraftFactor < 1.0) {
@@ -2438,6 +2567,14 @@ class IndoorViewModel(
             ergStar = ergStarState,
             atmosphere = st.atmosphere,
             soundEnabled = st.soundEnabled,
+            ergTargetCadenceRpm = run {
+                val activeErg = sess?.erg
+                if (st.mode == IndoorMode.ERG && activeErg != null && !activeErg.done) {
+                    _selectedLibraryWorkout.value?.cadenceTargetForStep(activeErg.stepIndex)
+                } else {
+                    null
+                }
+            },
         )
     }
 
@@ -2649,31 +2786,33 @@ class IndoorViewModel(
         republishRide()
     }
 
-    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Dynamisch). */
+    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Winter -> Dynamisch). */
     fun cycleAtmosphere() {
         val st = rideStatic ?: return
         val next = when (st.atmosphere) {
             IndoorAtmosphere.DAY -> IndoorAtmosphere.GOLDEN
             IndoorAtmosphere.GOLDEN -> IndoorAtmosphere.NIGHT
             IndoorAtmosphere.NIGHT -> IndoorAtmosphere.RAIN
-            IndoorAtmosphere.RAIN -> IndoorAtmosphere.DYNAMIC
+            IndoorAtmosphere.RAIN -> IndoorAtmosphere.WINTER
+            IndoorAtmosphere.WINTER -> IndoorAtmosphere.DYNAMIC
             IndoorAtmosphere.DYNAMIC -> IndoorAtmosphere.DAY
         }
         atmosphereManualOverride = true
         rideStatic = st.copy(atmosphere = next)
         republishRide()
-        val (sky, rain) = when (next) {
-            IndoorAtmosphere.DAY -> SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22) to false
-            IndoorAtmosphere.GOLDEN -> SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35) to false
-            IndoorAtmosphere.NIGHT -> SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20) to false
-            IndoorAtmosphere.RAIN -> SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78) to true
-            IndoorAtmosphere.DYNAMIC -> SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28) to false
+        val (sky, rain, snow) = when (next) {
+            IndoorAtmosphere.DAY -> Triple(SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22), false, false)
+            IndoorAtmosphere.GOLDEN -> Triple(SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35), false, false)
+            IndoorAtmosphere.NIGHT -> Triple(SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20), false, false)
+            IndoorAtmosphere.RAIN -> Triple(SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78), true, false)
+            IndoorAtmosphere.WINTER -> Triple(SkySetting(hourOfDay = 11.2, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.68), false, true)
+            IndoorAtmosphere.DYNAMIC -> Triple(SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28), false, false)
         }
         _renderer.value?.let { r ->
             indoorCatching(IndoorPart.RENDER) {
                 r.setSky(sky)
                 (r as? GodotWorldRenderer)?.setSkyMode(next.name)
-                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false)
+                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false, snow = snow)
             }
         }
     }
@@ -2987,7 +3126,16 @@ class IndoorViewModel(
             _world.value = IndoorWorldUi.RouteUnavailable(problemOf(IndoorPart.APP, it))
             return
         }
-        val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }.getOrElse { fallbackRiderSetup(profile()) }
+        val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }
+            .getOrElse { fallbackRiderSetup(profile()) }
+            .let {
+                BikePhysicsMapper.applyTo(
+                    base = it,
+                    avatar = loadActiveAvatar(),
+                    surface = route.sampleAt(0.0).surface.kind,
+                    realisticBikePhysics = _pair.value.realisticBikePhysics,
+                )
+            }
         // Gefahrene Tour: 1× = ihr Schnitt (Strecke / Bewegungszeit); Planung: das Modell.
         val rideAvgMps = selectedRide?.takeIf { !it.planned && !it.indoor }?.stats?.let { s ->
             s.movingTimeS?.takeIf { it > 0 }?.let { t -> s.distanceKm * 1000.0 / t }
@@ -3035,6 +3183,9 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(IndoorSegmentTracker.deriveSegments(route))
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
         }
         _preview.value = controller.ui.value
@@ -3091,6 +3242,7 @@ class IndoorViewModel(
         const val KEY_TIME_OF_DAY = "trailscape.indoor.time_of_day"
         const val KEY_OTHER_RIDERS = "trailscape.indoor.other_riders"
         const val KEY_GRAPHICS = "trailscape.indoor.graphics"
+        const val KEY_REALISTIC_BIKE_PHYSICS = BikePhysicsPrefs.KEY
 
         /** „Automatisch“: Himmel waehrend der Fahrt alle 10 Minuten der Uhr nachfuehren. */
         const val SKY_REFRESH_MS = 10 * 60_000L

@@ -62,6 +62,28 @@ var cockpit_line3_label: Label3D = null
 var cockpit_zone_mat: StandardMaterial3D = null
 var route_arches: Array = [] # Array of { "dist": float, "label": String }
 var animated_flags: Array = [] # Array of { "node": Node3D, "phase": float }
+const GATE_WINDOW_AHEAD_M: float = 750.0
+const GATE_WINDOW_BEHIND_M: float = 180.0
+const KM_WINDOW_AHEAD_M: float = 3000.0
+const KM_WINDOW_BEHIND_M: float = 200.0
+const KM_POOL_SIZE: int = 6
+
+var segments_received: bool = false
+var route_segments: Array = [] # Array of { "id": String, "kind": String, "startDistM": float, "endDistM": float, "label": String }
+var gate_specs: Array = [] # Array of { "key": String, "seg_id": String, "kind": String, "role": String, "dist": float, "label": String }
+var active_segment_gates: Dictionary = {} # gate_key -> Node3D
+var last_gate_update_dist: float = -1000000.0
+var gates_dirty: bool = false
+var prev_rider_dist: float = 0.0
+var has_prev_rider_dist: bool = false
+var segment_confetti_times: Dictionary = {} # seg_id -> float anim_time
+var segment_confetti_particles: CPUParticles3D = null
+
+var km_marker_root: Node3D = null
+var km_marker_pool: Array = [] # Array of { "node": Node3D, "label": Label3D }
+var last_km_update_dist: float = -1000000.0
+var km_markers_dirty: bool = false
+
 var bird_root: Node3D = null
 var birds: Array = [] # Array of { "node": Node3D, "wing_l": Node3D, "wing_r": Node3D, "radius": float, "alt": float, "speed": float, "phase": float }
 
@@ -76,6 +98,7 @@ var rideon_particles: GPUParticles3D = null
 var rain_particles: GPUParticles3D = null
 var gravel_particles: GPUParticles3D = null
 var gravel_mat: StandardMaterial3D = null
+var snow_particles: CPUParticles3D = null
 var headlight: SpotLight3D = null
 var taillight: OmniLight3D = null
 var bike_light_nodes: Array = [] # LED lenses & lights toggled at dusk/night/rain
@@ -88,6 +111,7 @@ const DYNAMIC_SKY_UPDATE_INTERVAL_S: float = 0.2
 var tron_enabled: bool = false
 var rain_enabled: bool = false
 var gravel_enabled: bool = false
+var snow_enabled: bool = false
 var graphics_particles_enabled: bool = true
 var sky_mode: String = "DAY"
 var dynamic_sky_phase: float = DYNAMIC_SKY_INITIAL_PHASE
@@ -95,6 +119,7 @@ var dynamic_sky_accum: float = 0.0
 var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
+var current_snow_amount: float = 0.0
 var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
 var current_building_night: float = 0.0
 var current_night_factor: float = 0.0
@@ -256,6 +281,7 @@ func _ready() -> void:
 
 	_setup_birds()
 	_setup_particles()
+	_setup_km_markers()
 	_setup_streetlights()
 	_apply_sky(15.5, 0.25)
 	print("TrailscapeGodot: _ready complete, riderGlb=", player_actor.get("is_glb", false), " treeTemplates=", tree_meshes.size(), " shaders=", foliage_shader != null and road_shader != null and terrain_shader != null and water_shader != null and building_shader != null and grass_shader != null and ghost_shader != null and gear_livery_shader != null, " terrainTex=", terrain_textures.size())
@@ -362,6 +388,12 @@ func _poll_commands() -> void:
 					confetti_particles.global_position = player_rig.global_position + Vector3(0.0, 3.0, 0.0)
 					confetti_particles.restart()
 					confetti_particles.emitting = true
+			"SEGMENTS":
+				_apply_segments_command(parsed)
+			"SEGMENT_COMPLETE":
+				var comp_seg_id: String = str(parsed.get("id", ""))
+				var comp_finish_d: float = float(parsed.get("finishDistM", rider_dist))
+				_trigger_segment_finish_confetti(comp_seg_id, comp_finish_d)
 			"RIDE_ON":
 				if rideon_particles != null:
 					rideon_particles.global_position = player_rig.global_position + Vector3(0.0, 2.1, 0.0)
@@ -376,6 +408,7 @@ func _poll_commands() -> void:
 			"WEATHER":
 				rain_enabled = bool(parsed.get("rain", false))
 				gravel_enabled = bool(parsed.get("gravel", false))
+				snow_enabled = bool(parsed.get("snow", false))
 				if not garage_mode:
 					_apply_atmosphere()
 			"GRAPHICS":
@@ -402,6 +435,9 @@ func _poll_commands() -> void:
 						rain_particles.emitting = false
 					if gravel_particles != null and is_instance_valid(gravel_particles):
 						gravel_particles.emitting = false
+					if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
+						segment_confetti_particles.emitting = false
+				_sync_snow_particles()
 				var new_veg_q := _parse_vegetation_quality(parsed)
 				if new_veg_q != vegetation_quality:
 					vegetation_quality = new_veg_q
@@ -423,10 +459,19 @@ func _poll_state(delta: float) -> void:
 	var target_dist: float = float(r.get("distM", rider_dist))
 	rider_speed = float(r.get("speedMps", 0.0))
 	rider_cadence = float(r.get("cadenceRpm", 0.0))
-	if absf(target_dist - rider_dist) > 25.0:
+	var jumped_dist: bool = absf(target_dist - rider_dist) > 25.0
+	if jumped_dist:
 		rider_dist = target_dist
+		prev_rider_dist = rider_dist
+		has_prev_rider_dist = true
+		gates_dirty = true
+		km_markers_dirty = true
 	else:
 		rider_dist = lerpf(rider_dist, target_dist, clampf(delta * 8.0, 0.0, 1.0))
+		if has_prev_rider_dist and not paused:
+			_check_segment_finish_crossing(prev_rider_dist, rider_dist)
+		prev_rider_dist = rider_dist
+		has_prev_rider_dist = true
 
 	if not paused:
 		var eff_cadence := rider_cadence
@@ -444,6 +489,8 @@ func _poll_state(delta: float) -> void:
 		floating_origin = Vector3(roundf(rider_world.x / 256.0) * 256.0, 0.0, roundf(rider_world.z / 256.0) * 256.0)
 		world_root.position = -floating_origin
 		arch_root.position = -floating_origin
+		if km_marker_root != null and is_instance_valid(km_marker_root):
+			km_marker_root.position = -floating_origin
 
 	# Place player with realistic cornering lean & standing-climb / aero-tuck posture
 	var lane_r: float = 0.85
@@ -561,16 +608,29 @@ func _poll_state(delta: float) -> void:
 		current_wetness = lerpf(current_wetness, target_wet, clampf(delta * 1.4, 0.0, 1.0))
 		if absf(current_wetness - target_wet) <= 0.005:
 			current_wetness = target_wet
-		road_materials = _sync_shader_wetness(road_materials, current_wetness)
-		terrain_materials = _sync_shader_wetness(terrain_materials, current_wetness)
-		water_materials = _sync_shader_wetness(water_materials, current_wetness)
+		road_materials = _sync_shader_param(road_materials, "wetness", current_wetness)
+		terrain_materials = _sync_shader_param(terrain_materials, "wetness", current_wetness)
+		water_materials = _sync_shader_param(water_materials, "wetness", current_wetness)
 		if grass_material != null and is_instance_valid(grass_material):
 			grass_material.set_shader_parameter("wetness", current_wetness)
+
+	# Smoothly transition winter snow-dusted surface frosting & keep snowfall centered on camera
+	var target_snow: float = 1.0 if _is_winter_active() else 0.0
+	if absf(current_snow_amount - target_snow) > 0.005:
+		current_snow_amount = lerpf(current_snow_amount, target_snow, clampf(delta * 1.4, 0.0, 1.0))
+		if absf(current_snow_amount - target_snow) <= 0.005:
+			current_snow_amount = target_snow
+		_sync_shader_snow_amount()
 
 	last_rider_scene_pos = p_pos
 	has_rider_scene_pos = true
 	_update_birds(delta, p_pos)
 	_update_camera(delta, p_pos, heading_deg, grade_pct)
+	_update_snow_particles(p_pos)
+	if gates_dirty or absf(rider_dist - last_gate_update_dist) >= 10.0:
+		_update_segment_gates_window(rider_dist)
+	if km_markers_dirty or absf(rider_dist - last_km_update_dist) >= 15.0:
+		_update_km_markers(rider_dist)
 	_stream_tiles(rider_dist)
 	_update_streetlights(p_pos)
 
@@ -592,12 +652,18 @@ func _ensure_world_transition_clean() -> void:
 			world_root.visible = true
 		if arch_root != null and is_instance_valid(arch_root):
 			arch_root.visible = true
+		if km_marker_root != null and is_instance_valid(km_marker_root):
+			km_marker_root.visible = true
 		if pack_root != null and is_instance_valid(pack_root):
 			pack_root.visible = true
 		if bird_root != null and is_instance_valid(bird_root):
 			bird_root.visible = graphics_particles_enabled
 		if streetlight_root != null and is_instance_valid(streetlight_root):
 			streetlight_root.visible = true
+		if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
+			segment_confetti_particles.emitting = false
+			segment_confetti_particles.visible = true
+		_sync_snow_particles()
 		if sun_light != null and is_instance_valid(sun_light):
 			sun_light.visible = true
 		if camera != null and is_instance_valid(camera):
@@ -618,6 +684,9 @@ func _ensure_world_transition_clean() -> void:
 	rider_cadence = 0.0
 	standing_blend = 0.0
 	aero_blend = 0.0
+	prev_rider_dist = 0.0
+	has_prev_rider_dist = false
+	segment_confetti_times.clear()
 	cam_snapped = true
 	if player_rig != null and is_instance_valid(player_rig):
 		player_rig.visible = true
@@ -632,6 +701,9 @@ func _load_world(dir_path: String) -> void:
 	_ensure_world_transition_clean()
 	world_dir = dir_path
 	_clear_tiles()
+	segments_received = false
+	route_segments.clear()
+	gate_specs.clear()
 	var manifest_path := dir_path.path_join("manifest.json")
 	print("TrailscapeGodot: _load_world ", manifest_path)
 	if not FileAccess.file_exists(manifest_path):
@@ -667,10 +739,13 @@ func _load_world(dir_path: String) -> void:
 		floating_origin = Vector3(roundf(sw.x / 256.0) * 256.0, 0.0, roundf(sw.z / 256.0) * 256.0)
 		world_root.position = -floating_origin
 		arch_root.position = -floating_origin
+		if km_marker_root != null and is_instance_valid(km_marker_root):
+			km_marker_root.position = -floating_origin
 	cam_snapped = true
 	_build_track_seg_grid()
 	_place_route_arches()
 	_place_roadside_posts()
+	_update_km_markers(0.0)
 	_stream_tiles(0.0)
 	if track_e.size() >= 2:
 		var sp := _pose_at(0.0)
@@ -679,12 +754,16 @@ func _load_world(dir_path: String) -> void:
 		last_rider_scene_pos = start_p_pos
 		has_rider_scene_pos = true
 		_update_streetlights(start_p_pos)
+		_update_snow_particles(start_p_pos)
 	if bridge != null:
 		bridge.call("notifyWorldReady")
 
 func _load_test_scene() -> void:
 	_ensure_world_transition_clean()
 	_clear_tiles()
+	segments_received = false
+	route_segments.clear()
+	gate_specs.clear()
 	track_length_m = 3000.0
 	track_step_m = 25.0
 	track_loop = true
@@ -700,10 +779,18 @@ func _load_test_scene() -> void:
 		track_u[i] = sin(a * 2.0) * 18.0
 	track_surfaces = [{"fromM": 0.0, "toM": 3000.0, "kind": "ASPHALT", "highway": "tertiary", "widthM": 5.0}]
 	tiles_meta = []
+	floating_origin = Vector3.ZERO
+	if world_root != null and is_instance_valid(world_root):
+		world_root.position = Vector3.ZERO
+	if arch_root != null and is_instance_valid(arch_root):
+		arch_root.position = Vector3.ZERO
+	if km_marker_root != null and is_instance_valid(km_marker_root):
+		km_marker_root.position = Vector3.ZERO
 	cam_snapped = true
 	_build_track_seg_grid()
 	_place_route_arches()
 	_place_roadside_posts()
+	_update_km_markers(0.0)
 	if vegetation_quality > 0:
 		_spawn_roadside_vegetation()
 	if bridge != null:
@@ -711,6 +798,12 @@ func _load_test_scene() -> void:
 
 func _unload_world() -> void:
 	_clear_tiles()
+	segments_received = false
+	route_segments.clear()
+	gate_specs.clear()
+	segment_confetti_times.clear()
+	prev_rider_dist = 0.0
+	has_prev_rider_dist = false
 	world_dir = ""
 	track_length_m = 0.0
 	track_step_m = 5.0
@@ -729,6 +822,13 @@ func _unload_world() -> void:
 		world_root.position = Vector3.ZERO
 	if arch_root != null and is_instance_valid(arch_root):
 		arch_root.position = Vector3.ZERO
+	if km_marker_root != null and is_instance_valid(km_marker_root):
+		km_marker_root.position = Vector3.ZERO
+	if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
+		segment_confetti_particles.emitting = false
+	if snow_particles != null and is_instance_valid(snow_particles):
+		snow_particles.emitting = false
+		snow_particles.visible = false
 	if ghost_rig != null and is_instance_valid(ghost_rig):
 		ghost_rig.visible = false
 	if pacer_rig != null and is_instance_valid(pacer_rig):
@@ -879,6 +979,8 @@ func _clear_tiles() -> void:
 	building_materials.clear()
 	route_arches.clear()
 	animated_flags.clear()
+	_clear_segment_gates()
+	_hide_km_marker_pool()
 	if arch_root != null and is_instance_valid(arch_root):
 		for child in arch_root.get_children():
 			if is_instance_valid(child):
@@ -920,18 +1022,26 @@ func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Mate
 	sh.set_shader_parameter("grain_scale", 24.0 if is_asphalt else (12.0 if is_gravel else 9.0))
 	sh.set_shader_parameter("grain_strength", 0.08 if is_asphalt else 0.13)
 	sh.set_shader_parameter("wetness", current_wetness)
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
 	road_materials.append(weakref(sh))
 	return sh
 
-func _sync_shader_wetness(refs: Array, wetness_val: float) -> Array:
+func _sync_shader_param(refs: Array, param_name: String, val: float) -> Array:
 	var alive: Array = []
 	for wr in refs:
 		if wr is WeakRef:
 			var ref: Variant = (wr as WeakRef).get_ref()
 			if ref != null and is_instance_valid(ref) and ref is ShaderMaterial:
-				(ref as ShaderMaterial).set_shader_parameter("wetness", wetness_val)
+				(ref as ShaderMaterial).set_shader_parameter(param_name, val)
 				alive.append(wr)
 	return alive
+
+func _sync_shader_snow_amount() -> void:
+	road_materials = _sync_shader_param(road_materials, "snow_amount", current_snow_amount)
+	terrain_materials = _sync_shader_param(terrain_materials, "snow_amount", current_snow_amount)
+	building_materials = _sync_shader_param(building_materials, "snow_amount", current_snow_amount)
+	if grass_material != null and is_instance_valid(grass_material):
+		grass_material.set_shader_parameter("snow_amount", current_snow_amount)
 
 func _load_image_texture_res(res_path: String, is_jpg: bool) -> ImageTexture:
 	var bytes := FileAccess.get_file_as_bytes(res_path)
@@ -985,6 +1095,7 @@ func _make_terrain_detail_material(orig: StandardMaterial3D) -> Material:
 	for key in terrain_textures.keys():
 		sh.set_shader_parameter(key, terrain_textures[key])
 	sh.set_shader_parameter("wetness", current_wetness)
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
 	terrain_materials.append(weakref(sh))
 	return sh
 
@@ -1020,12 +1131,14 @@ func _sync_water_atmosphere() -> void:
 	var sun_elev := sin(t * PI) * 52.0 + 12.0
 	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
 	var rain_f := 1.0 if rain_enabled else 0.0
+	var winter_f: float = 1.0 if _is_winter_active() else 0.0
 
 	var day_tint := Color(0.38, 0.64, 0.92)
 	var sunset_tint := Color(0.95, 0.68, 0.36)
 	var night_tint := Color(0.08, 0.12, 0.28)
 	var rain_tint := Color(0.42, 0.47, 0.54).lerp(Color(0.11, 0.13, 0.20), night_f)
-	current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(night_tint, night_f).lerp(rain_tint, rain_f)
+	var winter_tint: Color = Color(0.58, 0.66, 0.76)
+	current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(night_tint, night_f).lerp(rain_tint, rain_f).lerp(winter_tint, winter_f)
 
 	var alive: Array = []
 	for wr in water_materials:
@@ -1058,6 +1171,7 @@ func _make_building_material(orig: StandardMaterial3D) -> Material:
 	sh.set_shader_parameter("is_roof", is_roof)
 	sh.set_shader_parameter("has_atlas_uv", not ("aerial" in mname))
 	sh.set_shader_parameter("night_amount", current_building_night)
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
 	building_materials.append(weakref(sh))
 	return sh
 
@@ -2472,19 +2586,45 @@ func _apply_sky(hour: float, haze: float) -> void:
 	current_haze = haze
 	_apply_atmosphere()
 
+func _is_winter_active() -> bool:
+	return (sky_mode == "WINTER") or snow_enabled
+
+func _sync_snow_particles() -> void:
+	if snow_particles == null or not is_instance_valid(snow_particles):
+		return
+	var snow_active: bool = graphics_particles_enabled and _is_winter_active() and not garage_mode
+	snow_particles.visible = snow_active
+	snow_particles.emitting = snow_active
+
+func _update_snow_particles(p_pos: Vector3) -> void:
+	if snow_particles == null or not is_instance_valid(snow_particles):
+		return
+	var snow_active: bool = graphics_particles_enabled and _is_winter_active() and not garage_mode
+	snow_particles.visible = snow_active
+	snow_particles.emitting = snow_active
+	if not snow_active:
+		return
+	if camera != null and is_instance_valid(camera) and camera_mode != "DRONE":
+		var cam_fwd: Vector3 = -camera.global_transform.basis.z
+		snow_particles.global_position = camera.global_position + cam_fwd * 5.5 + Vector3(0.0, 4.2, 0.0)
+	else:
+		snow_particles.global_position = p_pos + Vector3(0.0, 6.2, 0.0)
+
 func _apply_atmosphere() -> void:
 	var hour := fposmod(current_hour, 24.0)
 	var haze := current_haze
 	var night_f := _night_weight_for_hour(hour)
 	current_night_factor = night_f
 	var rain_f := 1.0 if rain_enabled else 0.0
+	var is_winter: bool = _is_winter_active()
+	var winter_f: float = 1.0 if is_winter else 0.0
 
 	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
 	var day_elev := sin(t * PI) * 52.0 + 12.0
 	var day_azim := lerpf(-72.0, 72.0, t)
 	var night_pos := ((hour - 20.0) / 10.0) if hour >= 20.0 else ((hour + 4.0) / 10.0)
 	var moon_azim := lerpf(72.0, -72.0, smoothstep(0.12, 0.88, clampf(night_pos, 0.0, 1.0)))
-	var sun_elev := lerpf(day_elev, 24.0, night_f)
+	var sun_elev := lerpf(lerpf(day_elev, 24.0, night_f), 22.0, winter_f * 0.65)
 	var sun_azim := lerpf(day_azim, moon_azim, night_f)
 	var warm := clampf(1.0 - (day_elev - 12.0) / 28.0, 0.0, 1.0)
 	if sun_light != null and is_instance_valid(sun_light):
@@ -2493,16 +2633,19 @@ func _apply_atmosphere() -> void:
 		var rain_col := Color(0.76, 0.82, 0.90)
 		var day_light_col := clear_col.lerp(rain_col, rain_f * 0.78)
 		var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
-		sun_light.light_color = day_light_col.lerp(night_light_col, night_f)
+		var winter_light_col: Color = Color(0.84, 0.90, 0.98)
+		sun_light.light_color = day_light_col.lerp(night_light_col, night_f).lerp(winter_light_col, winter_f * 0.85)
 		var day_energy := lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
-		sun_light.light_energy = lerpf(day_energy, 0.24, night_f)
+		sun_light.light_energy = lerpf(lerpf(day_energy, 0.24, night_f), 0.78, winter_f)
 
-	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), rain_f)
+	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), maxf(rain_f, winter_f * 0.65))
 	_sync_bike_lights(bike_light_w)
 
 	var dusk_w := _building_night_for_hour(hour)
 	if rain_enabled:
 		dusk_w = maxf(dusk_w, 0.30)
+	if is_winter:
+		dusk_w = maxf(dusk_w, 0.25)
 	current_building_night = dusk_w
 	_sync_building_night()
 	_sync_streetlight_atmosphere()
@@ -2511,78 +2654,615 @@ func _apply_atmosphere() -> void:
 		var env := world_env.environment
 		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
 		var night_fog := lerpf(base_fog, maxf(base_fog, 0.00018), night_f)
-		env.fog_density = lerpf(night_fog, 0.00145, rain_f)
+		var weather_fog: float = lerpf(night_fog, 0.00145, rain_f)
+		env.fog_density = lerpf(weather_fog, 0.00185, winter_f)
+		env.fog_sun_scatter = lerpf(0.20, 0.10, winter_f)
+		env.fog_sky_affect = lerpf(0.22, 0.42, winter_f)
 		if not garage_mode:
 			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 			env.ambient_light_sky_contribution = 0.78
 			var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
 			var amb_night := Color(0.18, 0.24, 0.40)
-			env.ambient_light_color = amb_day.lerp(amb_night, night_f)
-			env.ambient_light_energy = lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f)
+			var amb_winter: Color = Color(0.76, 0.83, 0.92)
+			env.ambient_light_color = amb_day.lerp(amb_night, night_f).lerp(amb_winter, winter_f)
+			env.ambient_light_energy = lerpf(lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f), 0.58, winter_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
 			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
 			var top_night := Color(0.03, 0.05, 0.14)
-			var top_col := top_day.lerp(top_night, night_f)
+			var top_col := top_day.lerp(top_night, night_f).lerp(Color(0.45, 0.53, 0.63), winter_f)
 			var hor_day := Color(lerpf(0.76, 0.96, warm), lerpf(0.85, 0.70, warm), lerpf(0.94, 0.52, warm)).lerp(Color(0.52, 0.57, 0.64), rain_f)
 			var hor_night := Color(0.08, 0.12, 0.24)
-			var hor_col := hor_day.lerp(hor_night, night_f)
+			var hor_col := hor_day.lerp(hor_night, night_f).lerp(Color(0.77, 0.82, 0.88), winter_f)
 			var cld_day := Color(1.0, lerpf(0.98, 0.84, warm), lerpf(0.99, 0.68, warm)).lerp(Color(0.58, 0.62, 0.68), rain_f)
 			var cld_night := Color(0.28, 0.34, 0.48)
-			var cld_col := cld_day.lerp(cld_night, night_f)
+			var cld_col := cld_day.lerp(cld_night, night_f).lerp(Color(0.86, 0.90, 0.94), winter_f)
 			var cld_shd_day := Color(lerpf(0.66, 0.76, warm), lerpf(0.75, 0.60, warm), lerpf(0.86, 0.60, warm)).lerp(Color(0.34, 0.38, 0.45), rain_f)
 			var cld_shd_night := Color(0.12, 0.16, 0.26)
-			var cld_shd := cld_shd_day.lerp(cld_shd_night, night_f)
+			var cld_shd := cld_shd_day.lerp(cld_shd_night, night_f).lerp(Color(0.56, 0.62, 0.70), winter_f)
+			var ground_col: Color = Color(0.22, 0.27, 0.20).lerp(Color(0.06, 0.08, 0.14), night_f).lerp(Color(0.64, 0.68, 0.74), winter_f)
 			sm.set_shader_parameter("sky_top_color", top_col)
 			sm.set_shader_parameter("sky_horizon_color", hor_col)
+			sm.set_shader_parameter("ground_color", ground_col)
 			sm.set_shader_parameter("cloud_color", cld_col)
 			sm.set_shader_parameter("cloud_shadow_color", cld_shd)
-			sm.set_shader_parameter("cloud_coverage", lerpf(0.46, 0.86, rain_f))
+			sm.set_shader_parameter("cloud_coverage", lerpf(lerpf(0.46, 0.86, rain_f), 0.84, winter_f))
 			sm.set_shader_parameter("night_factor", night_f)
+			sm.set_shader_parameter("winter_factor", winter_f)
 			env.fog_light_color = hor_col
 
+	if not has_prev_rider_dist and absf(current_snow_amount - winter_f) > 0.005:
+		current_snow_amount = winter_f
+		_sync_shader_snow_amount()
+	_sync_snow_particles()
+	if has_rider_scene_pos:
+		_update_snow_particles(last_rider_scene_pos)
 	_sync_water_atmosphere()
 
 # ==============================================================================
-# Auto-Detected KOM / Sprint Arches, Lights, Holo-Beacon, Labels & Particles
+# Segment Start/Finish Arch Gates, KM Markers, Lights, Holo-Beacon & Particles
 # ==============================================================================
+
+func _loop_signed_dist(target_d: float, ref_d: float) -> float:
+	if not track_loop or track_length_m <= 0.0:
+		return target_d - ref_d
+	var diff: float = fposmod(target_d - ref_d, track_length_m)
+	if diff > track_length_m * 0.5:
+		diff -= track_length_m
+	return diff
+
+func _apply_segments_command(parsed: Dictionary) -> void:
+	segments_received = true
+	route_segments.clear()
+	var raw_arr: Variant = parsed.get("segments", [])
+	if typeof(raw_arr) == TYPE_ARRAY:
+		var arr: Array = raw_arr as Array
+		for item in arr:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = item as Dictionary
+			var seg_id: String = str(d.get("id", ""))
+			var kind: String = str(d.get("kind", "CLIMB")).to_upper()
+			var start_d: float = float(d.get("startDistM", 0.0))
+			var end_d: float = float(d.get("endDistM", 0.0))
+			var lbl: String = str(d.get("label", ""))
+			if is_nan(start_d) or is_inf(start_d) or is_nan(end_d) or is_inf(end_d) or end_d <= start_d:
+				continue
+			route_segments.append({
+				"id": seg_id,
+				"kind": kind,
+				"startDistM": start_d,
+				"endDistM": end_d,
+				"label": lbl,
+			})
+	_rebuild_gate_specs_from_segments()
+	_clear_segment_gates()
+	if track_e.size() >= 2:
+		_update_segment_gates_window(rider_dist)
+
+func _rebuild_gate_specs_from_segments() -> void:
+	gate_specs.clear()
+	route_arches.clear()
+	for seg_raw in route_segments:
+		if typeof(seg_raw) != TYPE_DICTIONARY:
+			continue
+		var seg: Dictionary = seg_raw as Dictionary
+		var seg_id: String = str(seg.get("id", ""))
+		var kind: String = str(seg.get("kind", "CLIMB")).to_upper()
+		var seg_lbl: String = str(seg.get("label", ""))
+		var max_d: float = maxf(track_length_m, 0.0)
+		var start_d: float = clampf(float(seg.get("startDistM", 0.0)), 0.0, max_d)
+		var end_d: float = clampf(float(seg.get("endDistM", 0.0)), 0.0, max_d)
+		if end_d <= start_d:
+			continue
+		gate_specs.append({
+			"key": seg_id + "_start",
+			"seg_id": seg_id,
+			"kind": kind,
+			"role": "START",
+			"dist": start_d,
+			"label": seg_lbl,
+		})
+		gate_specs.append({
+			"key": seg_id + "_finish",
+			"seg_id": seg_id,
+			"kind": kind,
+			"role": "FINISH",
+			"dist": end_d,
+			"label": seg_lbl,
+		})
+		var start_tag: String = "SPRINT START" if kind == "SPRINT" else "KOM START"
+		var finish_tag: String = "SPRINT FINISH" if kind == "SPRINT" else "KOM FINISH"
+		route_arches.append({ "dist": start_d, "label": start_tag })
+		route_arches.append({ "dist": end_d, "label": finish_tag })
+
+	if track_length_m >= 200.0:
+		var near_start: bool = false
+		for g_raw in gate_specs:
+			var g: Dictionary = g_raw as Dictionary
+			var gd: float = float(g.get("dist", -100.0))
+			if absf(gd - 25.0) < 28.0:
+				near_start = true
+				break
+		if not near_start:
+			gate_specs.append({
+				"key": "route_start",
+				"seg_id": "",
+				"kind": "ROUTE_START",
+				"role": "ROUTE_START",
+				"dist": 25.0,
+				"label": "START",
+			})
+	gates_dirty = true
 
 func _place_route_arches() -> void:
 	if track_length_m < 200.0:
+		_clear_segment_gates()
 		return
-	_spawn_arch(25.0, Color(0.98, 0.42, 0.08), "START")
+	if segments_received:
+		_rebuild_gate_specs_from_segments()
+		_clear_segment_gates()
+		_update_segment_gates_window(rider_dist)
+		return
 
-	# Auto-detect real KOM climbs (>= 350 m with >= 4.0% avg grade)
-	var kom_count := 0
-	var i := 40 # start scanning after 200 m
-	var n := track_u.size()
-	var win := maxi(int(roundf(350.0 / maxf(track_step_m, 1.0))), 8)
+	# Fallback auto-detection when running standalone test scene before Kotlin sends SEGMENTS
+	route_segments.clear()
+	var kom_count: int = 0
+	var i: int = 40 # start scanning after 200 m
+	var n: int = track_u.size()
+	var win: int = maxi(int(roundf(350.0 / maxf(track_step_m, 1.0))), 8)
 	while i + win < n and kom_count < 4:
-		var climb_m := track_u[i + win] - track_u[i]
-		var avg_grade := (climb_m / (float(win) * track_step_m)) * 100.0
+		var climb_m: float = track_u[i + win] - track_u[i]
+		var avg_grade: float = (climb_m / (float(win) * track_step_m)) * 100.0
 		if avg_grade >= 4.0:
-			var start_d := float(i) * track_step_m
-			var j := i + win
+			var start_d: float = float(i) * track_step_m
+			var j: int = i + win
 			while j + 6 < n and (track_u[j + 6] - track_u[j]) / (6.0 * track_step_m) * 100.0 >= 2.2:
 				j += 6
-			var end_d := float(j) * track_step_m
-			_spawn_arch(start_d, Color(0.94, 0.22, 0.20), "KOM START")
-			_spawn_arch(end_d, Color(1.0, 0.76, 0.12), "KOM FINISH")
+			var end_d: float = float(j) * track_step_m
 			kom_count += 1
+			route_segments.append({
+				"id": "fallback_climb_%d" % kom_count,
+				"kind": "CLIMB",
+				"startDistM": start_d,
+				"endDistM": end_d,
+				"label": "Climb %d" % kom_count,
+			})
 			i = j + int(roundf(600.0 / maxf(track_step_m, 1.0)))
 		else:
 			i += 10
 
-	# Place Sprint / 5 km arches on remaining route
-	var d := 2500.0
-	var sprint_idx := 0
-	while d < track_length_m - 250.0:
-		if sprint_idx % 2 == 0:
-			_spawn_arch(d, Color(0.08, 0.85, 0.48), "SPRINT")
+	if track_length_m >= 1500.0:
+		var sprint_end: float = track_length_m
+		var sprint_start: float = maxf(0.0, sprint_end - 300.0)
+		var overlaps: bool = false
+		for seg_raw in route_segments:
+			var seg: Dictionary = seg_raw as Dictionary
+			if float(seg.get("startDistM", 0.0)) < sprint_end and float(seg.get("endDistM", 0.0)) > sprint_start:
+				overlaps = true
+				break
+		if not overlaps:
+			route_segments.append({
+				"id": "fallback_sprint",
+				"kind": "SPRINT",
+				"startDistM": sprint_start,
+				"endDistM": sprint_end,
+				"label": "Sprint",
+			})
+
+	_rebuild_gate_specs_from_segments()
+	_clear_segment_gates()
+	_update_segment_gates_window(rider_dist)
+
+func _clear_segment_gates() -> void:
+	for gate_raw in active_segment_gates.values():
+		if gate_raw != null and is_instance_valid(gate_raw) and gate_raw is Node:
+			var gate_node: Node = gate_raw as Node
+			if gate_node.get_parent() != null:
+				gate_node.get_parent().remove_child(gate_node)
+			gate_node.queue_free()
+	active_segment_gates.clear()
+	_prune_animated_flags()
+	last_gate_update_dist = -1000000.0
+	gates_dirty = true
+
+func _update_segment_gates_window(dist_m: float) -> void:
+	last_gate_update_dist = dist_m
+	gates_dirty = false
+	if arch_root == null or not is_instance_valid(arch_root) or track_e.size() < 2:
+		return
+	var local_d: float = fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else clampf(dist_m, 0.0, track_length_m)
+	var wanted_specs: Dictionary = {}
+	for spec_raw in gate_specs:
+		if typeof(spec_raw) != TYPE_DICTIONARY:
+			continue
+		var spec: Dictionary = spec_raw as Dictionary
+		var key: String = str(spec.get("key", ""))
+		var gdist: float = float(spec.get("dist", 0.0))
+		var signed_d: float = _loop_signed_dist(gdist, local_d)
+		if signed_d >= -GATE_WINDOW_BEHIND_M and signed_d <= GATE_WINDOW_AHEAD_M:
+			wanted_specs[key] = spec
+
+	var removed_any: bool = false
+	for existing_key in active_segment_gates.keys():
+		if not wanted_specs.has(existing_key):
+			var node_raw: Variant = active_segment_gates[existing_key]
+			active_segment_gates.erase(existing_key)
+			if node_raw != null and is_instance_valid(node_raw) and node_raw is Node:
+				var node: Node = node_raw as Node
+				if node.get_parent() != null:
+					node.get_parent().remove_child(node)
+				node.queue_free()
+			removed_any = true
+	if removed_any:
+		_prune_animated_flags()
+
+	for key in wanted_specs.keys():
+		if not active_segment_gates.has(key):
+			var spec: Dictionary = wanted_specs[key] as Dictionary
+			var gate_node: Node3D = _create_segment_gate_node(spec)
+			arch_root.add_child(gate_node)
+			active_segment_gates[key] = gate_node
+
+func _create_segment_gate_node(spec: Dictionary) -> Node3D:
+	var dist_m: float = float(spec.get("dist", 0.0))
+	var kind: String = str(spec.get("kind", "CLIMB"))
+	var role: String = str(spec.get("role", "START"))
+	var label_raw: String = str(spec.get("label", ""))
+	var is_finish: bool = (role == "FINISH")
+	var is_sprint: bool = (kind == "SPRINT")
+
+	var accent: Color
+	if kind == "ROUTE_START":
+		accent = Color(0.98, 0.44, 0.08)
+	elif is_sprint:
+		accent = Color(1.0, 0.84, 0.16) if is_finish else Color(0.06, 0.86, 0.96)
+	else:
+		accent = Color(1.0, 0.72, 0.12) if is_finish else Color(0.98, 0.34, 0.10)
+
+	var pose: Dictionary = _pose_at(dist_m)
+	var surf: Dictionary = _surface_info_at(dist_m)
+	var road_hw: float = float(surf.get("half_width", 2.5))
+	var pillar_half_x: float = maxf(3.15, road_hw + 0.65)
+	var span_w: float = pillar_half_x * 2.0 + 0.42
+
+	var arch: Node3D = Node3D.new()
+
+	var mat_carbon := StandardMaterial3D.new()
+	mat_carbon.albedo_color = Color(0.11, 0.13, 0.17)
+	mat_carbon.metallic = 0.48
+	mat_carbon.roughness = 0.34
+
+	var mat_glow := StandardMaterial3D.new()
+	mat_glow.albedo_color = accent
+	mat_glow.emission_enabled = true
+	mat_glow.emission = accent
+	mat_glow.emission_energy_multiplier = 2.6 if is_finish else 2.0
+
+	var mat_beam_panel := StandardMaterial3D.new()
+	if is_finish:
+		mat_beam_panel.albedo_color = Color(0.18, 0.20, 0.26)
+	elif is_sprint:
+		mat_beam_panel.albedo_color = Color(0.06, 0.18, 0.24)
+	else:
+		mat_beam_panel.albedo_color = Color(0.22, 0.12, 0.08)
+	mat_beam_panel.metallic = 0.22
+	mat_beam_panel.roughness = 0.42
+
+	for side in [-1.0, 1.0]:
+		var sx: float = float(side) * pillar_half_x
+		var pillar := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.12
+		cm.bottom_radius = 0.18
+		cm.height = 5.05
+		pillar.mesh = cm
+		pillar.material_override = mat_carbon
+		pillar.position = Vector3(sx, 2.15, 0.0)
+		pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		arch.add_child(pillar)
+
+		var plinth := MeshInstance3D.new()
+		var plm := BoxMesh.new()
+		plm.size = Vector3(0.46, 0.38, 0.46)
+		plinth.mesh = plm
+		plinth.material_override = mat_carbon
+		plinth.position = Vector3(sx, 0.08, 0.0)
+		arch.add_child(plinth)
+
+		var strip := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.07, 3.85, 0.28)
+		strip.mesh = sm
+		strip.material_override = mat_glow
+		strip.position = Vector3(float(side) * (pillar_half_x - 0.16), 2.25, 0.0)
+		arch.add_child(strip)
+
+	var truss := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(span_w, 0.80, 0.28)
+	truss.mesh = tm
+	truss.material_override = mat_beam_panel
+	truss.position = Vector3(0.0, 4.38, 0.0)
+	truss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	arch.add_child(truss)
+
+	var led_bar := MeshInstance3D.new()
+	var lm := BoxMesh.new()
+	lm.size = Vector3(span_w - 0.24, 0.11, 0.32)
+	led_bar.mesh = lm
+	led_bar.material_override = mat_glow
+	led_bar.position = Vector3(0.0, 3.94, 0.0)
+	arch.add_child(led_bar)
+
+	if is_finish:
+		var crown_bar := MeshInstance3D.new()
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(span_w - 0.24, 0.09, 0.32)
+		crown_bar.mesh = cbm
+		crown_bar.material_override = mat_glow
+		crown_bar.position = Vector3(0.0, 4.80, 0.0)
+		arch.add_child(crown_bar)
+		_add_checkered_finish_strip(arch, span_w)
+
+	var banner_text: String = _format_gate_banner_text(kind, role, label_raw)
+	var text_y: float = 4.44 if is_finish else 4.38
+	var f_size: int = 58 if "\n" in banner_text else 72
+	for face_idx in range(2):
+		var lbl := Label3D.new()
+		lbl.text = banner_text
+		lbl.modulate = Color(1.0, 1.0, 1.0)
+		lbl.font_size = f_size
+		lbl.outline_size = 10
+		lbl.pixel_size = 0.0058
+		lbl.position = Vector3(0.0, text_y, -0.175 if face_idx == 0 else 0.175)
+		lbl.rotation_degrees = Vector3(0.0, 180.0 if face_idx == 0 else 0.0, 0.0)
+		arch.add_child(lbl)
+
+	if is_finish:
+		_add_arch_crowd_and_flags(arch, dist_m, accent, mat_carbon, pillar_half_x)
+
+	arch.position = pose["pos"] as Vector3
+	arch.rotation.y = deg_to_rad(180.0 - float(pose["heading"]))
+	return arch
+
+func _format_gate_banner_text(kind: String, role: String, label_raw: String) -> String:
+	if kind == "ROUTE_START":
+		return "START"
+	var clean_lbl: String = label_raw.strip_edges().to_upper()
+	if kind == "SPRINT":
+		var base: String = "SPRINT FINISH" if role == "FINISH" else "SPRINT START"
+		if clean_lbl.is_empty() or clean_lbl == "SPRINT":
+			return base
+		return "%s\n%s" % [base, clean_lbl]
+	var climb_base: String = "KOM FINISH" if role == "FINISH" else "KOM START"
+	if clean_lbl.is_empty():
+		return climb_base
+	return "%s\n%s" % [climb_base, clean_lbl]
+
+func _add_checkered_finish_strip(arch: Node3D, span_w: float) -> void:
+	var cols: int = 12
+	var rows: int = 2
+	var usable_w: float = maxf(span_w - 0.56, 4.0)
+	var cw: float = usable_w / float(cols)
+	var ch: float = 0.092
+
+	var white_xforms: Array[Transform3D] = []
+	var black_xforms: Array[Transform3D] = []
+	for r in range(rows):
+		var y: float = 4.04 + (float(r) - 0.5) * ch
+		for c in range(cols):
+			var x: float = -usable_w * 0.5 + (float(c) + 0.5) * cw
+			var xf: Transform3D = Transform3D(Basis.IDENTITY, Vector3(x, y, 0.0))
+			if (r + c) % 2 == 0:
+				white_xforms.append(xf)
+			else:
+				black_xforms.append(xf)
+
+	var mat_white := StandardMaterial3D.new()
+	mat_white.albedo_color = Color(0.96, 0.97, 0.99)
+	mat_white.emission_enabled = true
+	mat_white.emission = Color(0.92, 0.96, 1.0)
+	mat_white.emission_energy_multiplier = 0.65
+
+	var mat_black := StandardMaterial3D.new()
+	mat_black.albedo_color = Color(0.05, 0.06, 0.08)
+	mat_black.roughness = 0.45
+
+	var mesh_w := BoxMesh.new()
+	mesh_w.size = Vector3(cw * 0.98, ch * 0.96, 0.305)
+	mesh_w.material = mat_white
+
+	var mesh_b := BoxMesh.new()
+	mesh_b.size = Vector3(cw * 0.98, ch * 0.96, 0.305)
+	mesh_b.material = mat_black
+
+	_spawn_tile_multimesh(arch, "finish_check_white", mesh_w, white_xforms)
+	_spawn_tile_multimesh(arch, "finish_check_black", mesh_b, black_xforms)
+
+func _check_segment_finish_crossing(prev_dist_m: float, cur_dist_m: float) -> void:
+	if route_segments.is_empty() or track_length_m <= 0.0:
+		return
+	if absf(cur_dist_m - prev_dist_m) > 60.0:
+		return
+	var prev_local: float = fposmod(prev_dist_m, track_length_m) if track_loop else clampf(prev_dist_m, 0.0, track_length_m)
+	var cur_local: float = fposmod(cur_dist_m, track_length_m) if track_loop else clampf(cur_dist_m, 0.0, track_length_m)
+	var wrapped: bool = track_loop and prev_local > track_length_m * 0.8 and cur_local < track_length_m * 0.2
+
+	for seg_raw in route_segments:
+		if typeof(seg_raw) != TYPE_DICTIONARY:
+			continue
+		var seg: Dictionary = seg_raw as Dictionary
+		var seg_id: String = str(seg.get("id", ""))
+		var end_d: float = float(seg.get("endDistM", -1.0))
+		if end_d <= 0.0:
+			continue
+		var crossed: bool = false
+		if not track_loop and end_d >= track_length_m - 2.0:
+			var trigger_d: float = end_d - 0.5
+			crossed = (prev_local < trigger_d and cur_local >= trigger_d)
+		elif wrapped:
+			crossed = (prev_local < end_d and end_d >= track_length_m * 0.8) or (end_d <= cur_local)
 		else:
-			_spawn_arch(d, Color(0.18, 0.65, 0.96), "%d KM" % int(roundf(d / 1000.0)))
-		d += 2500.0
-		sprint_idx += 1
+			crossed = (prev_local < end_d and cur_local >= end_d)
+		if crossed:
+			_trigger_segment_finish_confetti(seg_id, end_d)
+
+func _trigger_segment_finish_confetti(seg_id: String, finish_d: float) -> void:
+	if garage_mode or not graphics_particles_enabled:
+		return
+	if segment_confetti_particles == null or not is_instance_valid(segment_confetti_particles):
+		return
+	var key: String = seg_id if not seg_id.is_empty() else ("dist_%d" % int(roundf(finish_d)))
+	var last_t: float = float(segment_confetti_times.get(key, -999.0))
+	if anim_time - last_t < 4.0:
+		return
+	segment_confetti_times[key] = anim_time
+
+	if track_e.size() >= 2:
+		var pose: Dictionary = _pose_at(finish_d)
+		var world_pos: Vector3 = pose["pos"] as Vector3
+		segment_confetti_particles.global_position = (world_pos - floating_origin) + Vector3(0.0, 3.85, 0.0)
+		segment_confetti_particles.rotation.y = deg_to_rad(180.0 - float(pose["heading"]))
+	else:
+		segment_confetti_particles.global_position = player_rig.global_position + Vector3(0.0, 3.5, 0.0)
+	segment_confetti_particles.visible = true
+	segment_confetti_particles.restart()
+	segment_confetti_particles.emitting = true
+
+func _setup_km_markers() -> void:
+	if km_marker_root != null and is_instance_valid(km_marker_root):
+		return
+	km_marker_root = Node3D.new()
+	km_marker_root.name = "KmMarkersRoot"
+	add_child(km_marker_root)
+
+	var mat_post := StandardMaterial3D.new()
+	mat_post.albedo_color = Color(0.15, 0.17, 0.21)
+	mat_post.metallic = 0.35
+	mat_post.roughness = 0.55
+
+	var mat_plate := StandardMaterial3D.new()
+	mat_plate.albedo_color = Color(0.08, 0.11, 0.16)
+	mat_plate.roughness = 0.42
+
+	var mat_accent := StandardMaterial3D.new()
+	mat_accent.albedo_color = Color(0.18, 0.72, 0.98)
+	mat_accent.emission_enabled = true
+	mat_accent.emission = Color(0.18, 0.72, 0.98)
+	mat_accent.emission_energy_multiplier = 1.15
+
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.075, 1.56, 0.065)
+	post_mesh.material = mat_post
+
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(0.74, 0.34, 0.045)
+	plate_mesh.material = mat_plate
+
+	var bar_mesh := BoxMesh.new()
+	bar_mesh.size = Vector3(0.74, 0.045, 0.052)
+	bar_mesh.material = mat_accent
+
+	km_marker_pool.clear()
+	for i in range(KM_POOL_SIZE):
+		var marker := Node3D.new()
+		marker.name = "KmMarker_%d" % i
+		marker.visible = false
+
+		var post := MeshInstance3D.new()
+		post.mesh = post_mesh
+		post.position = Vector3(0.0, 0.65, 0.0)
+		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(post)
+
+		var plate := MeshInstance3D.new()
+		plate.mesh = plate_mesh
+		plate.position = Vector3(0.0, 1.32, 0.0)
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(plate)
+
+		var bar := MeshInstance3D.new()
+		bar.mesh = bar_mesh
+		bar.position = Vector3(0.0, 1.49, 0.0)
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(bar)
+
+		var lbl := Label3D.new()
+		lbl.text = "%d km" % (i + 1)
+		lbl.modulate = Color(1.0, 1.0, 1.0)
+		lbl.font_size = 56
+		lbl.outline_size = 8
+		lbl.pixel_size = 0.0042
+		lbl.position = Vector3(0.0, 1.31, -0.028)
+		lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+		marker.add_child(lbl)
+
+		km_marker_root.add_child(marker)
+		km_marker_pool.append({ "node": marker, "label": lbl })
+
+func _hide_km_marker_pool() -> void:
+	for entry_raw in km_marker_pool:
+		var entry: Dictionary = entry_raw as Dictionary
+		var node_raw: Variant = entry.get("node", null)
+		if node_raw != null and is_instance_valid(node_raw) and node_raw is Node3D:
+			(node_raw as Node3D).visible = false
+	last_km_update_dist = -1000000.0
+	km_markers_dirty = true
+
+func _update_km_markers(dist_m: float) -> void:
+	last_km_update_dist = dist_m
+	km_markers_dirty = false
+	if garage_mode or track_e.size() < 2 or track_length_m < 1000.0 or km_marker_pool.is_empty():
+		_hide_km_marker_pool()
+		return
+	var local_d: float = fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else clampf(dist_m, 0.0, track_length_m)
+	var max_km: int = int(floorf((track_length_m - 15.0) / 1000.0))
+	if max_km < 1:
+		_hide_km_marker_pool()
+		return
+
+	var visible_kms: Array = []
+	for km_idx in range(1, max_km + 1):
+		var km_dist: float = float(km_idx) * 1000.0
+		var signed_d: float = _loop_signed_dist(km_dist, local_d)
+		if signed_d >= -KM_WINDOW_BEHIND_M and signed_d <= KM_WINDOW_AHEAD_M:
+			visible_kms.append({ "km": km_idx, "dist": km_dist, "signed": signed_d })
+
+	visible_kms.sort_custom(func(a, b):
+		var da: Dictionary = a as Dictionary
+		var db: Dictionary = b as Dictionary
+		return float(da.get("signed", 0.0)) < float(db.get("signed", 0.0))
+	)
+
+	var show_count: int = mini(visible_kms.size(), km_marker_pool.size())
+	for i in range(km_marker_pool.size()):
+		var pool_entry: Dictionary = km_marker_pool[i] as Dictionary
+		var m_node_raw: Variant = pool_entry.get("node", null)
+		var m_lbl_raw: Variant = pool_entry.get("label", null)
+		if m_node_raw == null or not is_instance_valid(m_node_raw) or not (m_node_raw is Node3D):
+			continue
+		var m_node: Node3D = m_node_raw as Node3D
+		if i < show_count:
+			var km_item: Dictionary = visible_kms[i] as Dictionary
+			var km_idx: int = int(km_item.get("km", 1))
+			var km_dist: float = float(km_item.get("dist", 1000.0))
+			var pose: Dictionary = _pose_at(km_dist)
+			var pos: Vector3 = pose["pos"] as Vector3
+			var heading_deg: float = float(pose["heading"])
+			var right_vec: Vector3 = Vector3(cos(deg_to_rad(heading_deg)), 0.0, sin(deg_to_rad(heading_deg)))
+			var surf: Dictionary = _surface_info_at(km_dist)
+			var hw: float = float(surf.get("half_width", 2.5))
+			var lat_off: float = maxf(hw + 0.95, 3.35)
+			if _is_near_arch(km_dist):
+				lat_off += 0.85
+			m_node.position = pos + right_vec * lat_off
+			m_node.rotation.y = deg_to_rad(180.0 - heading_deg)
+			if m_lbl_raw != null and is_instance_valid(m_lbl_raw) and m_lbl_raw is Label3D:
+				(m_lbl_raw as Label3D).text = "%d km" % km_idx
+			m_node.visible = true
+		else:
+			m_node.visible = false
 
 func _place_roadside_posts() -> void:
 	if track_e.size() < 2 or track_length_m < 48.0:
@@ -2785,6 +3465,7 @@ func _build_grass_tuft_mesh() -> ArrayMesh:
 		sh.set_shader_parameter("wind_strength", 0.095)
 		sh.set_shader_parameter("wind_speed", 1.85)
 		sh.set_shader_parameter("wetness", current_wetness)
+		sh.set_shader_parameter("snow_amount", current_snow_amount)
 		sh.set_shader_parameter("fade_start", 55.0)
 		sh.set_shader_parameter("fade_end", 75.0)
 		grass_material = sh
@@ -3633,78 +4314,7 @@ func _create_vegetation_multimesh(
 		"full_count": total,
 	})
 
-func _spawn_arch(dist_m: float, accent: Color, banner_text: String) -> void:
-	var pose := _pose_at(dist_m)
-	var arch := Node3D.new()
-
-	var mat_carbon := StandardMaterial3D.new()
-	mat_carbon.albedo_color = Color(0.12, 0.14, 0.18)
-	mat_carbon.metallic = 0.45
-	mat_carbon.roughness = 0.35
-
-	var mat_glow := StandardMaterial3D.new()
-	mat_glow.albedo_color = accent
-	mat_glow.emission_enabled = true
-	mat_glow.emission = accent
-	mat_glow.emission_energy_multiplier = 2.0
-
-	for side in [-1.0, 1.0]:
-		var pillar := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.12
-		cm.bottom_radius = 0.18
-		cm.height = 4.6
-		pillar.mesh = cm
-		pillar.material_override = mat_carbon
-		pillar.position = Vector3(side * 3.1, 2.3, 0.0)
-		pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		arch.add_child(pillar)
-
-		var strip := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(0.06, 3.8, 0.28)
-		strip.mesh = sm
-		strip.material_override = mat_glow
-		strip.position = Vector3(side * 2.94, 2.2, 0.0)
-		arch.add_child(strip)
-
-	var truss := MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(6.5, 0.72, 0.24)
-	truss.mesh = tm
-	truss.material_override = mat_carbon
-	truss.position = Vector3(0.0, 4.35, 0.0)
-	truss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	arch.add_child(truss)
-
-	var led_bar := MeshInstance3D.new()
-	var lm := BoxMesh.new()
-	lm.size = Vector3(6.3, 0.12, 0.28)
-	led_bar.mesh = lm
-	led_bar.material_override = mat_glow
-	led_bar.position = Vector3(0.0, 3.98, 0.0)
-	arch.add_child(led_bar)
-
-	var lbl := Label3D.new()
-	lbl.text = banner_text
-	lbl.modulate = Color(1.0, 1.0, 1.0)
-	lbl.font_size = 72
-	lbl.outline_size = 10
-	lbl.pixel_size = 0.0065
-	lbl.position = Vector3(0.0, 4.35, -0.15)
-	lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-	arch.add_child(lbl)
-
-	if banner_text == "KOM START" or banner_text == "KOM FINISH" or banner_text == "SPRINT":
-		route_arches.append({ "dist": dist_m, "label": banner_text })
-	if banner_text == "KOM FINISH" or banner_text == "SPRINT":
-		_add_arch_crowd_and_flags(arch, dist_m, accent, mat_carbon)
-
-	arch.position = pose["pos"]
-	arch.rotation.y = deg_to_rad(180.0 - float(pose["heading"]))
-	arch_root.add_child(arch)
-
-func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_pole: StandardMaterial3D) -> void:
+func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_pole: StandardMaterial3D, pillar_half_x: float = 3.1) -> void:
 	var pole_mesh := CylinderMesh.new()
 	pole_mesh.top_radius = 0.035
 	pole_mesh.bottom_radius = 0.045
@@ -3720,7 +4330,7 @@ func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_p
 		var pole := MeshInstance3D.new()
 		pole.mesh = pole_mesh
 		pole.material_override = mat_pole
-		pole.position = Vector3(side * 3.1, 5.35, 0.0)
+		pole.position = Vector3(side * pillar_half_x, 5.35, 0.0)
 		arch.add_child(pole)
 
 		var fmat := StandardMaterial3D.new()
@@ -3731,7 +4341,7 @@ func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_p
 		fmat.emission_energy_multiplier = 0.35
 
 		var flag_pivot := Node3D.new()
-		flag_pivot.position = Vector3(side * 3.1, 5.82, 0.0)
+		flag_pivot.position = Vector3(side * pillar_half_x, 5.82, 0.0)
 		var flag_mi := MeshInstance3D.new()
 		flag_mi.mesh = flag_mesh
 		flag_mi.material_override = fmat
@@ -3766,10 +4376,10 @@ func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_p
 		Color(0.88, 0.22, 0.56),
 	]
 	var offsets: Array[Vector3] = [
-		Vector3(-3.85, 0.0, -0.55),
-		Vector3(-4.45, 0.0, 0.50),
-		Vector3(3.85, 0.0, -0.55),
-		Vector3(4.45, 0.0, 0.50),
+		Vector3(-(pillar_half_x + 0.75), 0.0, -0.55),
+		Vector3(-(pillar_half_x + 1.35), 0.0, 0.50),
+		Vector3(pillar_half_x + 0.75, 0.0, -0.55),
+		Vector3(pillar_half_x + 1.35, 0.0, 0.50),
 	]
 	for i in range(4):
 		var spec := Node3D.new()
@@ -3810,7 +4420,17 @@ func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_p
 
 		arch.add_child(spec)
 
+func _prune_animated_flags() -> void:
+	var alive: Array = []
+	for item in animated_flags:
+		var f: Dictionary = item as Dictionary
+		var fn_raw: Variant = f.get("node", null)
+		if fn_raw != null and is_instance_valid(fn_raw) and fn_raw is Node3D and not (fn_raw as Node3D).is_queued_for_deletion():
+			alive.append(f)
+	animated_flags = alive
+
 func _update_flags() -> void:
+	var needs_prune: bool = false
 	for item in animated_flags:
 		var f: Dictionary = item
 		var fn_raw: Variant = f.get("node", null)
@@ -3819,6 +4439,10 @@ func _update_flags() -> void:
 			var phase: float = float(f.get("phase", 0.0))
 			fn.rotation.y = sin(anim_time * 4.2 + phase) * 0.28
 			fn.rotation.z = cos(anim_time * 2.9 + phase) * 0.08
+		else:
+			needs_prune = true
+	if needs_prune:
+		_prune_animated_flags()
 
 func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: bool) -> void:
 	if translucent:
@@ -4061,6 +4685,90 @@ func _setup_particles() -> void:
 	gravel_particles.draw_pass_1 = dust
 	add_child(gravel_particles)
 
+	segment_confetti_particles = CPUParticles3D.new()
+	segment_confetti_particles.name = "SegmentConfettiParticles"
+	segment_confetti_particles.amount = 64
+	segment_confetti_particles.lifetime = 1.85
+	segment_confetti_particles.one_shot = true
+	segment_confetti_particles.explosiveness = 0.92
+	segment_confetti_particles.emitting = false
+	segment_confetti_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	segment_confetti_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	segment_confetti_particles.emission_box_extents = Vector3(2.4, 0.22, 0.25)
+	segment_confetti_particles.direction = Vector3(0.0, 1.0, 0.0)
+	segment_confetti_particles.spread = 76.0
+	segment_confetti_particles.gravity = Vector3(0.0, -5.6, 0.0)
+	segment_confetti_particles.initial_velocity_min = 4.2
+	segment_confetti_particles.initial_velocity_max = 9.2
+	segment_confetti_particles.angular_velocity_min = -320.0
+	segment_confetti_particles.angular_velocity_max = 320.0
+	segment_confetti_particles.damping_min = 0.8
+	segment_confetti_particles.damping_max = 1.6
+	var conf_ramp := Gradient.new()
+	conf_ramp.set_color(0, Color(1.0, 0.82, 0.14))
+	conf_ramp.add_point(0.25, Color(0.10, 0.88, 0.98))
+	conf_ramp.add_point(0.50, Color(0.98, 0.30, 0.22))
+	conf_ramp.add_point(0.75, Color(0.18, 0.90, 0.52))
+	conf_ramp.set_color(1, Color(0.96, 0.38, 0.86))
+	segment_confetti_particles.color_initial_ramp = conf_ramp
+	var conf_quad := QuadMesh.new()
+	conf_quad.size = Vector2(0.14, 0.11)
+	var conf_mat := StandardMaterial3D.new()
+	conf_mat.vertex_color_use_as_albedo = true
+	conf_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	conf_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	conf_quad.material = conf_mat
+	segment_confetti_particles.mesh = conf_quad
+	add_child(segment_confetti_particles)
+
+	snow_particles = CPUParticles3D.new()
+	snow_particles.name = "SnowParticles"
+	snow_particles.amount = 140
+	snow_particles.lifetime = 3.2
+	snow_particles.preprocess = 1.0
+	snow_particles.emitting = false
+	snow_particles.visible = false
+	snow_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	snow_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	snow_particles.emission_box_extents = Vector3(13.0, 2.5, 13.0)
+	snow_particles.direction = Vector3(0.0, -1.0, -0.15)
+	snow_particles.spread = 22.0
+	snow_particles.gravity = Vector3(0.18, -0.45, 0.08)
+	snow_particles.initial_velocity_min = 1.4
+	snow_particles.initial_velocity_max = 2.6
+	snow_particles.tangential_accel_min = -0.6
+	snow_particles.tangential_accel_max = 0.6
+	snow_particles.scale_amount_min = 0.65
+	snow_particles.scale_amount_max = 1.35
+	var flake_bytes := PackedByteArray()
+	flake_bytes.resize(16 * 16 * 4)
+	for py in range(16):
+		for px in range(16):
+			var dx: float = (float(px) + 0.5 - 8.0) / 7.5
+			var dy: float = (float(py) + 0.5 - 8.0) / 7.5
+			var r2: float = dx * dx + dy * dy
+			var alpha: float = clampf(1.0 - r2, 0.0, 1.0)
+			var a_byte: int = clampi(int(roundf(alpha * alpha * 255.0)), 0, 255)
+			var off: int = (py * 16 + px) * 4
+			flake_bytes[off] = 255
+			flake_bytes[off + 1] = 255
+			flake_bytes[off + 2] = 255
+			flake_bytes[off + 3] = a_byte
+	var flake_img := Image.create_from_data(16, 16, false, Image.FORMAT_RGBA8, flake_bytes)
+	var flake_tex := ImageTexture.create_from_image(flake_img)
+	var flake_mat := StandardMaterial3D.new()
+	flake_mat.albedo_color = Color(0.95, 0.97, 1.0, 0.86)
+	flake_mat.albedo_texture = flake_tex
+	flake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flake_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	flake_mat.billboard_keep_scale = true
+	var flake_quad := QuadMesh.new()
+	flake_quad.size = Vector2(0.11, 0.11)
+	flake_quad.material = flake_mat
+	snow_particles.mesh = flake_quad
+	add_child(snow_particles)
+
 # ==============================================================================
 # Garage Studio Mode (Turntable Showcase with 3-Point Studio Lighting)
 # ==============================================================================
@@ -4222,6 +4930,8 @@ func _enter_garage_mode() -> void:
 		world_root.visible = false
 	if arch_root != null and is_instance_valid(arch_root):
 		arch_root.visible = false
+	if km_marker_root != null and is_instance_valid(km_marker_root):
+		km_marker_root.visible = false
 	if ghost_rig != null and is_instance_valid(ghost_rig):
 		ghost_rig.visible = false
 	if pacer_rig != null and is_instance_valid(pacer_rig):
@@ -4244,6 +4954,12 @@ func _enter_garage_mode() -> void:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = false
+	if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
+		segment_confetti_particles.emitting = false
+		segment_confetti_particles.visible = false
+	if snow_particles != null and is_instance_valid(snow_particles):
+		snow_particles.emitting = false
+		snow_particles.visible = false
 	for ln in bike_light_nodes:
 		if ln != null and is_instance_valid(ln) and ln is Node3D:
 			(ln as Node3D).visible = false
@@ -4351,6 +5067,8 @@ func _exit_garage_mode() -> void:
 		world_root.visible = true
 	if arch_root != null and is_instance_valid(arch_root):
 		arch_root.visible = true
+	if km_marker_root != null and is_instance_valid(km_marker_root):
+		km_marker_root.visible = true
 	if pack_root != null and is_instance_valid(pack_root):
 		pack_root.visible = true
 	if bird_root != null and is_instance_valid(bird_root):
@@ -4362,6 +5080,10 @@ func _exit_garage_mode() -> void:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = true
+	if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
+		segment_confetti_particles.emitting = false
+		segment_confetti_particles.visible = true
+	_sync_snow_particles()
 
 	if sun_light != null and is_instance_valid(sun_light):
 		sun_light.visible = bool(garage_saved_state.get("sun_visible", true))

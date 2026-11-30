@@ -4,6 +4,7 @@ render_mode cull_disabled, depth_draw_opaque, diffuse_burley;
 uniform float wind_strength : hint_range(0.0, 0.5) = 0.095;
 uniform float wind_speed : hint_range(0.0, 5.0) = 1.85;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float fade_start : hint_range(20.0, 120.0) = 55.0;
 uniform float fade_end : hint_range(35.0, 160.0) = 75.0;
 
@@ -87,6 +88,11 @@ void fragment() {
 	// Rain wetness: darker damp foliage and glossy surface sheen
 	float wet_darken = mix(1.0, 0.72, wetness * (1.0 - is_flower * 0.35));
 	col *= wet_darken;
+
+	if (snow_amount > 0.01) {
+		float tip_frost = smoothstep(0.20, 0.90, h) * (1.0 - is_flower * 0.25);
+		col = mix(col, vec3(0.80, 0.85, 0.91), snow_amount * tip_frost * 0.68);
+	}
 
 	float dry_rough = mix(0.88, 0.74, h) - is_flower * 0.08;
 	float wet_rough = mix(0.32, 0.22, h);

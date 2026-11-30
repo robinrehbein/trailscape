@@ -135,7 +135,7 @@ class PreviewTimeline private constructor(
                 val grade = (b.eleM - a.eleM) / span * 100.0
                 val mid = (a.distM + b.distM) / 2
                 val kind = route.surfaces.firstOrNull { mid >= it.fromM && mid < it.toM }?.kind ?: SurfaceKind.UNKNOWN
-                val crr = effectiveCrr(kind, rider.profileCrr)
+                val crr = effectiveCrr(kind, rider)
                 val v = runCatching { steadySpeedMps(p, grade, crr, (a.eleM + b.eleM) / 2, 0.0, rider) }.getOrDefault(0.0)
                 val speed = if (v.isFinite()) v.coerceIn(MIN_SPEED_MPS, MAX_SPEED_MPS) else MIN_SPEED_MPS
                 time[i] = time[i - 1] + span / speed

@@ -49,7 +49,7 @@ import org.robolectric.annotation.Config
 /**
  * Regressions-Tests fuer das Indoor-Fahr-HUD ([IndoorRideScreen]):
  *  - Rendert absturzfrei im kompakten Querformat (800x411dp) und Hochformat (411x800dp).
- *  - Atmosphaere-Knopf loest Rueckruf aus und aktualisiert Beschreibung ueber DAY, GOLDEN, NIGHT, RAIN, DYNAMIC.
+ *  - Atmosphaere-Knopf loest Rueckruf aus und aktualisiert Beschreibung ueber DAY, GOLDEN, NIGHT, RAIN, WINTER, DYNAMIC.
  *  - Ton-Knopf loest Rueckruf aus und spiegelt stumm/aktiv in der Inhaltsbeschreibung.
  *  - Eingeklappte Demo-Pille (`Demo · ...`) klappt beim Antippen auf.
  *  - Windschatten-Pille und Segment-Fortschrittsbanner erscheinen nur im aktiven Zustand.
@@ -175,6 +175,7 @@ class IndoorRideHudRegressionTest {
             IndoorAtmosphere.GOLDEN -> R.string.indoor_app_atmosphere_golden
             IndoorAtmosphere.NIGHT -> R.string.indoor_app_atmosphere_night
             IndoorAtmosphere.RAIN -> R.string.indoor_app_atmosphere_rain
+            IndoorAtmosphere.WINTER -> R.string.indoor_app_atmosphere_winter
             IndoorAtmosphere.DYNAMIC -> R.string.indoor_app_atmosphere_dynamic
         }
         return context.getString(R.string.indoor_app_hud_atmosphere_cd, context.getString(labelRes))
@@ -236,6 +237,7 @@ class IndoorRideHudRegressionTest {
             IndoorAtmosphere.GOLDEN,
             IndoorAtmosphere.NIGHT,
             IndoorAtmosphere.RAIN,
+            IndoorAtmosphere.WINTER,
             IndoorAtmosphere.DYNAMIC,
         )
         order.forEachIndexed { index, expectedCurrent ->
