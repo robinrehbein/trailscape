@@ -51,6 +51,7 @@ class IndoorSegmentTracker(
     private val isLoop: Boolean = route.isLoop
 
     private var activeSegment: IndoorSegment? = null
+    private var pendingCompletedSegment: IndoorSegment? = null
     private var elapsedMs: Long = 0L
     private var lastNowMs: Long? = null
     private var lastPosM: Double? = null
@@ -59,10 +60,21 @@ class IndoorSegmentTracker(
     /** Setzt den laufenden Segmentzustand zurueck. */
     fun reset() {
         activeSegment = null
+        pendingCompletedSegment = null
         elapsedMs = 0L
         lastNowMs = null
         lastPosM = null
         lastRunning = false
+    }
+
+    /**
+     * Liefert das zuletzt waehrend der Fahrt vollstaendig durchfahrene Segment genau einmal
+     * und loescht das Ereignis danach (z. B. fuer Konfetti & Zielbogen-Ton).
+     */
+    fun pollCompletedSegment(): IndoorSegment? {
+        val completed = pendingCompletedSegment
+        pendingCompletedSegment = null
+        return completed
     }
 
     /**
@@ -76,15 +88,25 @@ class IndoorSegmentTracker(
         }
 
         val pos = normalizeDist(routeDistM)
+        val prev = activeSegment
+        val prevPos = lastPosM
+        val wasRunning = lastRunning
+        val jumpedBack = prevPos != null && pos < prevPos - BACKWARD_RESET_M && !(isLoop && prevPos > routeLengthM * 0.8 && pos < routeLengthM * 0.2)
+        val wrappedForward = isLoop && prevPos != null && prevPos > routeLengthM * 0.8 && pos < routeLengthM * 0.2
         val matched = segments.firstOrNull { pos >= it.startM && pos < it.endM }
+
+        if (prev != null && !jumpedBack && (running || wasRunning) && prevPos != null && prevPos >= prev.startM && prevPos < prev.endM) {
+            val crossedEnd = pos >= prev.endM || wrappedForward
+            if (crossedEnd && (matched == null || matched.id != prev.id)) {
+                pendingCompletedSegment = prev
+            }
+        }
+
         if (matched == null) {
             resetTracking(nowMs, running, pos)
             return null
         }
 
-        val prev = activeSegment
-        val prevPos = lastPosM
-        val jumpedBack = prevPos != null && pos < prevPos - BACKWARD_RESET_M && !(isLoop && prevPos > routeLengthM * 0.8 && pos < routeLengthM * 0.2)
         if (prev == null || prev.id != matched.id || jumpedBack) {
             activeSegment = matched
             elapsedMs = 0L

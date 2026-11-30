@@ -1,22 +1,39 @@
 package de.trailscape.app.ui.training
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,18 +46,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.R
+import de.trailscape.app.data.AppServices
+import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.MoreSection
+import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.SectionEyebrow
+import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.components.TwoPaneLayout
 import de.trailscape.app.ui.components.screenContentPadding
+import de.trailscape.app.ui.indoor.WorkoutBuilderSheet
+import de.trailscape.app.ui.indoor.WorkoutLibraryDialog
+import de.trailscape.app.ui.indoor.WorkoutProfileGraph
+import de.trailscape.app.ui.indoor.formatWorkoutDuration
 import de.trailscape.app.ui.planFeasibilityIdentityKey
 import de.trailscape.app.ui.theme.CardGap
+import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.ContentMaxWidth
 import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
@@ -50,10 +80,14 @@ import de.trailscape.core.TrainingSession
 import de.trailscape.core.adaptPlan
 import de.trailscape.core.assessPlanFeasibility
 import de.trailscape.core.currentWeekIndex
+import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.core.indoor.CustomWorkout
 import de.trailscape.core.predictGoalFinish
 import de.trailscape.core.projectedEventCtl
 import de.trailscape.core.routeTargetForSession
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * # Die Sicht „Plan": „Schaffe ich mein Ziel?"
@@ -164,6 +198,18 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     var showGoalEditor by rememberSaveable { mutableStateOf(false) }
     var showPrognosis by rememberSaveable { mutableStateOf(false) }
     var allWeeks by rememberSaveable { mutableStateOf(false) }
+    var showWorkoutBuilder by rememberSaveable { mutableStateOf(false) }
+    var showWorkoutLibrary by rememberSaveable { mutableStateOf(false) }
+    var editingCustomWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
+
+    val context = LocalContext.current
+    val german = LocalAppLanguage.current == AppLanguage.DE
+    val customWorkoutStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
+    val customWorkouts by customWorkoutStore.workouts.collectAsStateWithLifecycle()
+    val effectiveFtpW = insights.eftp.watts.takeIf { it > 40.0 } ?: insights.profile.eftpW
+    LaunchedEffect(customWorkoutStore) {
+        withContext(Dispatchers.IO) { customWorkoutStore.loadAll() }
+    }
 
     // „Ziel festlegen" von „Heute": das Blatt gleich mit oeffnen.
     val pendingGoalEditor by appViewModel.pendingGoalEditor.collectAsStateWithLifecycle()
@@ -317,6 +363,32 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
         }
     }
 
+    val customWorkoutsItems: LazyListScope.() -> Unit = {
+        item(key = "sec-custom-workouts") {
+            SectionEyebrow(stringResource(R.string.training_custom_workouts_eyebrow))
+        }
+        item(key = "custom-workouts") {
+            CustomWorkoutsCard(
+                workouts = customWorkouts,
+                onCreate = {
+                    editingCustomWorkout = null
+                    showWorkoutBuilder = true
+                },
+                onOpenLibrary = { showWorkoutLibrary = true },
+                onEdit = { w ->
+                    editingCustomWorkout = w
+                    showWorkoutBuilder = true
+                },
+                onDelete = { id ->
+                    scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
+                },
+                onStartErg = { w ->
+                    appViewModel.requestIndoorWorkout(w.toLibraryWorkout(), startImmediately = true)
+                },
+            )
+        }
+    }
+
     Scaffold(
         // Die aeussere Huelle (TrailscapeApp) hat die System-Insets bereits
         // aufgeloest und als Padding an den NavHost gegeben.
@@ -359,7 +431,10 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = paneBottomPadding),
                             verticalArrangement = Arrangement.spacedBy(CardGap),
-                            content = weekItems,
+                            content = {
+                                weekItems()
+                                customWorkoutsItems()
+                            },
                         )
                     },
                 )
@@ -382,6 +457,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                     item(key = "kopf") { header() }
                     goalAndRecipeItems()
                     weekItems()
+                    customWorkoutsItems()
                 }
             }
         }
@@ -406,5 +482,172 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             currentCtl = currentCtl,
             onDismiss = { showPrognosis = false },
         )
+    }
+    if (showWorkoutBuilder) {
+        WorkoutBuilderSheet(
+            ftpW = effectiveFtpW,
+            initialWorkout = editingCustomWorkout,
+            onSave = { cw ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    showWorkoutBuilder = false
+                    editingCustomWorkout = null
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.indoor_app_workouts_saved_status, cw.name),
+                    )
+                }
+            },
+            onStartErg = { cw ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    showWorkoutBuilder = false
+                    editingCustomWorkout = null
+                    appViewModel.requestIndoorWorkout(cw.toLibraryWorkout(), startImmediately = true)
+                }
+            },
+            onDismiss = {
+                showWorkoutBuilder = false
+                editingCustomWorkout = null
+            },
+        )
+    }
+    if (showWorkoutLibrary) {
+        WorkoutLibraryDialog(
+            customWorkouts = customWorkouts,
+            selectedWorkoutId = null,
+            ftpW = effectiveFtpW,
+            onSelect = { wkt ->
+                showWorkoutLibrary = false
+                appViewModel.requestIndoorWorkout(wkt, startImmediately = false)
+            },
+            onStartErg = { wkt ->
+                showWorkoutLibrary = false
+                appViewModel.requestIndoorWorkout(wkt, startImmediately = true)
+            },
+            onSaveCustom = { cw ->
+                scope.launch(Dispatchers.IO) { customWorkoutStore.save(cw) }
+            },
+            onDeleteCustom = { id ->
+                scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
+            },
+            onDismiss = { showWorkoutLibrary = false },
+        )
+    }
+}
+
+@Composable
+internal fun CustomWorkoutsCard(
+    workouts: List<CustomWorkout>,
+    onCreate: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onEdit: (CustomWorkout) -> Unit,
+    onDelete: (String) -> Unit,
+    onStartErg: (CustomWorkout) -> Unit,
+) {
+    val theme = MaterialTheme.colorScheme
+    AtlasCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(CardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.training_custom_workouts_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (workouts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.training_custom_workouts_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (workout in workouts) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = theme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, theme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = workout.name,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.training_custom_workouts_meta,
+                                                formatWorkoutDuration(workout.totalDurationS),
+                                                workout.estimatedTss,
+                                                workout.blocks.size,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = theme.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onEdit(workout) },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = stringResource(R.string.indoor_app_workouts_edit_cd),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDelete(workout.id) },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = stringResource(R.string.indoor_app_workouts_delete_cd),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                WorkoutProfileGraph(
+                                    steps = workout.blocks.map { it.toErgStep() },
+                                    height = 30.dp,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onStartErg(workout) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.indoor_app_workouts_start_erg))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TrailscapeSecondaryButton(onClick = onCreate) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.training_custom_workouts_create_action))
+                }
+                OutlinedButton(onClick = onOpenLibrary) {
+                    Text(stringResource(R.string.training_custom_workouts_library_action))
+                }
+            }
+        }
     }
 }

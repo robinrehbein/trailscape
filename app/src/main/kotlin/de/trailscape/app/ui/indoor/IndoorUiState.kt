@@ -79,6 +79,8 @@ data class IndoorPairUi(
     val graphics: de.trailscape.core.indoor.world.IndoorGraphics = de.trailscape.core.indoor.world.IndoorGraphics.STANDARD,
     val bluetoothOn: Boolean = true,
     val permissionGranted: Boolean = true,
+    /** Ob das aktive Rad aus der Garage auf Gewicht, CdA und Schotter-Crr wirkt (Vorgabe an). */
+    val realisticBikePhysics: Boolean = true,
 ) {
     val canContinue: Boolean get() = demoTrainer || trainerName != null
 }
@@ -113,6 +115,7 @@ sealed interface IndoorRouteOption {
         val hasWorld: Boolean = false,
         val durationS: Int? = null,
         val previewPoints: List<Float> = emptyList(),
+        val gravelRatio: Double = 0.0,
     ) : IndoorRouteOption {
         override val key: String get() = "ride:$rideId"
     }
@@ -441,7 +444,7 @@ data class IndoorStartUi(
 )
 
 /** Waehlbare Atmosphaere- und Wetter-Voreinstellungen waehrend der Fahrt. */
-enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN, DYNAMIC }
+enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN, WINTER, DYNAMIC }
 
 /**
  * Alles, was das HUD zeigt.
@@ -509,6 +512,8 @@ data class IndoorRideUi(
     val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
     /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
     val soundEnabled: Boolean = true,
+    /** Optionale Ziel-Trittfrequenz (U/min) des aktiven ERG-Abschnitts. */
+    val ergTargetCadenceRpm: Int? = null,
 )
 
 // ---------------------------------------------------------------------------

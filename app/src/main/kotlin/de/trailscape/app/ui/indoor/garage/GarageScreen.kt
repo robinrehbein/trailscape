@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +51,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -134,6 +136,8 @@ fun GarageScreen(
     onBack: () -> Unit,
     progress: GarageProgress? = null,
     safeMode: Boolean = false,
+    realisticBikePhysics: Boolean = true,
+    onRealisticBikePhysicsChange: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val layoutClass = LocalWindowLayoutClass.current
@@ -243,6 +247,8 @@ fun GarageScreen(
                             BikeSpecsStrip(
                                 avatar = avatar,
                                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                realisticBikePhysics = realisticBikePhysics,
+                                onRealisticBikePhysicsChange = onRealisticBikePhysicsChange,
                             )
                         }
                     },
@@ -327,7 +333,11 @@ fun GarageScreen(
                     .padding(bottom = bottomSpace),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                BikeSpecsStrip(avatar = avatar)
+                BikeSpecsStrip(
+                    avatar = avatar,
+                    realisticBikePhysics = realisticBikePhysics,
+                    onRealisticBikePhysicsChange = onRealisticBikePhysicsChange,
+                )
                 if (safeMode) MutedText(stringResource(R.string.garage_safe_mode_hint))
                 GarageOptionsContent(
                     avatar = avatar,
@@ -604,6 +614,8 @@ private fun BikeSpecsStrip(
     avatar: RiderAvatar,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    realisticBikePhysics: Boolean = true,
+    onRealisticBikePhysicsChange: ((Boolean) -> Unit)? = null,
 ) {
     val formats = LocalAppFormats.current
     val specs = remember(avatar) { GarageCatalog.effectiveSpecs(avatar) }
@@ -667,6 +679,33 @@ private fun BikeSpecsStrip(
                     rating = specs.gravelRating,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            if (onRealisticBikePhysicsChange != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = realisticBikePhysics,
+                            role = Role.Switch,
+                            onValueChange = onRealisticBikePhysicsChange,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.indoor_app_physics_toggle_short),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = realisticBikePhysics,
+                        onCheckedChange = null,
+                    )
+                }
             }
         }
     }

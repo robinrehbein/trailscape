@@ -41,6 +41,9 @@ import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.core.TrainingProfile
 import de.trailscape.core.RideSummary
+import de.trailscape.core.garage.BikePhysicsMapper
+import de.trailscape.core.garage.GarageCatalog
+import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.indoor.SurfaceKind
 import de.trailscape.core.indoor.catalog.CatalogClimbClass
 import de.trailscape.core.indoor.catalog.CatalogFacts
@@ -90,6 +93,24 @@ fun catalogRiderOf(p: TrainingProfile): CatalogRider = CatalogRider(
     efficiency = p.driveEfficiency,
     basis = if (p.eftpOverrideW != null) CatalogTimeBasis.PROFILE else CatalogTimeBasis.NEUTRAL,
 )
+
+/** Fahrerangaben samt aktivem Rad aus der Garage bei aktivierter realistischer Rad-Physik. */
+fun catalogRiderOf(
+    p: TrainingProfile,
+    avatar: RiderAvatar,
+    realisticBikePhysics: Boolean,
+): CatalogRider {
+    val base = catalogRiderOf(p)
+    if (!realisticBikePhysics) return base
+    val specs = GarageCatalog.effectiveSpecs(avatar)
+    val mapped = BikePhysicsMapper.mapSpecs(specs, SurfaceKind.UNKNOWN)
+    return base.copy(
+        bikeKg = mapped.bikeMassKg,
+        cdaM2 = mapped.cdaM2,
+        profileCrr = mapped.crr,
+        gravelRating = specs.gravelRating.coerceIn(1, 5),
+    )
+}
 
 /** Die Indoor-Fahrten aus der Tourenliste in der Form, die die Zuordnung braucht. */
 fun catalogRideRecordsOf(summaries: List<RideSummary>): List<CatalogRideRecord> = summaries

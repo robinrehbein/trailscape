@@ -37,6 +37,7 @@ import de.trailscape.app.ui.components.TagPill
 import de.trailscape.app.ui.components.TrailscapePrimaryButton
 import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.theme.ContentMaxWidth
+import de.trailscape.core.garage.GarageCatalog
 
 /**
  * # Detailansicht einer bekannten Strecke
@@ -58,6 +59,8 @@ internal fun CatalogDetailDialog(
     onCancel: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onDismiss: () -> Unit,
+    equippedBikeId: String? = null,
+    onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -72,6 +75,8 @@ internal fun CatalogDetailDialog(
                 onDiscard = onDiscard,
                 onClose = onDismiss,
                 modifier = Modifier.systemBarsPadding(),
+                equippedBikeId = equippedBikeId,
+                onEquipRecommendedBike = onEquipRecommendedBike,
             )
         }
     }
@@ -90,6 +95,8 @@ internal fun CatalogDetailContent(
     onDiscard: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    equippedBikeId: String? = null,
+    onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
 ) {
     val item = row.item
     val formats = LocalAppFormats.current
@@ -169,6 +176,13 @@ internal fun CatalogDetailContent(
                             else -> stringResource(R.string.indoor_i10_detail_source_aerial_none)
                         },
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                val bikeRecommendation = catalogItemBikeRecommendation(item, equippedBikeId)
+                if (bikeRecommendation != null && onEquipRecommendedBike != null) {
+                    BikeRecommendationCard(
+                        recommendation = bikeRecommendation,
+                        onEquip = onEquipRecommendedBike,
                     )
                 }
                 HorizontalDivider()

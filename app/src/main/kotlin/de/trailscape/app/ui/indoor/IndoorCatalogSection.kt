@@ -60,6 +60,7 @@ import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.ui.components.NoticeBox
 import de.trailscape.app.ui.components.RouteCard
 import de.trailscape.app.ui.components.TagPill
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.indoor.catalog.CatalogFilter
 import de.trailscape.core.indoor.catalog.CatalogProfile
 import de.trailscape.core.indoor.catalog.CatalogRideKind
@@ -91,6 +92,8 @@ internal fun IndoorCatalogList(
     onDiscard: (String) -> Unit = {},
     initialFilterOpen: Boolean = false,
     initialDetailId: String? = null,
+    equippedBikeId: String? = null,
+    onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
 ) {
     val formats = LocalAppFormats.current
     val lang = formats.language.tag
@@ -135,6 +138,8 @@ internal fun IndoorCatalogList(
                     onCancel = onCancel,
                     onDiscard = onDiscard,
                     onDismiss = { detailId = null },
+                    equippedBikeId = equippedBikeId,
+                    onEquipRecommendedBike = onEquipRecommendedBike,
                 )
             }
         }

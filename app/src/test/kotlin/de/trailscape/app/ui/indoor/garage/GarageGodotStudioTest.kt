@@ -97,7 +97,26 @@ class GarageGodotStudioTest {
         }
         compose.waitForIdle()
 
+        compose.onNodeWithContentDescription(app.getString(R.string.garage_preview_cd)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.garage_preview_fallback_hint)).assertExists()
         compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_action)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `GarageScreen zeigt ohne MainActivity den 3D-Ladeplatzhalter mit Studio-Knopf`() {
+        val app = RuntimeEnvironment.getApplication()
+        compose.setContent {
+            TrailscapeTheme {
+                ProvideTestLanguage {
+                    GarageScreen(avatar = RiderAvatar.DEFAULT, onChange = {}, onBack = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(app.getString(R.string.garage_preview_cd)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_loading)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.indoor_app_garage_studio_action)).assertExists()
     }
 
     @Test

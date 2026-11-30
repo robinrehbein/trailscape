@@ -271,4 +271,36 @@
     <string name="training_eftp_apply_action">eFTP übernehmen</string>
     <string name="training_eftp_applied_status">FTP im Profil auf %1$d W aktualisiert.</string>
     <string name="training_eftp_in_sync">Entspricht deiner Profil-FTP</string>
+
+    <!-- PowerCurveCard.kt -->
+    <string name="training_power_curve_title">Leistungskurve (90 Tage)</string>
+    <string name="training_power_curve_empty_title">Noch keine Leistungsdaten</string>
+    <string name="training_power_curve_empty_body">Fahre oder importiere eine Tour mit Leistungsmesser oder Rollentrainer, um deine 90-Tage-Spitzenwerte für 5 s, 1 min, 5 min und 20 min zu sehen.</string>
+    <string name="training_power_curve_watts">%1$d W</string>
+    <string name="training_power_curve_wkg">%1$s W/kg</string>
+    <string name="training_power_curve_no_value">–</string>
+    <string name="training_power_curve_dur_5s">5 s</string>
+    <string name="training_power_curve_dur_15s">15 s</string>
+    <string name="training_power_curve_dur_1m">1 min</string>
+    <string name="training_power_curve_dur_5m">5 min</string>
+    <string name="training_power_curve_dur_20m">20 min</string>
+    <string name="training_power_curve_dur_60m">60 min</string>
+    <string name="training_power_curve_phenotype_sprinter">Sprinter</string>
+    <string name="training_power_curve_phenotype_puncheur">Puncheur</string>
+    <string name="training_power_curve_phenotype_all_rounder">Allrounder</string>
+    <string name="training_power_curve_phenotype_climber">Bergfahrer</string>
+    <string name="training_power_curve_phenotype_endurance">Ausdauer</string>
+    <plurals name="training_power_curve_rides_count">
+        <item quantity="one">Aus %1$d Fahrt der letzten %2$d Tage</item>
+        <item quantity="other">Aus %1$d Fahrten der letzten %2$d Tage</item>
+    </plurals>
+    <string name="training_power_curve_summary_note">Enthält Werte aus Fahrtsummen ohne Sekundenproben</string>
+
+    <!-- CustomWorkoutsCard in PlanScreen -->
+    <string name="training_custom_workouts_eyebrow">Eigene Workouts</string>
+    <string name="training_custom_workouts_title">Intervall-Builder &amp; ERG-Workouts</string>
+    <string name="training_custom_workouts_empty" formatted="false">Erstelle eigene Intervall-Workouts mit % FTP und Ziel-Kadenz und starte sie direkt im Indoor-ERG-Modus.</string>
+    <string name="training_custom_workouts_create_action">Workout erstellen</string>
+    <string name="training_custom_workouts_library_action">Bibliothek</string>
+    <string name="training_custom_workouts_meta">%1$s · TSS %2$d · %3$d Blöcke</string>
 </resources>

@@ -25,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -39,6 +40,7 @@ class IndoorDynamicSkyAndSegmentsTest {
                 IndoorAtmosphere.GOLDEN,
                 IndoorAtmosphere.NIGHT,
                 IndoorAtmosphere.RAIN,
+                IndoorAtmosphere.WINTER,
                 IndoorAtmosphere.DYNAMIC,
             ),
             IndoorAtmosphere.entries,
@@ -49,6 +51,17 @@ class IndoorDynamicSkyAndSegmentsTest {
         val modeCmd = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
         assertEquals("SKY_MODE", modeCmd["type"]?.jsonPrimitive?.content)
         assertEquals("DYNAMIC", modeCmd["mode"]?.jsonPrimitive?.content)
+
+        GodotWorldBridge.enqueueSkyMode("WINTER")
+        val winterModeCmd = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("SKY_MODE", winterModeCmd["type"]?.jsonPrimitive?.content)
+        assertEquals("WINTER", winterModeCmd["mode"]?.jsonPrimitive?.content)
+
+        GodotWorldBridge.enqueueWeather(rain = false, gravel = false, snow = true)
+        val winterWeatherCmd = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("WEATHER", winterWeatherCmd["type"]?.jsonPrimitive?.content)
+        assertEquals(false, winterWeatherCmd["rain"]?.jsonPrimitive?.boolean)
+        assertEquals(true, winterWeatherCmd["snow"]?.jsonPrimitive?.boolean)
 
         GodotWorldBridge.enqueueSky(SkySetting(hourOfDay = 18.0, dayOfYear = 160, haze = 0.28), mode = "DYNAMIC")
         val skyWithMode = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
@@ -76,6 +89,19 @@ class IndoorDynamicSkyAndSegmentsTest {
         assertTrue("func _building_night_for_hour(" in script)
         assertTrue("func _bike_light_weight_for_hour(" in script)
         assertTrue("current_building_night" in script)
+        assertTrue("sky_mode == \"WINTER\"" in script)
+        assertTrue("snow_enabled" in script)
+
+        val skyShader = readAssetText("shaders/cloud_sky.gdshader")
+        assertTrue("uniform float winter_factor" in skyShader)
+        for (shaderPath in listOf(
+            "shaders/terrain_detail.gdshader",
+            "shaders/road_detail.gdshader",
+            "shaders/grass_wind.gdshader",
+            "shaders/building_detail.gdshader",
+        )) {
+            assertTrue("uniform float snow_amount" in readAssetText(shaderPath), "$shaderPath missing snow_amount")
+        }
 
         val spaceIndented = script.lineSequence()
             .filter { line -> line.startsWith(" ") }
@@ -177,6 +203,46 @@ class IndoorDynamicSkyAndSegmentsTest {
         // Re-entry starts a fresh timer
         val reentry = assertNotNull(tracker.update(nowMs = 45_000L, running = true, routeDistM = 310.0))
         assertEquals(0, reentry.elapsedSec)
+    }
+
+    @Test
+    fun segmentTrackerEmitsCompletionOnceOnNormalFinishFinishedPhaseAndLoopWrapOnlyWhenActive() {
+        val route = routeFromProfile(lengthM = 1_800.0, stepM = 25.0, isLoop = false) { d ->
+            if (d in 300.0..600.0) 50.0 + (d - 300.0) * 0.06 else if (d > 600.0) 68.0 else 50.0
+        }
+        val tracker = IndoorSegmentTracker(route)
+        val climb = assertNotNull(tracker.segments.firstOrNull { it.isClimb })
+        val sprint = assertNotNull(tracker.segments.firstOrNull { !it.isClimb })
+
+        // Enter climb while running and exit at 600 m -> completion fires once
+        assertNotNull(tracker.update(nowMs = 1_000L, running = true, routeDistM = 450.0))
+        assertNull(tracker.pollCompletedSegment())
+        assertNull(tracker.update(nowMs = 2_000L, running = true, routeDistM = 602.0))
+        assertEquals(climb.id, tracker.pollCompletedSegment()?.id)
+        assertNull(tracker.pollCompletedSegment())
+
+        // Subsequent tick outside segment does not re-emit completion
+        assertNull(tracker.update(nowMs = 3_000L, running = true, routeDistM = 700.0))
+        assertNull(tracker.pollCompletedSegment())
+
+        // Enter sprint at 1500..1800, then cross 1800 on FINISHED tick (running = false after wasRunning = true)
+        assertNotNull(tracker.update(nowMs = 4_000L, running = true, routeDistM = 1_790.0))
+        assertNull(tracker.update(nowMs = 5_000L, running = false, routeDistM = 1_800.0))
+        assertEquals(sprint.id, tracker.pollCompletedSegment()?.id)
+        assertNull(tracker.pollCompletedSegment())
+
+        // Paused moveStart jump across climb end must NOT trigger completion
+        assertNotNull(tracker.update(nowMs = 6_000L, running = false, routeDistM = 450.0))
+        assertNull(tracker.update(nowMs = 7_000L, running = false, routeDistM = 620.0))
+        assertNull(tracker.pollCompletedSegment())
+
+        // Loop route: wrapping across routeLengthM at end of sprint triggers completion
+        val loopRoute = routeFromProfile(lengthM = 1_800.0, stepM = 25.0, isLoop = true) { _ -> 100.0 }
+        val loopTracker = IndoorSegmentTracker(loopRoute)
+        val loopSprint = assertNotNull(loopTracker.segments.firstOrNull { !it.isClimb })
+        assertNotNull(loopTracker.update(nowMs = 1_000L, running = true, routeDistM = 1_795.0))
+        assertNull(loopTracker.update(nowMs = 2_000L, running = true, routeDistM = 1_804.0))
+        assertEquals(loopSprint.id, loopTracker.pollCompletedSegment()?.id)
     }
 
     @Test
