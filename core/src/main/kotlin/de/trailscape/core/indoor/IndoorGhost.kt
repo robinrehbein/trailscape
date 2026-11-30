@@ -103,7 +103,7 @@ internal class ConstantPowerGhost(
             speedMps = speedMps,
             powerW = watts,
             gradePct = s.gradePct,
-            crr = effectiveCrr(s.surface.kind, rider.profileCrr, rider.surfaceStrength),
+            crr = effectiveCrr(s.surface.kind, rider),
             eleM = s.eleM,
             headwindMps = headwindMps(wind, s.headingDeg),
             rider = rider,

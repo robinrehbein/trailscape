@@ -131,6 +131,7 @@ data class CatalogRider(
     val profileCrr: Double,
     val efficiency: Double,
     val basis: CatalogTimeBasis,
+    val gravelRating: Int? = null,
 ) {
     companion object {
         /** Neutrale Annahme ohne Profil: 75 kg, 2,5 W/kg. */
@@ -176,14 +177,15 @@ fun estimateCatalogRideSeconds(
         profileCrr = rider.profileCrr,
         ftpW = rider.ftpW,
         driveEfficiency = rider.efficiency,
+        gravelRating = rider.gravelRating,
     )
     val power = rider.ftpW * CATALOG_SUSTAINED_FTP_FRACTION
     val share = surfaces.filterValues { it > 0 }
     val total = share.values.sum()
     val crr = if (total > 0) {
-        share.entries.sumOf { (k, f) -> effectiveCrr(k, rider.profileCrr) * f } / total
+        share.entries.sumOf { (k, f) -> effectiveCrr(k, setup) * f } / total
     } else {
-        effectiveCrr(SurfaceKind.UNKNOWN, rider.profileCrr)
+        effectiveCrr(SurfaceKind.UNKNOWN, setup)
     }
     fun speed(gradePct: Double, eleM: Double): Double =
         steadySpeedMps(power, gradePct, crr, eleM, 0.0, setup).coerceIn(MIN_SPEED_MPS, MAX_DESCENT_MPS)

@@ -91,6 +91,12 @@ data class RiderSetup(
      * Ergaenzt von idee-06 (Kalibrierung).
      */
     val surfaceStrength: Double = 1.0,
+    /**
+     * Optionale Gravel-Wertung (`1..5`) aus der Garage bei aktiver realistischer
+     * Rad-Physik; `null` = gleichgesetzte Standardphysik (Rollwiderstand nutzt
+     * ausschliesslich [profileCrr]).
+     */
+    val gravelRating: Int? = null,
 ) {
     val totalMassKg: Double get() = riderMassKg + bikeMassKg
 

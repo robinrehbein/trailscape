@@ -225,6 +225,7 @@ fun IndoorFlowScreen(
             when (event) {
                 Lifecycle.Event.ON_STOP -> vm.onAppBackground()
                 Lifecycle.Event.ON_START -> vm.onAppForeground()
+                Lifecycle.Event.ON_RESUME -> vm.refreshGaragePreferences()
                 else -> Unit
             }
         }
@@ -405,6 +406,7 @@ private fun SettingsStage(vm: IndoorViewModel, onOpenWorlds: () -> Unit, onOpenD
         onTimeOfDayChange = vm::setTimeOfDay,
         onOtherRidersChange = vm::setOtherRiders,
         onTrailOverlaysChange = vm::setTrailOverlays,
+        onRealisticBikePhysicsChange = vm::setRealisticBikePhysics,
         onGraphicsChange = vm::setGraphics,
         onOpenWorlds = onOpenWorlds,
         onRefreshCatalog = vm::refreshCatalog,
@@ -497,6 +499,7 @@ private fun HomeStage(
     val selectedPacer by vm.selectedPacer.collectAsStateWithLifecycle()
     val selectedWorkout by vm.selectedLibraryWorkout.collectAsStateWithLifecycle()
     val riderProgression by vm.riderProgression.collectAsStateWithLifecycle()
+    val avatar by vm.avatar.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val workoutStore = remember(context) { de.trailscape.app.indoor.WorkoutStore(context) }
     val progressionStore = remember(context) { de.trailscape.app.indoor.ProgressionStore(context) }
@@ -544,6 +547,8 @@ private fun HomeStage(
         onOpenWorkoutLibrary = { showWorkouts = true },
         riderProgression = riderProgression,
         selectedWorkoutTitle = selectedWorkout?.title(german),
+        equippedBikeId = avatar.bikeModelId,
+        onEquipRecommendedBike = vm::equipRecommendedBike,
     )
     if (showWorkouts) {
         WorkoutLibraryDialog(

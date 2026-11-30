@@ -677,4 +677,14 @@
     <string name="indoor_app_garage_studio_tab_gear">Gear</string>
     <string name="indoor_app_garage_studio_wheel_meta">%1$d mm · %2$d mm</string>
     <string name="indoor_app_garage_studio_acc_weight">+%1$d g</string>
+    <!-- Realistic bike physics & 1-tap route recommendation -->
+    <string name="indoor_app_physics_toggle_title">Realistic bike physics</string>
+    <string name="indoor_app_physics_toggle_body">Your Garage bike’s weight, aerodynamics and gravel rolling resistance affect ride speed.</string>
+    <string name="indoor_app_physics_toggle_short">Realistic bike physics</string>
+    <string name="indoor_app_recommend_eyebrow">Recommended · %1$s</string>
+    <string name="indoor_app_recommend_reason_gravel">Gravel specialist</string>
+    <string name="indoor_app_recommend_reason_climb">Climbing lightweight</string>
+    <string name="indoor_app_recommend_reason_aero">Aero advantage</string>
+    <string name="indoor_app_recommend_equip_action">Equip</string>
+    <string name="indoor_app_recommend_cd">Recommended bike for this route: %1$s (%2$s)</string>
 </resources>

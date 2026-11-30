@@ -677,4 +677,14 @@
     <string name="indoor_app_garage_studio_tab_gear">Zubehör</string>
     <string name="indoor_app_garage_studio_wheel_meta">%1$d mm · %2$d mm</string>
     <string name="indoor_app_garage_studio_acc_weight">+%1$d g</string>
+    <!-- Realistische Rad-Physik & 1-Tipp-Streckenempfehlung -->
+    <string name="indoor_app_physics_toggle_title">Realistische Rad-Physik</string>
+    <string name="indoor_app_physics_toggle_body">Gewicht, Aerodynamik und Schotter-Rollwiderstand deines Rads aus der Garage wirken in der Fahrt.</string>
+    <string name="indoor_app_physics_toggle_short">Realistische Rad-Physik</string>
+    <string name="indoor_app_recommend_eyebrow">Empfohlen · %1$s</string>
+    <string name="indoor_app_recommend_reason_gravel">Gravel-Spezialist</string>
+    <string name="indoor_app_recommend_reason_climb">Kletter-Leichtgewicht</string>
+    <string name="indoor_app_recommend_reason_aero">Aero-Vorteil</string>
+    <string name="indoor_app_recommend_equip_action">Ausrüsten</string>
+    <string name="indoor_app_recommend_cd">Empfohlenes Rad für diese Strecke: %1$s (%2$s)</string>
 </resources>
