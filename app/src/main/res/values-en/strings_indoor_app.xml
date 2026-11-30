@@ -179,6 +179,7 @@
     <string name="indoor_app_atmosphere_golden">Golden Hour</string>
     <string name="indoor_app_atmosphere_night">Night</string>
     <string name="indoor_app_atmosphere_rain">Rain</string>
+    <string name="indoor_app_atmosphere_winter">Winter</string>
     <string name="indoor_app_atmosphere_dynamic">Dynamic</string>
     <string name="indoor_app_phase_paused">Paused</string>
     <string name="indoor_app_phase_auto_paused">Paused, start pedalling to continue</string>

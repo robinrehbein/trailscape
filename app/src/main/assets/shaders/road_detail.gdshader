@@ -7,6 +7,7 @@ uniform float base_roughness : hint_range(0.0, 1.0) = 0.82;
 uniform float grain_scale : hint_range(1.0, 80.0) = 18.0;
 uniform float grain_strength : hint_range(0.0, 0.3) = 0.09;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -69,6 +70,14 @@ void fragment() {
 		float wet_rough = mix(0.24, 0.07, puddle);
 		rough = mix(rough, wet_rough, wetness);
 		SPECULAR = mix(0.50, 0.94, wetness);
+	}
+
+	if (snow_amount > 0.01) {
+		float s1 = value_noise(v_world_pos.xz * 0.28);
+		float s2 = value_noise(v_world_pos.xz * 0.95 + vec2(5.2, 13.7));
+		float frost = snow_amount * (0.16 + 0.28 * smoothstep(0.42, 0.82, s1 * 0.65 + s2 * 0.35));
+		col = mix(col, vec3(0.74, 0.79, 0.85), frost);
+		rough = mix(rough, 0.76, snow_amount * 0.45);
 	}
 
 	if (near_w > 0.01) {

@@ -1,5 +1,6 @@
 package de.trailscape.app.indoor.godot
 
+import de.trailscape.app.indoor.IndoorSegment
 import de.trailscape.core.indoor.world.ActorState
 import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.IndoorQuality
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -44,7 +46,7 @@ class GodotWorldBridgeTest {
     }
 
     @Test
-    fun enqueueWeatherSerializesRainAndGravelFlags() {
+    fun enqueueWeatherSerializesRainGravelAndSnowFlags() {
         GodotWorldBridge.clear()
         GodotWorldBridge.enqueueWeather(rain = true, gravel = false)
 
@@ -52,6 +54,75 @@ class GodotWorldBridgeTest {
         assertEquals("WEATHER", obj["type"]?.jsonPrimitive?.content)
         assertEquals(true, obj["rain"]?.jsonPrimitive?.boolean)
         assertEquals(false, obj["gravel"]?.jsonPrimitive?.boolean)
+        assertEquals(false, obj["snow"]?.jsonPrimitive?.boolean)
+
+        GodotWorldBridge.enqueueWeather(rain = false, gravel = false, snow = true)
+        val snowObj = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("WEATHER", snowObj["type"]?.jsonPrimitive?.content)
+        assertEquals(false, snowObj["rain"]?.jsonPrimitive?.boolean)
+        assertEquals(false, snowObj["gravel"]?.jsonPrimitive?.boolean)
+        assertEquals(true, snowObj["snow"]?.jsonPrimitive?.boolean)
+        assertEquals("", GodotWorldBridge.pollCommandJson())
+    }
+
+    @Test
+    fun enqueueSegmentsAndSegmentCompleteSerializeCleanly() {
+        GodotWorldBridge.clear()
+        val climb = IndoorSegment(
+            id = "climb_1_300_750",
+            name = "Climb 1",
+            startM = 300.0,
+            endM = 750.0,
+            avgGradePct = 5.6,
+            gainM = 25.2,
+            isClimb = true,
+        )
+        val sprint = IndoorSegment(
+            id = "sprint_1500_1800",
+            name = "Sprint",
+            startM = 1500.0,
+            endM = 1800.0,
+            avgGradePct = 0.2,
+            gainM = 0.6,
+            isClimb = false,
+        )
+        val degenerate = IndoorSegment(
+            id = "bad",
+            name = "Bad",
+            startM = 900.0,
+            endM = 900.0,
+            avgGradePct = 0.0,
+            gainM = 0.0,
+            isClimb = true,
+        )
+
+        GodotWorldBridge.enqueueSegments(listOf(climb, sprint, degenerate))
+        val segsCmd = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("SEGMENTS", segsCmd["type"]?.jsonPrimitive?.content)
+        val arr = segsCmd["segments"]!!.jsonArray
+        assertEquals(2, arr.size)
+
+        val cObj = arr[0].jsonObject
+        assertEquals("climb_1_300_750", cObj["id"]?.jsonPrimitive?.content)
+        assertEquals("CLIMB", cObj["kind"]?.jsonPrimitive?.content)
+        assertEquals(300.0, cObj["startDistM"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(750.0, cObj["endDistM"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals("Climb 1", cObj["label"]?.jsonPrimitive?.content)
+
+        val sObj = arr[1].jsonObject
+        assertEquals("sprint_1500_1800", sObj["id"]?.jsonPrimitive?.content)
+        assertEquals("SPRINT", sObj["kind"]?.jsonPrimitive?.content)
+        assertEquals(1500.0, sObj["startDistM"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(1800.0, sObj["endDistM"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals("Sprint", sObj["label"]?.jsonPrimitive?.content)
+
+        GodotWorldBridge.enqueueSegmentComplete(climb)
+        val completeCmd = Json.parseToJsonElement(GodotWorldBridge.pollCommandJson()).jsonObject
+        assertEquals("SEGMENT_COMPLETE", completeCmd["type"]?.jsonPrimitive?.content)
+        assertEquals("climb_1_300_750", completeCmd["id"]?.jsonPrimitive?.content)
+        assertEquals("CLIMB", completeCmd["kind"]?.jsonPrimitive?.content)
+        assertEquals("Climb 1", completeCmd["label"]?.jsonPrimitive?.content)
+        assertEquals(750.0, completeCmd["finishDistM"]!!.jsonPrimitive.double, 1e-9)
         assertEquals("", GodotWorldBridge.pollCommandJson())
     }
 
@@ -273,6 +344,26 @@ class GodotWorldBridgeTest {
         assertTrue("func _register_tile_streetlights(" in script)
         assertTrue("current_building_night" in script)
         assertTrue("OmniLight3D.new()" in script)
+    }
+
+    @Test
+    fun worldControllerDeclaresSegmentGatesKmMarkersAndWinterSnowfall() {
+        val script = readAssetText("scripts/world_controller.gd")
+        assertTrue("\"SEGMENTS\":" in script)
+        assertTrue("\"SEGMENT_COMPLETE\":" in script)
+        assertTrue("const GATE_WINDOW_AHEAD_M: float = 750.0" in script)
+        assertTrue("const KM_POOL_SIZE: int = 6" in script)
+        assertTrue("func _apply_segments_command(" in script)
+        assertTrue("func _update_segment_gates_window(" in script)
+        assertTrue("func _create_segment_gate_node(" in script)
+        assertTrue("func _trigger_segment_finish_confetti(" in script)
+        assertTrue("func _setup_km_markers()" in script)
+        assertTrue("func _update_km_markers(" in script)
+        assertTrue("func _is_winter_active()" in script)
+        assertTrue("func _sync_snow_particles()" in script)
+        assertTrue("func _update_snow_particles(" in script)
+        assertTrue("snow_particles = CPUParticles3D.new()" in script)
+        assertTrue("segment_confetti_particles = CPUParticles3D.new()" in script)
     }
 
     private fun readAssetText(relPath: String): String {

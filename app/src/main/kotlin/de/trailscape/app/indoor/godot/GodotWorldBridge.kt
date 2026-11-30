@@ -3,6 +3,7 @@ package de.trailscape.app.indoor.godot
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import de.trailscape.app.indoor.IndoorSegment
 import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.garage.RiderLook
@@ -160,6 +161,60 @@ internal object GodotWorldBridge {
         enqueueCommand(buildJsonObject { put("type", "CONFETTI") }.toString())
     }
 
+    fun enqueueSegments(segments: List<IndoorSegment>) {
+        enqueueCommand(
+            buildJsonObject {
+                put("type", "SEGMENTS")
+                put(
+                    "segments",
+                    buildJsonArray {
+                        for (seg in segments) {
+                            if (!seg.startM.isFinite() || !seg.endM.isFinite() || seg.endM <= seg.startM) continue
+                            val kind = if (seg.isClimb) "CLIMB" else "SPRINT"
+                            val label = seg.name.ifBlank { if (seg.isClimb) "Climb" else "Sprint" }
+                            add(
+                                buildJsonObject {
+                                    put("id", seg.id)
+                                    put("kind", kind)
+                                    put("startDistM", seg.startM)
+                                    put("endDistM", seg.endM)
+                                    put("label", label)
+                                },
+                            )
+                        }
+                    },
+                )
+            }.toString(),
+        )
+    }
+
+    fun enqueueSegmentComplete(
+        segmentId: String,
+        kind: String,
+        label: String,
+        finishDistM: Double,
+    ) {
+        val safeDistM = if (finishDistM.isFinite()) finishDistM else 0.0
+        enqueueCommand(
+            buildJsonObject {
+                put("type", "SEGMENT_COMPLETE")
+                put("id", segmentId)
+                put("kind", kind)
+                put("label", label)
+                put("finishDistM", safeDistM)
+            }.toString(),
+        )
+    }
+
+    fun enqueueSegmentComplete(segment: IndoorSegment) {
+        enqueueSegmentComplete(
+            segmentId = segment.id,
+            kind = if (segment.isClimb) "CLIMB" else "SPRINT",
+            label = segment.name.ifBlank { if (segment.isClimb) "Climb" else "Sprint" },
+            finishDistM = segment.endM,
+        )
+    }
+
     fun enqueueRideOn() {
         enqueueCommand(buildJsonObject { put("type", "RIDE_ON") }.toString())
     }
@@ -174,12 +229,13 @@ internal object GodotWorldBridge {
         )
     }
 
-    fun enqueueWeather(rain: Boolean, gravel: Boolean) {
+    fun enqueueWeather(rain: Boolean, gravel: Boolean, snow: Boolean = false) {
         enqueueCommand(
             buildJsonObject {
                 put("type", "WEATHER")
                 put("rain", rain)
                 put("gravel", gravel)
+                put("snow", snow)
             }.toString(),
         )
     }

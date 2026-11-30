@@ -7,6 +7,7 @@ uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform bool is_roof = false;
 uniform bool has_atlas_uv = true;
 uniform float night_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -218,6 +219,13 @@ void fragment() {
 		p_vec -= dot(p_vec, n_geo) * n_geo;
 		vec3 n_world = normalize(n_geo + p_vec);
 		NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
+	}
+
+	if (snow_amount > 0.01 && (is_roof || n_geo.y > 0.40)) {
+		float rs = periodic_noise(v_world_pos.xz, 0.25, 64.0);
+		float roof_frost = snow_amount * smoothstep(0.30, 0.85, n_geo.y) * (0.50 + 0.50 * rs);
+		col = mix(col, vec3(0.84, 0.88, 0.93), roof_frost * 0.72);
+		rough = mix(rough, 0.88, roof_frost * 0.5);
 	}
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(0.98));

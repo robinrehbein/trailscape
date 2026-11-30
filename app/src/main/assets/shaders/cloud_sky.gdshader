@@ -7,6 +7,7 @@ uniform vec3 cloud_color : source_color = vec3(0.98, 0.98, 0.99);
 uniform vec3 cloud_shadow_color : source_color = vec3(0.68, 0.76, 0.86);
 uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.46;
 uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
+uniform float winter_factor : hint_range(0.0, 1.0) = 0.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -51,8 +52,8 @@ void sky() {
 	// Sun disc & warm atmospheric halo
 	if (LIGHT0_ENABLED && night_factor < 0.85) {
 		float sun_dot = max(dot(dir, LIGHT0_DIRECTION), 0.0);
-		float halo = pow(sun_dot, 8.0) * 0.24 + pow(sun_dot, 64.0) * 0.45;
-		float disc = smoothstep(0.9990, 0.9997, sun_dot) * 2.4;
+		float halo = (pow(sun_dot, 8.0) * 0.24 + pow(sun_dot, 64.0) * 0.45) * (1.0 - winter_factor * 0.55);
+		float disc = smoothstep(0.9990, 0.9997, sun_dot) * 2.4 * (1.0 - winter_factor * 0.78);
 		float sun_vis = clamp(1.0 - night_factor / 0.85, 0.0, 1.0);
 		col += LIGHT0_COLOR * (halo + disc) * sun_vis;
 	}
@@ -67,6 +68,12 @@ void sky() {
 		vec3 c_col = mix(cloud_shadow_color, cloud_color, mix(0.45, 1.0, sun_lit));
 		c_col *= mix(1.0, 0.22, night_factor);
 		col = mix(col, c_col, mask * 0.78);
+	}
+
+	// Gentle winter mist veil near the horizon
+	if (winter_factor > 0.01) {
+		float mist_band = 1.0 - smoothstep(0.0, 0.24, abs(y));
+		col = mix(col, sky_horizon_color, winter_factor * mist_band * 0.46);
 	}
 
 	// Subtle stars at night

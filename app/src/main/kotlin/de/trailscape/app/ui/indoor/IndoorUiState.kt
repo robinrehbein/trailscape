@@ -441,7 +441,7 @@ data class IndoorStartUi(
 )
 
 /** Waehlbare Atmosphaere- und Wetter-Voreinstellungen waehrend der Fahrt. */
-enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN, DYNAMIC }
+enum class IndoorAtmosphere { DAY, GOLDEN, NIGHT, RAIN, WINTER, DYNAMIC }
 
 /**
  * Alles, was das HUD zeigt.
