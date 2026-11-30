@@ -1064,6 +1064,7 @@ private fun ShiftRow(
                         remainingS = erg.stepRemainingS,
                         done = erg.done,
                         modifier = Modifier.padding(horizontal = 8.dp),
+                        targetCadenceRpm = ui.ergTargetCadenceRpm,
                     )
                 } else {
                     HudGearPill(index = gear.index, count = gear.count)

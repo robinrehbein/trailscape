@@ -473,6 +473,27 @@ class AppViewModel(
         requestTab(AppTab.INDOOR)
     }
 
+    /** Ausgewaehltes/erstelltes Workout fuer den direkten Start im Indoor-ERG-Modus. */
+    data class PendingIndoorWorkout(
+        val workout: de.trailscape.core.indoor.LibraryWorkout,
+        val startImmediately: Boolean = true,
+    )
+
+    private val _pendingIndoorWorkout = MutableStateFlow<PendingIndoorWorkout?>(null)
+    val pendingIndoorWorkout: StateFlow<PendingIndoorWorkout?> = _pendingIndoorWorkout.asStateFlow()
+
+    /** Startet (oder waehlt) ein strukturiertes Workout im Indoor-ERG-Modus. */
+    fun requestIndoorWorkout(
+        workout: de.trailscape.core.indoor.LibraryWorkout,
+        startImmediately: Boolean = true,
+    ) {
+        _pendingIndoorWorkout.value = PendingIndoorWorkout(workout, startImmediately)
+        requestIndoorRoutes()
+    }
+
+    fun consumeIndoorWorkoutRequest(): PendingIndoorWorkout? =
+        _pendingIndoorWorkout.value?.also { _pendingIndoorWorkout.value = null }
+
     /**
      * Oeffnet die gespeicherten Herausforderungen: Tab „Indoor", Segment
      * „Herausforderungen" — das Ziel von „Trailscape öffnen" nach dem Import

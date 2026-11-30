@@ -8,8 +8,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,25 +23,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,13 +58,12 @@ import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.core.indoor.CustomWorkout
 import de.trailscape.core.indoor.ErgStep
-import de.trailscape.core.indoor.ErgStepKind
 import de.trailscape.core.indoor.LibraryWorkout
 import de.trailscape.core.indoor.WorkoutCategory
 import de.trailscape.core.indoor.WorkoutCodec
 import de.trailscape.core.indoor.WorkoutLibrary
-import kotlin.math.roundToInt
 
 /**
  * Farbe einer Leistungsstufe (Zwift-kompatible 6-Zonen-Farbskala):
@@ -153,22 +150,25 @@ internal fun WorkoutProfileGraph(
 
 /**
  * Dialog/Blatt fuer die Workout-Bibliothek (20 Vorlagen + eigene + `.zwo`/`.mrc`/`.erg`-Import
- * + Workout-Builder + FTP-Stufentest).
+ * + vollwertiger Workout-Builder + FTP-Stufentest + 1-Tap „ERG starten“).
  */
 @Composable
 internal fun WorkoutLibraryDialog(
-    customWorkouts: List<LibraryWorkout>,
+    customWorkouts: List<CustomWorkout>,
     selectedWorkoutId: String?,
     ftpW: Double,
     onSelect: (LibraryWorkout) -> Unit,
-    onSaveCustom: (LibraryWorkout) -> Unit,
+    onStartErg: (LibraryWorkout) -> Unit,
+    onSaveCustom: (CustomWorkout) -> Unit,
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
     val context = LocalContext.current
+    val copySuffix = stringResource(R.string.indoor_app_workouts_builder_copy_suffix)
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
+    var editingWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -180,14 +180,22 @@ internal fun WorkoutLibraryDialog(
                 ?: error("Datei konnte nicht gelesen werden")
             val name = uri.lastPathSegment ?: "workout.zwo"
             val parsed = WorkoutCodec.parseAuto(text, fileName = name, ftpW = ftpW)
-            onSaveCustom(parsed)
+            val custom = CustomWorkout.fromLibraryWorkout(
+                workout = parsed,
+                idOverride = "custom_${System.currentTimeMillis()}",
+                german = german,
+                nowMs = System.currentTimeMillis(),
+            )
+            onSaveCustom(custom)
             importError = null
         }.onFailure { err ->
             importError = err.message ?: "Import fehlgeschlagen"
         }
     }
 
-    val allWorkouts = remember(customWorkouts) { customWorkouts + WorkoutLibrary.builtIn }
+    val customById = remember(customWorkouts) { customWorkouts.associateBy { it.id } }
+    val customLib = remember(customWorkouts) { customWorkouts.map { it.toLibraryWorkout() } }
+    val allWorkouts = remember(customLib) { customLib + WorkoutLibrary.builtIn }
     val filtered = remember(allWorkouts, selectedCategory) {
         if (selectedCategory == null) allWorkouts else allWorkouts.filter { it.category == selectedCategory }
     }
@@ -208,7 +216,10 @@ internal fun WorkoutLibraryDialog(
                 // Aktionszeile: Eigenes erstellen & .zwo/.mrc/.erg importieren
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = { showBuilder = true },
+                        onClick = {
+                            editingWorkout = null
+                            showBuilder = true
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -285,12 +296,27 @@ internal fun WorkoutLibraryDialog(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${workout.durationMinutes} min · TSS ${workout.estimatedTss} · IF ${"%.2f".format(workout.intensityFactor)}",
+                                            text = "${formatWorkoutDuration(workout.totalSeconds)} · TSS ${workout.estimatedTss} · IF ${"%.2f".format(workout.intensityFactor)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     if (workout.isCustom) {
+                                        customById[workout.id]?.let { custom ->
+                                            IconButton(
+                                                onClick = {
+                                                    editingWorkout = custom
+                                                    showBuilder = true
+                                                },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Edit,
+                                                    contentDescription = stringResource(R.string.indoor_app_workouts_edit_cd),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = { onDeleteCustom(workout.id) },
                                             modifier = Modifier.size(32.dp),
@@ -299,6 +325,26 @@ internal fun WorkoutLibraryDialog(
                                                 Icons.Filled.Delete,
                                                 contentDescription = stringResource(R.string.indoor_app_workouts_delete_cd),
                                                 modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    } else {
+                                        IconButton(
+                                            onClick = {
+                                                editingWorkout = CustomWorkout.fromLibraryWorkout(
+                                                    workout = workout,
+                                                    idOverride = "custom_${System.currentTimeMillis()}",
+                                                    nameOverride = "${workout.title(german)} ($copySuffix)",
+                                                    german = german,
+                                                    nowMs = System.currentTimeMillis(),
+                                                )
+                                                showBuilder = true
+                                            },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.ContentCopy,
+                                                contentDescription = stringResource(R.string.indoor_app_workouts_duplicate_cd),
+                                                modifier = Modifier.size(17.dp),
                                             )
                                         }
                                     }
@@ -314,6 +360,27 @@ internal fun WorkoutLibraryDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = { onSelect(workout) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(stringResource(R.string.indoor_app_workouts_select_action))
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    OutlinedButton(
+                                        onClick = { onStartErg(workout) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.indoor_app_workouts_start_erg))
+                                    }
+                                }
                             }
                         }
                     }
@@ -328,125 +395,26 @@ internal fun WorkoutLibraryDialog(
     )
 
     if (showBuilder) {
-        WorkoutBuilderDialog(
+        WorkoutBuilderSheet(
             ftpW = ftpW,
+            initialWorkout = editingWorkout,
             onSave = { created ->
                 onSaveCustom(created)
                 showBuilder = false
+                editingWorkout = null
             },
-            onDismiss = { showBuilder = false },
+            onStartErg = { created ->
+                onSaveCustom(created)
+                showBuilder = false
+                editingWorkout = null
+                onStartErg(created.toLibraryWorkout())
+            },
+            onDismiss = {
+                showBuilder = false
+                editingWorkout = null
+            },
         )
     }
-}
-
-/** Einfacher, schneller Workout-Builder (Bloecke hinzufuegen mit Dauer & %FTP + Live-Vorschau). */
-@Composable
-internal fun WorkoutBuilderDialog(
-    ftpW: Double,
-    onSave: (LibraryWorkout) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var name by remember { mutableStateOf("Sweet Spot Custom") }
-    val steps = remember {
-        mutableStateListOf(
-            ErgStep(ErgStepKind.WARMUP, 300, 0.55),
-            ErgStep(ErgStepKind.WORK, 600, 0.90),
-            ErgStep(ErgStepKind.RECOVER, 180, 0.55),
-            ErgStep(ErgStepKind.WORK, 600, 0.90),
-            ErgStep(ErgStepKind.COOLDOWN, 300, 0.45),
-        )
-    }
-    var newMinutes by remember { mutableIntStateOf(5) }
-    var newPct by remember { mutableFloatStateOf(90f) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.indoor_app_workouts_builder_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.indoor_app_workouts_builder_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                WorkoutProfileGraph(steps = steps, height = 44.dp)
-                Text(
-                    text = "${steps.sumOf { it.durationS } / 60} min · ${steps.size} ${stringResource(R.string.indoor_app_workouts_builder_blocks)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val targetW = (ftpW * newPct / 100.0).roundToInt()
-                    Text(
-                        text = "${newMinutes} min @ ${newPct.roundToInt()} % FTP ($targetW W)",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    )
-                    Slider(
-                        value = newMinutes.toFloat(),
-                        onValueChange = { newMinutes = it.roundToInt().coerceIn(1, 30) },
-                        valueRange = 1f..30f,
-                    )
-                    Slider(
-                        value = newPct,
-                        onValueChange = { newPct = (it / 5f).roundToInt() * 5f },
-                        valueRange = 40f..150f,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val frac = (newPct / 100.0).coerceIn(0.4, 1.5)
-                            val kind = when {
-                                frac >= 0.85 -> ErgStepKind.WORK
-                                frac <= 0.58 -> ErgStepKind.RECOVER
-                                else -> ErgStepKind.STEADY
-                            }
-                            steps.add(ErgStep(kind, newMinutes * 60, frac))
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.indoor_app_workouts_builder_add_block))
-                    }
-                    if (steps.size > 1) {
-                        OutlinedButton(onClick = { steps.removeAt(steps.lastIndex) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() && steps.isNotEmpty(),
-                onClick = {
-                    val clean = name.trim()
-                    onSave(
-                        LibraryWorkout(
-                            id = "custom_${System.currentTimeMillis()}",
-                            nameDe = clean,
-                            nameEn = clean,
-                            descriptionDe = "",
-                            descriptionEn = "",
-                            category = WorkoutCategory.CUSTOM,
-                            steps = steps.toList(),
-                            isCustom = true,
-                        ),
-                    )
-                },
-            ) {
-                Text(stringResource(R.string.indoor_app_action_done))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.indoor_app_action_cancel))
-            }
-        },
-    )
 }
 
 @Composable

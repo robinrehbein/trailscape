@@ -76,7 +76,10 @@ import de.trailscape.core.i18n.CoreTexts
 import de.trailscape.core.i18n.sessionTitle
 import de.trailscape.core.indoor.IndoorPhase
 import de.trailscape.core.indoor.ShifterEvent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * # Verdrahtung des Indoor-Ablaufs
@@ -233,6 +236,20 @@ fun IndoorFlowScreen(
     }
 
     val stage by vm.stage.collectAsStateWithLifecycle()
+    val appProfile by appViewModel.profile.collectAsStateWithLifecycle()
+    val appInsights by appViewModel.insights.collectAsStateWithLifecycle()
+    val effectiveFtpW = appInsights.eftp.watts.takeIf { it > 40.0 } ?: appProfile.eftpW
+    val flowGerman = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
+    val pendingWorkout by appViewModel.pendingIndoorWorkout.collectAsStateWithLifecycle()
+    LaunchedEffect(vm, pendingWorkout, flowGerman) {
+        if (pendingWorkout == null) return@LaunchedEffect
+        val req = appViewModel.consumeIndoorWorkoutRequest() ?: return@LaunchedEffect
+        if (req.startImmediately) {
+            vm.startErgWorkout(req.workout, flowGerman)
+        } else {
+            vm.selectLibraryWorkout(req.workout, flowGerman)
+        }
+    }
     // Im Tab steht die Navigationsleiste nur auf der Startseite; jede andere
     // Stufe braucht den ganzen Bildschirm.
     if (mode == IndoorFlowMode.TAB) {
@@ -271,6 +288,7 @@ fun IndoorFlowScreen(
                     title = stringResource(R.string.indoor_app_tab_title),
                     tabHeader = tabHeader,
                     onOpenGarage = onOpenGarage,
+                    ftpW = effectiveFtpW,
                 )
             }
             IndoorFlowMode.PUSHED -> HomeStage(
@@ -279,6 +297,7 @@ fun IndoorFlowScreen(
                 permissionGranted = permissionGranted,
                 onExit = onExit,
                 onOpenSettings = vm::openSettings,
+                ftpW = effectiveFtpW,
             )
             // Die Einstellungsseite ist geschlossen: zurueck in die Einstellungen der App.
             IndoorFlowMode.SETTINGS -> {
@@ -488,6 +507,7 @@ private fun HomeStage(
     title: String = stringResource(R.string.indoor_app_route_title),
     tabHeader: (@Composable () -> Unit)? = null,
     onOpenGarage: (() -> Unit)? = null,
+    ftpW: Double = 240.0,
 ) {
     val ui by vm.route.collectAsStateWithLifecycle()
     val pair by vm.pair.collectAsStateWithLifecycle()
@@ -498,8 +518,22 @@ private fun HomeStage(
     val selectedWorkout by vm.selectedLibraryWorkout.collectAsStateWithLifecycle()
     val riderProgression by vm.riderProgression.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val workoutStore = remember(context) { de.trailscape.app.indoor.WorkoutStore(context) }
+    val customStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
+    val customWorkouts by customStore.workouts.collectAsStateWithLifecycle()
     val progressionStore = remember(context) { de.trailscape.app.indoor.ProgressionStore(context) }
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    val german = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
+    LaunchedEffect(customStore) {
+        withContext(Dispatchers.IO) {
+            customStore.loadAll()
+            val legacy = de.trailscape.app.indoor.WorkoutStore(context).loadCustom()
+            if (legacy.isNotEmpty()) {
+                customStore.saveAllIfAbsent(
+                    legacy.map { de.trailscape.core.indoor.CustomWorkout.fromLibraryWorkout(it, german = german) },
+                )
+            }
+        }
+    }
     LaunchedEffect(progressionStore) {
         vm.setInitialProgression(progressionStore.load())
     }
@@ -508,9 +542,7 @@ private fun HomeStage(
             progressionStore.save(riderProgression)
         }
     }
-    var customWorkouts by remember { mutableStateOf(workoutStore.loadCustom()) }
     var showWorkouts by rememberSaveable { mutableStateOf(false) }
-    val german = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
     BackHandler(enabled = onExit != null) { onExit?.invoke() }
     // Eine geladene Strecke ändert, ob eine Herausforderung fahrbar ist (Mitfahrer-Pille).
     LaunchedEffect(catalog) { vm.refreshChallenges() }
@@ -549,16 +581,20 @@ private fun HomeStage(
         WorkoutLibraryDialog(
             customWorkouts = customWorkouts,
             selectedWorkoutId = selectedWorkout?.id,
-            ftpW = 240.0,
+            ftpW = ftpW,
             onSelect = { wkt ->
                 vm.selectLibraryWorkout(wkt, german)
                 showWorkouts = false
             },
+            onStartErg = { wkt ->
+                vm.startErgWorkout(wkt, german)
+                showWorkouts = false
+            },
             onSaveCustom = { wkt ->
-                customWorkouts = workoutStore.saveCustom(wkt)
+                coroutineScope.launch(Dispatchers.IO) { customStore.save(wkt) }
             },
             onDeleteCustom = { id ->
-                customWorkouts = workoutStore.deleteCustom(id)
+                coroutineScope.launch(Dispatchers.IO) { customStore.delete(id) }
             },
             onDismiss = { showWorkouts = false },
         )

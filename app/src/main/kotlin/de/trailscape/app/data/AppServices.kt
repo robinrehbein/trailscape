@@ -355,6 +355,22 @@ object AppServices {
     }
 
     /**
+     * Lokale nutzerdefinierte Intervall-Workouts (`<filesDir>/workouts/custom_workouts.json`,
+     * siehe [CustomWorkoutStore]).
+     */
+    val customWorkoutStore: CustomWorkoutStore by lazy {
+        CustomWorkoutStore(File(appContext.filesDir, CustomWorkoutStore.DIR_NAME))
+    }
+
+    /** Gibt [customWorkoutStore] zurueck oder erstellt einen kontextbasierten Fallback fuer isolierte Tests. */
+    fun customWorkoutStoreFor(context: Context): CustomWorkoutStore =
+        if (::appContext.isInitialized) {
+            customWorkoutStore
+        } else {
+            CustomWorkoutStore(File(context.applicationContext.filesDir, CustomWorkoutStore.DIR_NAME))
+        }
+
+    /**
      * Katalog bekannter Strecken (docs/indoor/catalog.md): beigelegter Katalog
      * aus dem Asset `indoor/catalog.json`, Downloads und Entpacken unter
      * `<filesDir>/indoor/catalog` (vom Backup ausgenommen wie ganz `indoor/`).

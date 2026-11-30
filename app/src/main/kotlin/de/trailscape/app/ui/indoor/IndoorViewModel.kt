@@ -407,7 +407,7 @@ class IndoorViewModel(
     /** Von „Heute" gewaehlter Vorschlag zum direkten Starten, sobald Einheit und Strecken geladen sind. */
     private var pendingDayStartKey: String? = null
 
-    private enum class PendingAfterPair { DAY_SUGGESTION, DAY_GENERATED }
+    private enum class PendingAfterPair { DAY_SUGGESTION, DAY_GENERATED, START_ERG }
 
     private var pendingAfterPair: PendingAfterPair? = null
     private val _pairFromRideFlow = MutableStateFlow(false)
@@ -538,7 +538,51 @@ class IndoorViewModel(
             cur.copy(
                 mode = IndoorMode.ERG,
                 ergTitle = erg.title,
+                ergMinutes = (erg.totalS + 30) / 60,
             )
+        }
+    }
+
+    /**
+     * Waehlt [workout] fuer den ERG-Modus und startet die Indoor-Fahrt direkt
+     * (oder leitet zuerst in „Trainer koppeln“, falls noch kein Trainer bereit ist).
+     */
+    fun startErgWorkout(workout: de.trailscape.core.indoor.LibraryWorkout, german: Boolean) {
+        when (_stage.value) {
+            IndoorStage.RIDE -> return
+            IndoorStage.WORLD -> {
+                cancelRunningWorldJob()
+                serverController.close()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PREVIEW -> {
+                closePreview()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.SUMMARY -> {
+                _summary.value = null
+                pendingRide = null
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PAIR, IndoorStage.SETTINGS -> {
+                pendingAfterPair = null
+                _pairFromRideFlow.value = false
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.ROUTE -> Unit
+        }
+        selectLibraryWorkout(workout, german)
+        val cur = _route.value
+        if (cur.selected == null) {
+            val fallback = cur.options.firstOrNull { it is IndoorRouteOption.Catalog }
+                ?: cur.options.firstOrNull()
+                ?: IndoorRouteOption.TestWorld
+            selectRoute(fallback)
+        }
+        if (trainerIssue() != null) {
+            openPairFromRideFlow(PendingAfterPair.START_ERG)
+        } else {
+            continueFromRoute()
         }
     }
 
@@ -846,6 +890,7 @@ class IndoorViewModel(
                     pendingDayStartKey = INDOOR_DAY_GENERATED_KEY
                     loadRouteOptions()
                 }
+            PendingAfterPair.START_ERG -> continueFromRoute()
         }
     }
 
@@ -986,7 +1031,8 @@ class IndoorViewModel(
         scope.launch {
             val (saved, erg) = withContext(io) { savedOptions() to computeErg() }
             catalogController.awaitDiskLoad()
-            ergWorkout = erg
+            val activeErg = if (_selectedLibraryWorkout.value != null && ergWorkout != null) ergWorkout else erg
+            ergWorkout = activeErg
             _catalogExtras.value = withContext(io) { readCatalogExtras() }
             launchDaySearch()
             val ghostWatts = defaultGhostWatts()
@@ -995,13 +1041,17 @@ class IndoorViewModel(
                 val selected = current.selected?.let { sel -> options.firstOrNull { it.key == sel.key } }
                     ?: current.selected as? IndoorRouteOption.Catalog
                     ?: current.selected as? IndoorRouteOption.Generated
-                val mode = if (erg == null) IndoorMode.SIM else current.mode
+                val mode = when {
+                    activeErg == null -> IndoorMode.SIM
+                    _selectedLibraryWorkout.value != null -> IndoorMode.ERG
+                    else -> current.mode
+                }
                 current.copy(
                     options = options,
                     selected = selected,
                     mode = mode,
-                    ergTitle = erg?.title,
-                    ergMinutes = erg?.let { (it.totalS + 30) / 60 },
+                    ergTitle = activeErg?.title,
+                    ergMinutes = activeErg?.let { (it.totalS + 30) / 60 },
                     ghostPastRideAvailable = isPastRideAvailable(selected),
                     ghost = sanitizeGhost(current.ghost, selected),
                     defaultGhostWatts = ghostWatts,
@@ -2438,6 +2488,14 @@ class IndoorViewModel(
             ergStar = ergStarState,
             atmosphere = st.atmosphere,
             soundEnabled = st.soundEnabled,
+            ergTargetCadenceRpm = run {
+                val activeErg = sess?.erg
+                if (st.mode == IndoorMode.ERG && activeErg != null && !activeErg.done) {
+                    _selectedLibraryWorkout.value?.cadenceTargetForStep(activeErg.stepIndex)
+                } else {
+                    null
+                }
+            },
         )
     }
 
