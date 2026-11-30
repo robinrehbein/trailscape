@@ -88,6 +88,7 @@ import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.theme.useTwoPaneLayout
+import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.catalog.CatalogRider
 import de.trailscape.core.indoor.catalog.estimateCatalogRideSeconds
@@ -174,6 +175,8 @@ fun IndoorHomeScreen(
     onOpenWorkoutLibrary: (() -> Unit)? = null,
     riderProgression: de.trailscape.core.indoor.RiderProgression? = null,
     selectedWorkoutTitle: String? = null,
+    equippedBikeId: String? = null,
+    onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
 ) {
     val lang = LocalAppFormats.current.language.tag
     val readiness = indoorRouteReadiness(
@@ -189,6 +192,9 @@ fun IndoorHomeScreen(
     val twoPane = useTwoPaneLayout(layoutClass)
     val showSettingsInHeader = onBack != null || !useNavigationRail(layoutClass)
     val ownOptions = remember(route.options) { route.options.filter { it !is IndoorRouteOption.Catalog } }
+    val bikeRecommendation = remember(route.selected, catalog.items, equippedBikeId) {
+        routeBikeRecommendation(route.selected, catalog, equippedBikeId)
+    }
     val actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         if (onOpenGarage != null) {
             IconButton(onClick = onOpenGarage) {
@@ -283,6 +289,12 @@ fun IndoorHomeScreen(
                                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
+                                    if (bikeRecommendation != null && onEquipRecommendedBike != null) {
+                                        BikeRecommendationCard(
+                                            recommendation = bikeRecommendation,
+                                            onEquip = onEquipRecommendedBike,
+                                        )
+                                    }
                                     ReadinessLines(
                                         trainerIssue = trainerIssue,
                                         readiness = readiness,
@@ -372,6 +384,8 @@ fun IndoorHomeScreen(
                 onCancel = onCatalogCancel,
                 onDiscard = onCatalogDiscard,
                 onDismiss = { detailId = null },
+                equippedBikeId = equippedBikeId,
+                onEquipRecommendedBike = onEquipRecommendedBike,
             )
         }
         return
@@ -385,6 +399,12 @@ fun IndoorHomeScreen(
         // Mit der Tageskarte als Hauptaktion bleibt unten nur, was am Trainer fehlt.
         bottomBar = if (dayLeads && trainerIssue == null) null else {
             {
+                if (bikeRecommendation != null && onEquipRecommendedBike != null) {
+                    BikeRecommendationCard(
+                        recommendation = bikeRecommendation,
+                        onEquip = onEquipRecommendedBike,
+                    )
+                }
                 ReadinessLines(
                     trainerIssue = trainerIssue,
                     readiness = readiness,
@@ -509,6 +529,8 @@ fun IndoorHomeScreen(
                 onDiscard = onCatalogDiscard,
                 initialFilterOpen = initialCatalogFilterOpen,
                 initialDetailId = initialCatalogDetailId,
+                equippedBikeId = equippedBikeId,
+                onEquipRecommendedBike = onEquipRecommendedBike,
             )
         }
     }

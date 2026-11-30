@@ -61,12 +61,24 @@ fun IndoorSettingsScreen(
     protocolCount: Int = 0,
     onOpenProtocols: (() -> Unit)? = null,
     onTrailOverlaysChange: (Boolean) -> Unit = {},
+    onRealisticBikePhysicsChange: (Boolean) -> Unit = {},
 ) {
     IndoorPage(
         title = stringResource(R.string.indoor_app_settings_title),
         onBack = onBack,
     ) {
         Eyebrow(stringResource(R.string.indoor_app_settings_section_ride))
+        AtlasCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.indoor_app_physics_toggle_title),
+                    subtitle = stringResource(R.string.indoor_app_physics_toggle_body),
+                    checked = ui.realisticBikePhysics,
+                    onCheckedChange = onRealisticBikePhysicsChange,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
         ChainringCard(teeth = ui.chainringTeeth, onChange = onChainringChange)
         GearTableCard(selected = ui.gearTable, onChange = onGearTableChange)
         FeelCard(
