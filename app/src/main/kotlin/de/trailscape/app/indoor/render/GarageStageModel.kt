@@ -3,11 +3,10 @@ package de.trailscape.app.indoor.render
 import de.trailscape.core.garage.RiderLook
 
 /**
- * # Studio-Buehne fuer die 3D-Garagen-Vorschau
+ * # Studio-Farben fuer die 3D-Garagen-Buehne
  *
- * Erzeugt das flache Podest unter Fahrer und Rad sowie die passenden
- * Studio-Farben fuer das helle und dunkle Atlas-Theme — rein im Code
- * ueber [GlbWriter] und [MeshBuilder], ohne eigene Modell-Datei.
+ * Liefert die abgestimmten Studio-Farben fuer das helle und dunkle
+ * Atlas-Theme sowie den Verlauf des Studio-Platzhalters ([drawGarageStageBackdrop]).
  */
 internal object GarageStageModel {
     data class GarageStudioLook(
@@ -63,74 +62,4 @@ internal object GarageStageModel {
         }
         return (0xFF shl 24) or (ch(linear[0]) shl 16) or (ch(linear[1]) shl 8) or ch(linear[2])
     }
-
-    /**
-     * Baut einen runden Studio-Teller (Oberseite exakt auf `y = 0.0`, damit
-     * die Reifen buendig aufstehen und Schatten werfen) samt feiner Aussenkante.
-     */
-    fun buildPedestalGlb(darkTheme: Boolean): ByteArray {
-        val look = studioLook(darkTheme)
-        val w = GlbWriter()
-        val mPlate = w.material(
-            GlbWriter.Material(
-                name = "garage_pedestal",
-                color = look.pedestalLinear,
-                roughness = 0.90f,
-            ),
-        )
-        val mRim = w.material(
-            GlbWriter.Material(
-                name = "garage_pedestal_rim",
-                color = look.rimLinear,
-                roughness = 0.70f,
-            ),
-        )
-
-        val plate = MeshBuilder()
-            .tube(V3(0.0, -0.03, 0.0), V3(0.0, 0.0, 0.0), PEDESTAL_RADIUS_M, seg = 36)
-        val rim = buildRimRing(PEDESTAL_RADIUS_M, seg = 36)
-
-        val mesh = w.mesh(
-            "garage_pedestal_mesh",
-            listOf(plate.primitive(mPlate), rim.primitive(mRim)),
-        )
-        w.node(GlbWriter.Node("garage_pedestal_node", mesh = mesh))
-        return w.build()
-    }
-
-    private fun buildRimRing(radius: Double, seg: Int): MeshBuilder {
-        val mb = MeshBuilder()
-        val inner = radius - 0.025
-        val outer = radius + 0.004
-        val yTop = 0.002
-        val yBot = -0.03
-        for (i in 0 until seg) {
-            val a0 = 2.0 * Math.PI * i / seg
-            val a1 = 2.0 * Math.PI * ((i + 1) % seg) / seg
-            val c0 = kotlin.math.cos(a0)
-            val s0 = kotlin.math.sin(a0)
-            val c1 = kotlin.math.cos(a1)
-            val s1 = kotlin.math.sin(a1)
-            val nOut = V3((c0 + c1) * 0.5, 0.0, (s0 + s1) * 0.5)
-            // Oberer schmaler Ring
-            mb.quad(
-                V3(inner * c0, yTop, inner * s0),
-                V3(outer * c0, yTop, outer * s0),
-                V3(outer * c1, yTop, outer * s1),
-                V3(inner * c1, yTop, inner * s1),
-                V3.UP,
-            )
-            // Aussenmantel
-            mb.quad(
-                V3(outer * c0, yBot, outer * s0),
-                V3(outer * c1, yBot, outer * s1),
-                V3(outer * c1, yTop, outer * s1),
-                V3(outer * c0, yTop, outer * s0),
-                nOut,
-            )
-        }
-        return mb
-    }
-
-    private const val PEDESTAL_RADIUS_M = 1.25
 }
