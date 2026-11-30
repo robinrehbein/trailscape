@@ -484,11 +484,13 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      # Handy: interner Test (ohne Pruefung, in Minuten da) und geschlossener
-      # Test ("alpha"). Jeder Track hat seinen eigenen Commit: Lehnt Google
-      # den geschlossenen Test ab, bleibt der interne trotzdem aktuell, und
-      # der Schritt endet rot.
-      - name: Handy im internen und geschlossenen Play-Test veroeffentlichen
+      # Handy und Wear OS gemeinsam in einem Edit und einem Commit (spart
+      # Play-API-Quota fuer Edits und Saves): interner Test (ohne Pruefung, in
+      # Minuten da) und geschlossener Test ("alpha" bzw. "wear:alpha"). Scheitert
+      # der Sammel-Commit ohne Quota-Fehler (z. B. Play lehnt einen geschlossenen
+      # Track ab), faellt das Skript auf Einzel-Commits je Track zurueck, damit
+      # der interne Test nicht aufgehalten wird, und beendet den Schritt rot.
+      - name: Handy und Wear OS im internen und geschlossenen Play-Test veroeffentlichen
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
@@ -499,28 +501,10 @@ jobs:
             app/build/outputs/bundle/release/app-release.aab \
             --run-number "$GITHUB_RUN_NUMBER" \
             --tracks 'internal|qa,alpha' \
-            --notes "Version 2.0.${GITHUB_RUN_NUMBER}: ${summary}"
-
-      # Uhr: dieselbe applicationId, eigener versionCode (+1 000 000, siehe
-      # wear/build.gradle.kts) und eigene Tracks mit dem Praefix "wear:". Die
-      # gibt es erst, wenn in der Play Console der Formfaktor Wear OS mit
-      # eigenen Tracks eingerichtet ist; fehlen sie, nennt das Skript die
-      # vorhandenen Tracks und der Schritt endet rot. `!cancelled()`: Ein
-      # gescheiterter Handy-Upload soll den der Uhr nicht verhindern.
-      - name: Wear OS im internen und geschlossenen Play-Test veroeffentlichen
-        if: ${{ !cancelled() }}
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          set -euo pipefail
-          python -m pip install 'google-auth>=2.30,<3' 'requests>=2.31,<3'
-          summary="$(git log -1 --format=%s | cut -c1-300)"
-          python tool/publish_play_internal.py \
-            wear/build/outputs/bundle/release/wear-release.aab \
-            --run-number "$GITHUB_RUN_NUMBER" \
-            --code-offset 1000000 \
-            --label "Trailscape Wear" \
-            --tracks 'wear:internal|wear:qa,wear:alpha' \
+            --wear-bundle wear/build/outputs/bundle/release/wear-release.aab \
+            --wear-tracks 'wear:internal|wear:qa,wear:alpha' \
+            --wear-code-offset 1000000 \
+            --wear-label "Trailscape Wear" \
             --notes "Version 2.0.${GITHUB_RUN_NUMBER}: ${summary}"
 
       - name: Upload-Schluessel entfernen
