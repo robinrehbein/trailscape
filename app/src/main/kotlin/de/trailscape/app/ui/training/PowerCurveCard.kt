@@ -188,8 +188,9 @@ private fun PowerCurveCanvas(
                 )
             }
 
-            val coords = slots.mapIndexedNotNull { idx, dur ->
-                val pt = byDur[dur] ?: return@mapIndexedNotNull null
+            val coords = slots.indices.mapNotNull { idx ->
+                val dur = slots[idx]
+                val pt = byDur[dur] ?: return@mapNotNull null
                 val x = if (slots.size <= 1) padH + plotW / 2f else padH + (idx.toFloat() / (slots.size - 1)) * plotW
                 val normY = (pt.watts.toFloat() / maxWatts).coerceIn(0f, 1f)
                 val y = padTop + plotH * (1f - normY)

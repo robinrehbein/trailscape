@@ -163,19 +163,19 @@ class PowerCurveAndWorkoutBuilderUiTest {
         compose.onNodeWithText("33 min").assertExists()
         compose.onNodeWithText("6. ${string(R.string.indoor_app_workouts_builder_block_type_interval)}").assertExists()
 
-        // Duplicate block 2 (index 1: Interval, 8 min) -> 7 blocks, Cooldown moves to 7
+        // Duplicate block 2 (index 1: Interval, 8 min) -> 7 blocks, trailing Interval moves to 7
         compose.onAllNodesWithContentDescription(string(R.string.indoor_app_workouts_builder_duplicate_block_cd))[1]
             .performScrollTo()
             .performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("7. ${string(R.string.indoor_app_workouts_builder_block_type_cooldown)}").assertExists()
+        compose.onNodeWithText("7. ${string(R.string.indoor_app_workouts_builder_block_type_interval)}").assertExists()
 
         // Delete the duplicated block (index 2) -> back to 6 blocks
         compose.onAllNodesWithContentDescription(string(R.string.indoor_app_workouts_builder_delete_block_cd))[2]
             .performScrollTo()
             .performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("7. ${string(R.string.indoor_app_workouts_builder_block_type_cooldown)}").assertDoesNotExist()
+        compose.onNodeWithText("7. ${string(R.string.indoor_app_workouts_builder_block_type_interval)}").assertDoesNotExist()
 
         // Move block 0 (Warmup) down so block 1 (Interval) becomes first
         compose.onAllNodesWithContentDescription(string(R.string.indoor_app_workouts_builder_move_down_cd))[0]
@@ -199,7 +199,7 @@ class PowerCurveAndWorkoutBuilderUiTest {
         compose.onNodeWithText(string(R.string.indoor_app_workouts_builder_save)).performClick()
         compose.waitForIdle()
 
-        val saved = assertNotNull(savedWorkout)
+        val saved = requireNotNull(savedWorkout)
         assertEquals("My Builder Tempo", saved.name)
         assertEquals(6, saved.blocks.size)
         assertEquals(CustomBlockType.INTERVAL, saved.blocks[0].type)
@@ -211,7 +211,7 @@ class PowerCurveAndWorkoutBuilderUiTest {
         // Start ERG
         compose.onNodeWithText(string(R.string.indoor_app_workouts_builder_start_erg)).performClick()
         compose.waitForIdle()
-        val started = assertNotNull(startedWorkout)
+        val started = requireNotNull(startedWorkout)
         assertEquals("My Builder Tempo", started.name)
         assertEquals(6, started.blocks.size)
     }
