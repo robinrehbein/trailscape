@@ -512,6 +512,8 @@ data class IndoorRideUi(
     val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
     /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
     val soundEnabled: Boolean = true,
+    /** Optionale Ziel-Trittfrequenz (U/min) des aktiven ERG-Abschnitts. */
+    val ergTargetCadenceRpm: Int? = null,
 )
 
 // ---------------------------------------------------------------------------

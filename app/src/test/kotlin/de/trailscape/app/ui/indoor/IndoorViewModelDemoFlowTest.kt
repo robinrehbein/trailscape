@@ -1093,4 +1093,77 @@ class IndoorViewModelDemoFlowTest {
             de.trailscape.app.indoor.godot.GodotWorldBridge.clear()
         }
     }
+
+    @Test
+    fun startErgWorkoutPairsThenAutoStartsAndUpdatesTargetCadence() {
+        val parts = RealOrFakeIndoorParts(FakeIndoorParts())
+        val vm = viewModel(parts)
+        val custom = de.trailscape.core.indoor.CustomWorkout(
+            id = "builder_erg_test",
+            name = "Cadence Builder",
+            blocks = listOf(
+                de.trailscape.core.indoor.CustomWorkoutBlock(
+                    id = "b1",
+                    type = de.trailscape.core.indoor.CustomBlockType.INTERVAL,
+                    ftpPercent = 95,
+                    durationS = 10,
+                    targetCadenceRpm = 94,
+                ),
+                de.trailscape.core.indoor.CustomWorkoutBlock(
+                    id = "b2",
+                    type = de.trailscape.core.indoor.CustomBlockType.RECOVERY,
+                    ftpPercent = 55,
+                    durationS = 15,
+                    targetCadenceRpm = null,
+                ),
+            ),
+        )
+
+        // Start ERG before pairing -> redirects through PAIR with PendingAfterPair.START_ERG.
+        vm.startErgWorkout(custom.toLibraryWorkout(), german = true)
+        assertEquals(IndoorStage.PAIR, vm.stage.value)
+
+        vm.setDemoTrainer(true)
+        vm.continueFromPair()
+        assertEquals(IndoorStage.RIDE, vm.stage.value)
+
+        vm.rideFor(2)
+        val step0Ride = assertNotNull(vm.ride.value)
+        assertEquals("Cadence Builder", step0Ride.ergTitle)
+        assertEquals(IndoorMode.ERG, assertNotNull(step0Ride.session).mode)
+        assertEquals(94, step0Ride.ergTargetCadenceRpm)
+
+        // Skip into second block without cadence target -> HUD clears cadence target.
+        vm.skipErgStep()
+        vm.rideFor(1)
+        val step1Ride = assertNotNull(vm.ride.value)
+        assertNull(step1Ride.ergTargetCadenceRpm)
+    }
+
+    @Test
+    fun startErgWorkoutStartsImmediatelyWhenAlreadyPaired() {
+        val parts = RealOrFakeIndoorParts(FakeIndoorParts())
+        val vm = viewModel(parts)
+        vm.pairWithDemo()
+        val custom = de.trailscape.core.indoor.CustomWorkout(
+            id = "builder_erg_direct",
+            name = "Direct Start Workout",
+            blocks = listOf(
+                de.trailscape.core.indoor.CustomWorkoutBlock(
+                    id = "b1",
+                    type = de.trailscape.core.indoor.CustomBlockType.WARMUP,
+                    ftpPercent = 60,
+                    durationS = 30,
+                    targetCadenceRpm = 88,
+                ),
+            ),
+        )
+
+        vm.startErgWorkout(custom.toLibraryWorkout(), german = false)
+        assertEquals(IndoorStage.RIDE, vm.stage.value)
+        vm.rideFor(1)
+        val ride = assertNotNull(vm.ride.value)
+        assertEquals("Direct Start Workout", ride.ergTitle)
+        assertEquals(88, ride.ergTargetCadenceRpm)
+    }
 }

@@ -777,9 +777,16 @@ internal fun HudGearPill(index: Int, count: Int, modifier: Modifier = Modifier) 
     }
 }
 
-/** ERG: Zielleistung, Abschnitt und Restzeit als kantige Anzeige zwischen den Tasten. */
+/** ERG: Zielleistung, Abschnitt, optionale Ziel-Kadenz und Restzeit als kantige Anzeige zwischen den Tasten. */
 @Composable
-internal fun HudErgPill(title: String?, targetW: Int, remainingS: Int, done: Boolean, modifier: Modifier = Modifier) {
+internal fun HudErgPill(
+    title: String?,
+    targetW: Int,
+    remainingS: Int,
+    done: Boolean,
+    modifier: Modifier = Modifier,
+    targetCadenceRpm: Int? = null,
+) {
     val cockpit = LocalCockpitColors.current
     Surface(
         color = cockpit.hudBar,
@@ -808,6 +815,14 @@ internal fun HudErgPill(title: String?, targetW: Int, remainingS: Int, done: Boo
                     stepSize = 1.sp,
                 ),
             )
+            if (!done && targetCadenceRpm != null) {
+                Text(
+                    text = stringResource(R.string.indoor_app_hud_erg_cadence_target, targetCadenceRpm),
+                    style = hudStyle(MaterialTheme.typography.labelMedium, cockpit.good),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = if (done) {
                     stringResource(R.string.indoor_app_hud_erg_done)
