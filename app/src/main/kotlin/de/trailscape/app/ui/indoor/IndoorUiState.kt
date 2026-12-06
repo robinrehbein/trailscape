@@ -81,8 +81,13 @@ data class IndoorPairUi(
     val permissionGranted: Boolean = true,
     /** Ob das aktive Rad aus der Garage auf Gewicht, CdA und Schotter-Crr wirkt (Vorgabe an). */
     val realisticBikePhysics: Boolean = true,
+    /** Gekoppelten BLE-Leistungsmesser als Trainerquelle nutzen (ohne steuerbaren Widerstand). */
+    val usePowerMeterAsTrainer: Boolean = false,
+    /** Name/Adresse des gekoppelten BLE-Leistungsmessers, `null` = keiner gekoppelt. */
+    val pairedPowerMeterName: String? = null,
 ) {
-    val canContinue: Boolean get() = demoTrainer || trainerName != null
+    val canContinue: Boolean
+        get() = demoTrainer || trainerName != null || (usePowerMeterAsTrainer && pairedPowerMeterName != null)
 }
 
 // ---------------------------------------------------------------------------
@@ -514,6 +519,8 @@ data class IndoorRideUi(
     val soundEnabled: Boolean = true,
     /** Optionale Ziel-Trittfrequenz (U/min) des aktiven ERG-Abschnitts. */
     val ergTargetCadenceRpm: Int? = null,
+    /** Fahrt laeuft ueber einen reinen BLE-Leistungsmesser (kein steuerbarer Widerstand). */
+    val isPowerMeterSource: Boolean = false,
 )
 
 // ---------------------------------------------------------------------------

@@ -512,4 +512,54 @@
         <item quantity="other">%1$s · %2$d regions/tiles</item>
     </plurals>
     <string name="map_offline_storage_local_hint">Stored locally on this device only – no cloud, no telemetry.</string>
+
+    <!-- Rerouting, Live Ghost & Live Segments (WP2) -->
+    <string name="map_nav_rerouting_status">Recalculating route…</string>
+    <string name="map_nav_rerouted_status">Route recalculated.</string>
+    <!-- %1$s = formatted delta -->
+    <string name="map_nav_ghost_ahead">vs. PR: %1$s ahead</string>
+    <string name="map_nav_ghost_behind">vs. PR: %1$s behind</string>
+    <string name="map_nav_ghost_even">vs. PR: even</string>
+    <!-- %1$s = segment name, %2$d = distance in m -->
+    <string name="map_nav_segment_approach">Segment “%1$s” in %2$d m</string>
+    <!-- %1$s = segment name, %2$s = time -->
+    <string name="map_nav_segment_active">Climb “%1$s” · %2$s</string>
+    <string name="map_nav_segment_finished">Segment “%1$s” finished · %2$s</string>
+    <!-- FIT Course Export -->
+    <string name="map_planning_share_fit_action">Export as FIT course (bike computer)</string>
+    <string name="map_route_share_format_title">Export route</string>
+    <string name="map_route_share_gpx_choice">Share GPX track</string>
+    <string name="map_route_share_fit_choice">FIT course (Garmin / Wahoo)</string>
+    <!-- Discovery, Surface, Climbs & Pro Planning (WP4) -->
+    <string name="map_elevation_surface_paved">Paved</string>
+    <string name="map_elevation_surface_unpaved">Unpaved / Gravel</string>
+    <string name="map_planning_climb_badge">%1$s · %2$s km · +%3$d m (%4$s%%)</string>
+    <string name="map_planning_climbs_summary">%1$d climbs · largest %2$s km (+%3$d m, %4$s%%)</string>
+    <string name="map_planning_move_up_cd">Move %1$s up</string>
+    <string name="map_planning_move_down_cd">Move %1$s down</string>
+    <string name="map_planning_reverse_action">Reverse route</string>
+    <string name="map_planning_offline_route_action">Download offline map along route</string>
+    <string name="map_round_trip_ascent_title">Elevation profile</string>
+    <string name="map_round_trip_ascent_flat">Flat</string>
+    <string name="map_round_trip_ascent_moderate">Rolling</string>
+    <string name="map_round_trip_ascent_hilly">Hilly</string>
+    <string name="map_round_trip_direction_title">Compass direction</string>
+    <string name="map_round_trip_direction_auto">Any</string>
+    <string name="map_round_trip_direction_n">N</string>
+    <string name="map_round_trip_direction_e">E</string>
+    <string name="map_round_trip_direction_s">S</string>
+    <string name="map_round_trip_direction_w">W</string>
+    <!-- Live Outdoor Workout Guide (WP5) -->
+    <string name="map_outdoor_workout_armed">Workout ready: %1$s</string>
+    <string name="map_outdoor_workout_start_recording">Start ride</string>
+    <string name="map_outdoor_workout_dismiss_cd">Dismiss workout</string>
+    <string name="map_outdoor_workout_step_label">Step %1$d/%2$d · Target %3$d W</string>
+    <string name="map_outdoor_workout_range">Zone %1$d–%2$d W</string>
+    <string name="map_outdoor_workout_next">Next: %1$d W</string>
+    <string name="map_outdoor_workout_skip_action">Skip</string>
+    <string name="map_outdoor_workout_stop_action">End</string>
+    <string name="map_outdoor_workout_done">Workout complete</string>
+    <string name="map_outdoor_workout_tts_step">Interval %1$d: %2$d watts</string>
+    <string name="map_outdoor_workout_tts_next10">In ten seconds %1$d watts</string>
+    <string name="map_outdoor_workout_tts_done">Workout complete.</string>
 </resources>

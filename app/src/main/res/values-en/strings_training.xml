@@ -303,4 +303,8 @@
     <string name="training_custom_workouts_create_action">Create workout</string>
     <string name="training_custom_workouts_library_action">Library</string>
     <string name="training_custom_workouts_meta">%1$s · TSS %2$d · %3$d blocks</string>
+    <!-- Move plan day & outdoor workout (WP5) -->
+    <string name="training_plan_move_day_cd">Move “%1$s” to another day</string>
+    <string name="training_plan_move_day_title">Move session to which day?</string>
+    <string name="training_workouts_start_outdoor">Ride outdoors</string>
 </resources>

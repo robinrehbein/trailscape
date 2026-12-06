@@ -39,8 +39,10 @@ import de.trailscape.app.indoor.godot.GodotWorldRenderer
 import de.trailscape.app.indoor.sound.*
 import de.trailscape.app.indoor.world.WorldLibrary
 import de.trailscape.app.indoor.worldRouteOf
+import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.sensors.indoor.IndoorDeviceRef
 import de.trailscape.app.sensors.indoor.IndoorDevices
+import de.trailscape.core.BleSensorTyp
 import de.trailscape.core.KeyValueStore
 import de.trailscape.core.Ride
 import de.trailscape.core.RouteTarget
@@ -215,6 +217,7 @@ class IndoorViewModel(
     protocolStore: IndoorProtocolStore? = null,
     roomDeps: IndoorRoomDeps? = null,
     private val appContext: Context? = null,
+    private val powerMeterName: () -> String? = { null },
 ) : ViewModel() {
 
     private val scope: CoroutineScope = scope ?: viewModelScope
@@ -342,6 +345,8 @@ class IndoorViewModel(
             trailOverlays = IndoorTrailController.readOverlays(store),
             graphics = readGraphics(),
             realisticBikePhysics = readRealisticBikePhysics(),
+            usePowerMeterAsTrainer = readUsePowerMeterFlag(),
+            pairedPowerMeterName = powerMeterName(),
         ),
     )
     val pair: StateFlow<IndoorPairUi> = _pair.asStateFlow()
@@ -628,6 +633,8 @@ class IndoorViewModel(
         val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
         /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
         val soundEnabled: Boolean = true,
+        /** Fahrt laeuft ueber einen reinen BLE-Leistungsmesser. */
+        val isPowerMeterSource: Boolean = false,
     )
 
     init {
@@ -708,6 +715,12 @@ class IndoorViewModel(
     fun setDemoTrainer(enabled: Boolean) {
         runCatching { store.setString(KEY_DEMO_TRAINER, enabled.toString()) }
         _pair.update { it.copy(demoTrainer = enabled) }
+    }
+
+    /** Schalter „Leistungsmesser als Trainer nutzen“ — gemerkt in den Einstellungen. */
+    fun setUsePowerMeterAsTrainer(enabled: Boolean) {
+        runCatching { store.setString(KEY_USE_POWER_METER_AS_TRAINER, enabled.toString()) }
+        _pair.update { it.copy(usePowerMeterAsTrainer = enabled, pairedPowerMeterName = powerMeterName()) }
     }
 
     /**
@@ -978,6 +991,8 @@ class IndoorViewModel(
 
     private fun readDemoFlag(): Boolean = runCatching { store.getString(KEY_DEMO_TRAINER) == "true" }.getOrDefault(false)
 
+    private fun readUsePowerMeterFlag(): Boolean = runCatching { store.getString(KEY_USE_POWER_METER_AS_TRAINER) == "true" }.getOrDefault(false)
+
     private fun readChainringTeeth(): Int =
         runCatching { store.getString(KEY_CHAINRING_TEETH)?.trim()?.toIntOrNull() }.getOrNull()
             ?.coerceIn(CHAINRING_MIN_TEETH, CHAINRING_MAX_TEETH)
@@ -1017,10 +1032,12 @@ class IndoorViewModel(
     private fun publishPair() {
         val trainer = remembered[IndoorDeviceRole.TRAINER]
         val shifter = remembered[IndoorDeviceRole.SHIFTER]
+        val pm = powerMeterName()
         _pair.update {
             it.copy(
                 trainerName = trainer?.let { d -> d.name ?: d.address },
                 shifterName = shifter?.let { d -> d.name ?: d.address },
+                pairedPowerMeterName = pm,
             )
         }
     }
@@ -1064,6 +1081,8 @@ class IndoorViewModel(
                 trailOverlays = IndoorTrailController.readOverlays(store),
                 graphics = readGraphics(),
                 realisticBikePhysics = readRealisticBikePhysics(),
+                usePowerMeterAsTrainer = readUsePowerMeterFlag(),
+                pairedPowerMeterName = powerMeterName(),
             )
         }
         feelController.reload()
@@ -2140,9 +2159,18 @@ class IndoorViewModel(
         lastKnownLevel = _riderProgression.value.level
         lastChimeSector = 0
         atmosphereManualOverride = false
+        val pmName = _pair.value.pairedPowerMeterName
+        val usingPowerMeter = !demo &&
+            remembered[IndoorDeviceRole.TRAINER] == null &&
+            _pair.value.usePowerMeterAsTrainer &&
+            pmName != null
         rideStatic = RideStatic(
             routeName = routeName,
-            trainerName = if (demo) texts.demoTrainerName() else (_pair.value.trainerName ?: ""),
+            trainerName = when {
+                demo -> texts.demoTrainerName()
+                usingPowerMeter -> pmName
+                else -> _pair.value.trainerName ?: ""
+            },
             profile = runCatching { indoorProfileOf(route) }.getOrNull(),
             camera = CameraMode.CHASE,
             demoPowerW = if (demo) DEMO_DEFAULT_POWER_W else null,
@@ -2161,6 +2189,7 @@ class IndoorViewModel(
             routeIsLoop = route.isLoop,
             minimapPoints = minimapPointsOf(route),
             soundEnabled = soundEngine?.isEnabled() ?: true,
+            isPowerMeterSource = usingPowerMeter,
         )
         _stage.value = IndoorStage.RIDE
 
@@ -2168,10 +2197,13 @@ class IndoorViewModel(
         // schliesst der Start selbst wieder (ein uebernommenes schliesst
         // dessen `stop()`, bzw. die Laufzeit am Ende der Fahrt).
         var trainerLink: BleLink? = null
-        val trainerResult: Result<IndoorTrainer> = if (demo) {
-            indoorCatching(IndoorPart.CORE) { parts.createDemoTrainer() }
-        } else {
-            indoorCatching(IndoorPart.BLE) { parts.openLink(IndoorDeviceRole.TRAINER) }.mapCatching { link ->
+        val trainerResult: Result<IndoorTrainer> = when {
+            demo -> indoorCatching(IndoorPart.CORE) { parts.createDemoTrainer() }
+            usingPowerMeter -> indoorCatching(IndoorPart.CORE) {
+                parts.createPowerMeterTrainer(pmName)
+                    ?: throw IllegalStateException("kein Leistungsmesser")
+            }
+            else -> indoorCatching(IndoorPart.BLE) { parts.openLink(IndoorDeviceRole.TRAINER) }.mapCatching { link ->
                 link ?: throw IllegalStateException("kein Trainer gemerkt")
             }.mapCatching { link ->
                 trainerLink = link
@@ -2353,6 +2385,7 @@ class IndoorViewModel(
             startProblem = problem,
             atmosphere = st.atmosphere,
             soundEnabled = st.soundEnabled,
+            isPowerMeterSource = st.isPowerMeterSource,
         )
     }
 
@@ -2362,7 +2395,7 @@ class IndoorViewModel(
             if (rideStartRouteM == null && s.phase != IndoorPhase.READY && !(s.phase == IndoorPhase.PAUSED && s.elapsedS == 0)) {
                 // Beim ersten Tritt: Stelle minus das schon Gefahrene (hier fast 0).
                 var d = s.routeDistM - s.totals.distanceM
-                if (d < 0 && st.routeIsLoop) d += st.routeLengthM
+                if (d < -1.0 && st.routeIsLoop) d += st.routeLengthM
                 rideStartRouteM = d.coerceAtLeast(0.0)
             }
         }
@@ -2567,6 +2600,7 @@ class IndoorViewModel(
             ergStar = ergStarState,
             atmosphere = st.atmosphere,
             soundEnabled = st.soundEnabled,
+            isPowerMeterSource = st.isPowerMeterSource,
             ergTargetCadenceRpm = run {
                 val activeErg = sess?.erg
                 if (st.mode == IndoorMode.ERG && activeErg != null && !activeErg.done) {
@@ -3223,6 +3257,9 @@ class IndoorViewModel(
         /** Schluessel des Demo-Schalters im [KeyValueStore]. */
         const val KEY_DEMO_TRAINER = "trailscape.indoor.demo_trainer"
 
+        /** Schluessel „Leistungsmesser als Trainer nutzen“ im [KeyValueStore]. */
+        const val KEY_USE_POWER_METER_AS_TRAINER = "trailscape.indoor.use_power_meter"
+
         /** Schluessel des Kettenblatts am Trainer (Zaehne) im [KeyValueStore]. */
         const val KEY_CHAINRING_TEETH = "trailscape.indoor.chainring_teeth"
 
@@ -3338,6 +3375,11 @@ class IndoorViewModel(
                         syncConfig = { de.trailscape.core.getSyncConfig(AppServices.keyValueStore) },
                     ),
                     appContext = app,
+                    powerMeterName = {
+                        BleSensors.gemerkte(app)
+                            .firstOrNull { it.typ == BleSensorTyp.LEISTUNG }
+                            ?.let { it.name ?: it.adresse }
+                    },
                 ) as T
             }
         }

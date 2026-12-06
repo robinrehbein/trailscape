@@ -34,9 +34,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -81,8 +83,13 @@ import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.WindowLayoutClass
 import de.trailscape.app.ui.theme.tabular
 import de.trailscape.app.ui.theme.windowLayoutClassFor
+import de.trailscape.core.LiveClimbSegmentState
+import de.trailscape.core.LiveSegmentPhase
 import de.trailscape.core.LiveSensorAnzeige
+import de.trailscape.core.OutdoorGhostDelta
+import de.trailscape.core.OutdoorWorkoutSnapshot
 import de.trailscape.core.TurnRichtung
+import de.trailscape.core.WorkoutPowerZoneStatus
 import de.trailscape.core.ZielZeile
 import de.trailscape.core.formatDuration
 import de.trailscape.core.turnAnsageText
@@ -227,6 +234,10 @@ internal fun RideModeScreen(
     mapContent: (@Composable (Modifier) -> Unit)? = null,
     pointCount: Int = 1,
     gpsSilentMinutes: Int? = null,
+    liveSegment: LiveClimbSegmentState? = null,
+    outdoorWorkout: OutdoorWorkoutSnapshot? = null,
+    onSkipWorkoutStep: (() -> Unit)? = null,
+    onStopWorkout: (() -> Unit)? = null,
 ) {
     val currentLayoutClass = LocalWindowLayoutClass.current
     val configWidthDp = LocalConfiguration.current.screenWidthDp
@@ -268,6 +279,10 @@ internal fun RideModeScreen(
                         mapContent = mapContent,
                         pointCount = pointCount,
                         gpsSilentMinutes = gpsSilentMinutes,
+                        liveSegment = liveSegment,
+                        outdoorWorkout = outdoorWorkout,
+                        onSkipWorkoutStep = onSkipWorkoutStep,
+                        onStopWorkout = onStopWorkout,
                     )
                 }
             } else {
@@ -290,6 +305,10 @@ internal fun RideModeScreen(
                     mapContent = mapContent,
                     pointCount = pointCount,
                     gpsSilentMinutes = gpsSilentMinutes,
+                    liveSegment = liveSegment,
+                    outdoorWorkout = outdoorWorkout,
+                    onSkipWorkoutStep = onSkipWorkoutStep,
+                    onStopWorkout = onStopWorkout,
                 )
             }
         }
@@ -314,6 +333,10 @@ private fun RideModeContent(
     mapContent: (@Composable (Modifier) -> Unit)?,
     pointCount: Int = 1,
     gpsSilentMinutes: Int? = null,
+    liveSegment: LiveClimbSegmentState? = null,
+    outdoorWorkout: OutdoorWorkoutSnapshot? = null,
+    onSkipWorkoutStep: (() -> Unit)? = null,
+    onStopWorkout: (() -> Unit)? = null,
 ) {
     val cockpit = LocalCockpitColors.current
     Surface(
@@ -338,6 +361,7 @@ private fun RideModeContent(
                 mapContent = mapContent,
                 pointCount = pointCount,
                 gpsSilentMinutes = gpsSilentMinutes,
+                liveSegment = liveSegment,
             )
 
             WindowLayoutClass.Medium -> Box(
@@ -366,6 +390,7 @@ private fun RideModeContent(
                         .fillMaxSize(),
                     pointCount = pointCount,
                     gpsSilentMinutes = gpsSilentMinutes,
+                    liveSegment = liveSegment,
                 )
             }
 
@@ -389,6 +414,7 @@ private fun RideModeContent(
                     .padding(ScreenPadding),
                 pointCount = pointCount,
                 gpsSilentMinutes = gpsSilentMinutes,
+                liveSegment = liveSegment,
             )
         }
     }
@@ -412,6 +438,10 @@ private fun RideModeSingleColumnContent(
     modifier: Modifier = Modifier,
     pointCount: Int = 1,
     gpsSilentMinutes: Int? = null,
+    liveSegment: LiveClimbSegmentState? = null,
+    outdoorWorkout: OutdoorWorkoutSnapshot? = null,
+    onSkipWorkoutStep: (() -> Unit)? = null,
+    onStopWorkout: (() -> Unit)? = null,
 ) {
     val shortHeight = LocalConfiguration.current.screenHeightDp < 480
     val dense = (compact && LocalDensity.current.fontScale > 1.15f) || shortHeight
@@ -434,6 +464,22 @@ private fun RideModeSingleColumnContent(
         if (navigation != null) {
             Spacer(Modifier.height(gap))
             NavigationPanel(navigation = navigation, compact = compact, dense = dense)
+        }
+        val activeSeg = navigation?.liveSegment ?: liveSegment
+        if (navigation?.liveGhostDelta != null || activeSeg != null) {
+            Spacer(Modifier.height(gap))
+            CockpitGhostAndSegmentStrip(
+                liveGhostDelta = navigation?.liveGhostDelta,
+                liveSegment = activeSeg,
+            )
+        }
+        if (outdoorWorkout != null) {
+            Spacer(Modifier.height(gap))
+            CockpitOutdoorWorkoutCard(
+                snapshot = outdoorWorkout,
+                onSkip = onSkipWorkoutStep,
+                onStop = onStopWorkout,
+            )
         }
 
         Spacer(Modifier.height(gap))
@@ -491,6 +537,10 @@ private fun RideModeExpandedContent(
     mapContent: (@Composable (Modifier) -> Unit)?,
     pointCount: Int = 1,
     gpsSilentMinutes: Int? = null,
+    liveSegment: LiveClimbSegmentState? = null,
+    outdoorWorkout: OutdoorWorkoutSnapshot? = null,
+    onSkipWorkoutStep: (() -> Unit)? = null,
+    onStopWorkout: (() -> Unit)? = null,
 ) {
     val cockpit = LocalCockpitColors.current
     Box(
@@ -516,6 +566,23 @@ private fun RideModeExpandedContent(
                         gpsSilentMinutes = gpsSilentMinutes,
                         onShowMap = onShowMap,
                     )
+
+                    val activeSeg = navigation?.liveSegment ?: liveSegment
+                    if (navigation?.liveGhostDelta != null || activeSeg != null) {
+                        Spacer(Modifier.height(8.dp))
+                        CockpitGhostAndSegmentStrip(
+                            liveGhostDelta = navigation?.liveGhostDelta,
+                            liveSegment = activeSeg,
+                        )
+                    }
+                    if (outdoorWorkout != null) {
+                        Spacer(Modifier.height(8.dp))
+                        CockpitOutdoorWorkoutCard(
+                            snapshot = outdoorWorkout,
+                            onSkip = onSkipWorkoutStep,
+                            onStop = onStopWorkout,
+                        )
+                    }
 
                     Spacer(Modifier.height(TabletCardGap))
 
@@ -763,7 +830,175 @@ internal data class RideModeNavigation(
     val naechsteKurve: TurnRichtung? = null,
     /** Distanz bis zur naechsten Kurve entlang der Route in Metern. */
     val naechsteKurveM: Double? = null,
+    val rerouting: Boolean = false,
+    val liveGhostDelta: OutdoorGhostDelta? = null,
+    val liveSegment: LiveClimbSegmentState? = null,
 )
+
+@Composable
+private fun CockpitGhostAndSegmentStrip(
+    liveGhostDelta: OutdoorGhostDelta?,
+    liveSegment: LiveClimbSegmentState?,
+) {
+    val cockpit = LocalCockpitColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = cockpit.panel,
+        border = BorderStroke(1.dp, cockpit.border),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            liveGhostDelta?.let { ghost ->
+                val (text, color) = when {
+                    ghost.deltaS < 0 -> stringResource(R.string.map_nav_ghost_ahead, formatLiveDeltaText(ghost.deltaS)) to cockpit.good
+                    ghost.deltaS > 0 -> stringResource(R.string.map_nav_ghost_behind, formatLiveDeltaText(ghost.deltaS)) to cockpit.caution
+                    else -> stringResource(R.string.map_nav_ghost_even) to cockpit.inkMuted
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            liveSegment?.let { seg ->
+                val segLine = when (seg.phase) {
+                    LiveSegmentPhase.APPROACHING -> stringResource(
+                        R.string.map_nav_segment_approach,
+                        seg.name,
+                        (seg.distanceToStartM ?: 0.0).roundToInt(),
+                    )
+                    LiveSegmentPhase.ACTIVE -> stringResource(
+                        R.string.map_nav_segment_active,
+                        seg.name,
+                        formatDuration(seg.elapsedS),
+                    )
+                    LiveSegmentPhase.FINISHED -> stringResource(
+                        R.string.map_nav_segment_finished,
+                        seg.name,
+                        formatDuration(seg.elapsedS),
+                    )
+                }
+                val segDelta = seg.deltaS
+                val segColor = when {
+                    segDelta != null && segDelta < 0 -> cockpit.good
+                    segDelta != null && segDelta > 0 -> cockpit.caution
+                    else -> cockpit.ink
+                }
+                Text(
+                    text = segLine,
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = segColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CockpitOutdoorWorkoutCard(
+    snapshot: OutdoorWorkoutSnapshot,
+    onSkip: (() -> Unit)?,
+    onStop: (() -> Unit)?,
+) {
+    val cockpit = LocalCockpitColors.current
+    val zoneColor = when (snapshot.zoneStatus) {
+        WorkoutPowerZoneStatus.IN_ZONE -> cockpit.good
+        WorkoutPowerZoneStatus.BELOW -> cockpit.caution
+        WorkoutPowerZoneStatus.ABOVE -> cockpit.danger
+        WorkoutPowerZoneStatus.NO_POWER -> cockpit.ink
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = cockpit.panel,
+        border = BorderStroke(1.5.dp, zoneColor),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (snapshot.done) {
+                        stringResource(R.string.map_outdoor_workout_done)
+                    } else {
+                        stringResource(
+                            R.string.map_outdoor_workout_step_label,
+                            snapshot.stepIndex + 1,
+                            snapshot.stepCount,
+                            snapshot.targetW,
+                        )
+                    },
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = zoneColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!snapshot.done) {
+                    Text(
+                        text = formatDuration(snapshot.remainingStepS),
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        fontWeight = FontWeight.Bold,
+                        color = cockpit.ink,
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { snapshot.progressFraction },
+                color = zoneColor,
+                trackColor = cockpit.border,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val info = if (snapshot.done) {
+                    snapshot.workoutTitle
+                } else {
+                    val range = stringResource(R.string.map_outdoor_workout_range, snapshot.targetMinW, snapshot.targetMaxW)
+                    snapshot.nextTargetW?.let { next ->
+                        "$range · ${stringResource(R.string.map_outdoor_workout_next, next)}"
+                    } ?: range
+                }
+                Text(
+                    text = info,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = cockpit.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!snapshot.done && onSkip != null) {
+                    TextButton(onClick = onSkip) {
+                        Text(stringResource(R.string.map_outdoor_workout_skip_action))
+                    }
+                }
+                if (onStop != null) {
+                    TextButton(onClick = onStop) {
+                        Text(stringResource(R.string.map_outdoor_workout_stop_action))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Kopfzeile: links der Zustand der Aufzeichnung (inkl. GPS-Warte-/Ausfallhinweis),
@@ -1323,6 +1558,13 @@ private fun OffRouteWarning(navigation: RideModeNavigation, compact: Boolean = f
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
+            if (navigation.rerouting) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.map_nav_rerouting_status),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             RemainingLine(navigation)
         }

@@ -512,4 +512,54 @@
         <item quantity="other">%1$s · %2$d Regionen/Kacheln</item>
     </plurals>
     <string name="map_offline_storage_local_hint">Nur lokal auf diesem Gerät gespeichert – keine Cloud, keine Telemetrie.</string>
+
+    <!-- Rerouting, Live-Ghost & Live-Segmente (WP2) -->
+    <string name="map_nav_rerouting_status">Route wird neu berechnet …</string>
+    <string name="map_nav_rerouted_status">Route neu berechnet.</string>
+    <!-- %1$s = formatierte Zeitdifferenz (z. B. 14 s) -->
+    <string name="map_nav_ghost_ahead">vs. Bestzeit: %1$s schneller</string>
+    <string name="map_nav_ghost_behind">vs. Bestzeit: %1$s langsamer</string>
+    <string name="map_nav_ghost_even">vs. Bestzeit: gleichauf</string>
+    <!-- %1$s = Segmentname, %2$d = Distanz in m -->
+    <string name="map_nav_segment_approach">Segment „%1$s“ in %2$d m</string>
+    <!-- %1$s = Segmentname, %2$s = Zeit -->
+    <string name="map_nav_segment_active">Anstieg „%1$s“ · %2$s</string>
+    <string name="map_nav_segment_finished">Segment „%1$s“ beendet · %2$s</string>
+    <!-- FIT-Kurs-Export -->
+    <string name="map_planning_share_fit_action">Als FIT-Strecke (Radcomputer)</string>
+    <string name="map_route_share_format_title">Route exportieren</string>
+    <string name="map_route_share_gpx_choice">GPX-Track teilen</string>
+    <string name="map_route_share_fit_choice">FIT-Strecke (Garmin / Wahoo)</string>
+    <!-- Entdecken, Belag, Anstiege & Profi-Planung (WP4) -->
+    <string name="map_elevation_surface_paved">Befestigt</string>
+    <string name="map_elevation_surface_unpaved">Schotter / Natur</string>
+    <string name="map_planning_climb_badge">%1$s · %2$s km · +%3$d m (%4$s %%)</string>
+    <string name="map_planning_climbs_summary">%1$d Anstiege · größter %2$s km (+%3$d m, %4$s %%)</string>
+    <string name="map_planning_move_up_cd">%1$s nach oben verschieben</string>
+    <string name="map_planning_move_down_cd">%1$s nach unten verschieben</string>
+    <string name="map_planning_reverse_action">Route umkehren</string>
+    <string name="map_planning_offline_route_action">Offline-Karte entlang Route laden</string>
+    <string name="map_round_trip_ascent_title">Höhenprofil</string>
+    <string name="map_round_trip_ascent_flat">Flach</string>
+    <string name="map_round_trip_ascent_moderate">Wellig</string>
+    <string name="map_round_trip_ascent_hilly">Bergig</string>
+    <string name="map_round_trip_direction_title">Himmelsrichtung</string>
+    <string name="map_round_trip_direction_auto">Egal</string>
+    <string name="map_round_trip_direction_n">N</string>
+    <string name="map_round_trip_direction_e">O</string>
+    <string name="map_round_trip_direction_s">S</string>
+    <string name="map_round_trip_direction_w">W</string>
+    <!-- Live Outdoor Workout Guide (WP5) -->
+    <string name="map_outdoor_workout_armed">Workout bereit: %1$s</string>
+    <string name="map_outdoor_workout_start_recording">Starten</string>
+    <string name="map_outdoor_workout_dismiss_cd">Workout-Vorbereitung ausblenden</string>
+    <string name="map_outdoor_workout_step_label">Abschnitt %1$d/%2$d · Ziel %3$d W</string>
+    <string name="map_outdoor_workout_range">Bereich %1$d–%2$d W</string>
+    <string name="map_outdoor_workout_next">Danach: %1$d W</string>
+    <string name="map_outdoor_workout_skip_action">Weiter</string>
+    <string name="map_outdoor_workout_stop_action">Beenden</string>
+    <string name="map_outdoor_workout_done">Workout abgeschlossen</string>
+    <string name="map_outdoor_workout_tts_step">Abschnitt %1$d: %2$d Watt</string>
+    <string name="map_outdoor_workout_tts_next10">In zehn Sekunden %1$d Watt</string>
+    <string name="map_outdoor_workout_tts_done">Workout abgeschlossen.</string>
 </resources>

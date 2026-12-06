@@ -6,6 +6,7 @@ import de.trailscape.app.data.AppServices
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.routing.missingSegmentsFor
 import de.trailscape.app.routing.planRouteOfflineFirst
+import de.trailscape.core.CompassDirection
 import de.trailscape.core.ExplorerTile
 import de.trailscape.core.RiddenWaysIndex
 import de.trailscape.core.RouteCandidate
@@ -133,6 +134,7 @@ object RouteGenerationController {
     private var lastExploredTiles: suspend () -> Set<ExplorerTile> = NO_EXPLORED_TILES
     private var lastPreferNewWays: Boolean = false
     private var lastRiddenWays: suspend (isCancelled: () -> Boolean) -> RiddenWaysIndex? = NO_RIDDEN_WAYS
+    private var lastPreferredDirection: CompassDirection = CompassDirection.AUTO
 
     private val _windEnabled = MutableStateFlow(false)
 
@@ -320,6 +322,7 @@ object RouteGenerationController {
         lastContext = null
         lastProfile = RouteProfile.SCHOTTER
         lastOfferMissingSegments = {}
+        lastPreferredDirection = CompassDirection.AUTO
     }
 
     /**
@@ -356,6 +359,7 @@ object RouteGenerationController {
         exploredTiles: suspend () -> Set<ExplorerTile> = { emptySet() },
         preferNewWays: Boolean = false,
         riddenWays: suspend (isCancelled: () -> Boolean) -> RiddenWaysIndex? = NO_RIDDEN_WAYS,
+        preferredDirection: CompassDirection = CompassDirection.AUTO,
     ) {
         val current: RouteGenerationState
         val target: RouteTarget
@@ -377,6 +381,7 @@ object RouteGenerationController {
             lastExploredTiles = exploredTiles
             lastPreferNewWays = preferNewWays
             lastRiddenWays = riddenWays
+            lastPreferredDirection = preferredDirection
             myRunId = runCounter.incrementAndGet()
             activeRunId.set(myRunId)
             run = RunHandle(id = myRunId)
@@ -471,6 +476,7 @@ object RouteGenerationController {
                     preferNewWays = ways != null && !ways.isEmpty,
                     wind = wind,
                     texts = AppServices.coreTexts(),
+                    preferredDirection = preferredDirection,
                 )
                 val committed = synchronized(runLock) {
                     if (isStale()) {
@@ -646,6 +652,7 @@ object RouteGenerationController {
             exploredTiles = lastExploredTiles,
             preferNewWays = lastPreferNewWays,
             riddenWays = lastRiddenWays,
+            preferredDirection = lastPreferredDirection,
         )
     }
 

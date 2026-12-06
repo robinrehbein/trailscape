@@ -234,6 +234,15 @@ const val noveltyScoreWeight: Double = 12.0
  */
 const val newWayScoreWeight: Double = 12.0
 
+/** Gewuenschte Himmelsrichtung einer generierten Runde. */
+enum class CompassDirection(val centerBearingDeg: Double?) {
+    AUTO(null),
+    NORTH(0.0),
+    EAST(90.0),
+    SOUTH(180.0),
+    WEST(270.0),
+}
+
 /** Fehlermeldung, wenn kein einziger Kandidat zustande kommt. */
 fun errorNoRouteFound(texts: CoreTexts): String = texts.routing.noRouteFound()
 
@@ -579,6 +588,7 @@ suspend fun generateRoutes(
     wind: WindConditions? = null,
     texts: CoreTexts,
     followUpSearch: Boolean = true,
+    preferredDirection: CompassDirection = CompassDirection.AUTO,
 ): List<RouteCandidate> {
     val hints = mutableListOf<String>()
     val rawKm = if (target.distanceKm.isFinite()) target.distanceKm else 0.0
@@ -616,7 +626,11 @@ suspend fun generateRoutes(
         // Umlaufsinn wechselt mit der Seed-Paritaet (Math.floorMod: auch fuer negative Seeds).
         val clockwise = Math.floorMod(roundSeed, 2) == 0
 
-        val baseBearing = ((i * 360.0 / total) + seedOffset).mod(360.0)
+        val baseBearing = preferredDirection.centerBearingDeg?.let { center ->
+            val spread = if (total == 1) 0.0 else ((i.toDouble() / (total - 1)) - 0.5) * 90.0
+            val jitter = ((roundSeed * GOLDEN_ANGLE_DEG) % 30.0) - 15.0
+            (center + spread + jitter).mod(360.0)
+        } ?: ((i * 360.0 / total) + seedOffset).mod(360.0)
         // 3 oder 4 Via-Punkte, deterministisch wechselnd — aendert die Rundenform.
         val viaCount = 3 + Math.floorMod(roundSeed + i, 2)
 

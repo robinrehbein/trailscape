@@ -18,8 +18,8 @@ import de.trailscape.app.data.trailscapePrefs
  */
 internal const val PREF_SHARE_HIDE_ENDS = "trailscape.share.hideEnds"
 
-/** Ob das Tour-Bild Start und Ziel ausblendet (Default AN). */
-internal fun shareHideEnds(context: Context): Boolean =
+/** Ob das Tour-Bild (und der Strava-Upload) Start und Ziel ausblendet (Default AN). */
+fun shareHideEnds(context: Context): Boolean =
     trailscapePrefs(context).getBoolean(PREF_SHARE_HIDE_ENDS, true)
 
 /** Schreibt den Schalter „Start und Ziel ausblenden". */

@@ -36,6 +36,8 @@ import de.trailscape.app.R
 import de.trailscape.app.ui.components.PillSegments
 import de.trailscape.app.ui.components.TrailscapePrimaryButton
 import de.trailscape.app.ui.theme.CardPadding
+import de.trailscape.core.AscentPreference
+import de.trailscape.core.CompassDirection
 import de.trailscape.core.RouteProfile
 import kotlin.math.roundToInt
 
@@ -88,6 +90,10 @@ internal fun RoundTripSetupSheet(
     bottomInset: Dp,
     modifier: Modifier = Modifier,
     inSidePanel: Boolean = false,
+    ascentPreference: AscentPreference = AscentPreference.MODERAT,
+    onAscentPreferenceChange: (AscentPreference) -> Unit = {},
+    compassDirection: CompassDirection = CompassDirection.AUTO,
+    onCompassDirectionChange: (CompassDirection) -> Unit = {},
 ) {
     StaticSheet(
         modifier = modifier,
@@ -155,6 +161,44 @@ internal fun RoundTripSetupSheet(
             )
 
             DiscoveryChoice(mode = discoveryMode, onModeChange = onDiscoveryModeChange)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.map_round_trip_ascent_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                val ascents = AscentPreference.entries
+                PillSegments(
+                    options = listOf(
+                        stringResource(R.string.map_round_trip_ascent_flat),
+                        stringResource(R.string.map_round_trip_ascent_moderate),
+                        stringResource(R.string.map_round_trip_ascent_hilly),
+                    ),
+                    selectedIndex = ascents.indexOf(ascentPreference).coerceAtLeast(0),
+                    onSelect = { onAscentPreferenceChange(ascents[it]) },
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.map_round_trip_direction_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                val dirs = CompassDirection.entries
+                PillSegments(
+                    options = listOf(
+                        stringResource(R.string.map_round_trip_direction_auto),
+                        stringResource(R.string.map_round_trip_direction_n),
+                        stringResource(R.string.map_round_trip_direction_e),
+                        stringResource(R.string.map_round_trip_direction_s),
+                        stringResource(R.string.map_round_trip_direction_w),
+                    ),
+                    selectedIndex = dirs.indexOf(compassDirection).coerceAtLeast(0),
+                    onSelect = { onCompassDirectionChange(dirs[it]) },
+                )
+            }
 
             SetupSwitchRow(
                 title = stringResource(R.string.map_round_trip_wind_title),

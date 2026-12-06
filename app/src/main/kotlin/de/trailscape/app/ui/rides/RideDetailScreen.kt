@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PedalBike
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -232,6 +234,8 @@ internal fun RideDetailScreen(
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
     val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
+    val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
+    val isPinned = ride.id in favoriteIds
     val load = insights.rideLoads[ride.id]
 
     // Segment-Bestleistungen dieser Tour. Der Aufruf stoesst zugleich den
@@ -448,8 +452,17 @@ internal fun RideDetailScreen(
                                 onDismiss = { menuOpen = false },
                                 planned = ride.planned,
                                 canFlip = canFlip,
+                                isPinned = isPinned,
                                 onShowOnMap = onShowOnMap,
                                 onRename = onRename,
+                                onTogglePin = {
+                                    val nowPinned = appViewModel.toggleFavoriteRoute(ride.id)
+                                    appViewModel.showMessage(
+                                        UiText.Res(
+                                            if (nowPinned) R.string.rides_familiar_pinned_status else R.string.rides_familiar_unpinned_status,
+                                        ),
+                                    )
+                                },
                                 onFlip = { confirmFlip = true },
                                 onDelete = onDelete,
                             )
@@ -643,8 +656,10 @@ private fun RideDetailMenu(
     onDismiss: () -> Unit,
     planned: Boolean,
     canFlip: Boolean,
+    isPinned: Boolean,
     onShowOnMap: () -> Unit,
     onRename: () -> Unit,
+    onTogglePin: () -> Unit,
     onFlip: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -663,6 +678,25 @@ private fun RideDetailMenu(
             onClick = {
                 onDismiss()
                 onRename()
+            },
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (isPinned) R.string.rides_familiar_unpin_action else R.string.rides_familiar_pin_action,
+                    ),
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismiss()
+                onTogglePin()
             },
         )
         if (canFlip) {

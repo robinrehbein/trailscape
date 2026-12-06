@@ -91,6 +91,8 @@ class TrainingScreenshotTest {
         // Reihenfolge der Klassen. Deshalb hier ausdruecklich ohne Profil.
         AppServices.keyValueStore.remove(PROFILE_STORAGE_KEY)
         AppServices.keyValueStore.remove(PROFILE_CONFIRMED_STORAGE_KEY)
+        AppServices.rideStorage.listSummaries().summaries.forEach { AppServices.rideStorage.deleteRide(it.id) }
+        savePlan(AppServices.trainingPlanStore, null)
     }
 
     /** Der ganze Tab auf einem hohen Bildschirm: Ziel, Woche, Form, Koerperwerte, Profil-Hinweis. */
@@ -417,11 +419,12 @@ private fun sampleIndoorPowerRide(): Ride {
 
 /** Sechs gefahrene Touren der letzten Wochen mit Puls und Hoehenprofil. */
 private fun sampleRides(): List<Ride> {
+    val maxThisMonthDaysBack = (LocalDate.now().dayOfMonth - 1).coerceAtLeast(0)
     val specs = listOf(
-        Triple("Feierabendrunde", 2, 32.4),
-        Triple("GA1 Kanalrunde", 4, 46.1),
-        Triple("Schotterschleife Nord", 12, 61.0),
-        Triple("Waldkante West", 16, 28.7),
+        Triple("Feierabendrunde", 0.coerceAtMost(maxThisMonthDaysBack), 32.4),
+        Triple("GA1 Kanalrunde", 1.coerceAtMost(maxThisMonthDaysBack), 46.1),
+        Triple("Schotterschleife Nord", 2.coerceAtMost(maxThisMonthDaysBack), 61.0),
+        Triple("Waldkante West", 3.coerceAtMost(maxThisMonthDaysBack), 28.7),
         Triple("Intervalle am Deich", 28, 38.9),
         Triple("Sonntagsrunde", 32, 55.2),
     )

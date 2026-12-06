@@ -88,6 +88,7 @@ import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useNavigationRail
 import de.trailscape.app.ui.theme.useTwoPaneLayout
+import de.trailscape.core.FamiliarRouteGroup
 import de.trailscape.core.garage.GarageCatalog
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.catalog.CatalogRider
@@ -177,6 +178,8 @@ fun IndoorHomeScreen(
     selectedWorkoutTitle: String? = null,
     equippedBikeId: String? = null,
     onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
+    familiarGroups: List<FamiliarRouteGroup> = emptyList(),
+    pinnedRideIds: Set<String> = emptySet(),
 ) {
     val lang = LocalAppFormats.current.language.tag
     val readiness = indoorRouteReadiness(
@@ -191,7 +194,33 @@ fun IndoorHomeScreen(
     val layoutClass = LocalWindowLayoutClass.current
     val twoPane = useTwoPaneLayout(layoutClass)
     val showSettingsInHeader = onBack != null || !useNavigationRail(layoutClass)
-    val ownOptions = remember(route.options) { route.options.filter { it !is IndoorRouteOption.Catalog } }
+    val familiarByRideId = remember(familiarGroups) {
+        buildMap {
+            for (g in familiarGroups) {
+                for (id in g.rideIds) put(id, g)
+            }
+        }
+    }
+    val ownOptions = remember(route.options, familiarByRideId, pinnedRideIds) {
+        route.options
+            .filter { it !is IndoorRouteOption.Catalog }
+            .sortedBy { opt ->
+                when (opt) {
+                    IndoorRouteOption.TestWorld -> 0
+                    is IndoorRouteOption.Generated -> 1
+                    is IndoorRouteOption.Saved -> {
+                        val isPinned = opt.rideId in pinnedRideIds || familiarByRideId[opt.rideId]?.isPinned == true
+                        val isFamiliar = opt.rideId in familiarByRideId
+                        when {
+                            isPinned -> 2
+                            isFamiliar -> 3
+                            else -> 4
+                        }
+                    }
+                    is IndoorRouteOption.Catalog -> 5
+                }
+            }
+    }
     val bikeRecommendation = remember(route.selected, catalog.items, equippedBikeId) {
         routeBikeRecommendation(route.selected, catalog, equippedBikeId)
     }
@@ -331,6 +360,10 @@ fun IndoorHomeScreen(
                                 SectionEyebrow(stringResource(R.string.indoor_app_route_tab_own), first = true)
                             }
                             items(ownOptions, key = { it.key }) { option ->
+                                val fam = (option as? IndoorRouteOption.Saved)?.let { familiarByRideId[it.rideId] }
+                                val pinned = (option as? IndoorRouteOption.Saved)?.let {
+                                    it.rideId in pinnedRideIds || fam?.isPinned == true
+                                } == true
                                 OwnRouteCard(
                                     option = option,
                                     selected = route.selected?.key == option.key,
@@ -338,6 +371,8 @@ fun IndoorHomeScreen(
                                     catalog = catalog,
                                     onLoadPreview = onLoadPreview,
                                     onSelect = { onSelect(option) },
+                                    familiarCount = fam?.totalCount ?: 0,
+                                    isPinned = pinned,
                                 )
                             }
                             if (route.loadingOptions) {
@@ -457,6 +492,10 @@ fun IndoorHomeScreen(
 
         SectionEyebrow(stringResource(R.string.indoor_app_route_tab_own))
         ownOptions.forEach { option ->
+            val fam = (option as? IndoorRouteOption.Saved)?.let { familiarByRideId[it.rideId] }
+            val pinned = (option as? IndoorRouteOption.Saved)?.let {
+                it.rideId in pinnedRideIds || fam?.isPinned == true
+            } == true
             OwnRouteCard(
                 option = option,
                 selected = route.selected?.key == option.key,
@@ -464,6 +503,8 @@ fun IndoorHomeScreen(
                 catalog = catalog,
                 onLoadPreview = onLoadPreview,
                 onSelect = { onSelect(option) },
+                familiarCount = fam?.totalCount ?: 0,
+                isPinned = pinned,
             )
         }
         if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
@@ -543,7 +584,8 @@ fun IndoorHomeScreen(
 @Composable
 private fun TrainerCard(pair: IndoorPairUi, issue: IndoorTrainerIssue?, onOpenPair: () -> Unit) {
     val signals = LocalSignalColors.current
-    val name = pair.trainerName.orEmpty()
+    val usingPowerMeter = pair.trainerName == null && pair.usePowerMeterAsTrainer && pair.pairedPowerMeterName != null
+    val name = pair.trainerName ?: pair.pairedPowerMeterName.orEmpty()
     data class Look(val icon: ImageVector, val tint: Color, val title: String, val body: String, val action: String, val strong: Boolean)
     val look = when {
         pair.demoTrainer -> Look(
@@ -569,6 +611,11 @@ private fun TrainerCard(pair: IndoorPairUi, issue: IndoorTrainerIssue?, onOpenPa
             stringResource(R.string.indoor_app_home_trainer_permission_title),
             stringResource(R.string.indoor_app_home_trainer_permission_body, name),
             stringResource(R.string.indoor_app_home_trainer_fix_action), strong = true,
+        )
+        usingPowerMeter -> Look(
+            Icons.Filled.CheckCircle, signals.good, name,
+            stringResource(R.string.indoor_app_home_trainer_power_meter_body),
+            stringResource(R.string.indoor_app_home_trainer_change_action), strong = false,
         )
         else -> Look(
             Icons.Filled.CheckCircle, signals.good, name,
@@ -904,6 +951,8 @@ private fun OwnRouteCard(
     catalog: IndoorCatalogUi,
     onLoadPreview: (suspend (String) -> List<Float>)?,
     onSelect: () -> Unit,
+    familiarCount: Int = 0,
+    isPinned: Boolean = false,
 ) {
     val formats = LocalAppFormats.current
     val selectModifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
@@ -935,12 +984,19 @@ private fun OwnRouteCard(
                 ?: remember(option.distanceKm, option.ascentM, rider) {
                     estimateCatalogRideSeconds(option.distanceKm * 1000.0, option.ascentM, null, emptyMap(), rider) ?: 60
                 }
+            val baseSubtitle = stringResource(
+                if (option.planned) R.string.indoor_app_route_kind_planned else R.string.indoor_app_route_kind_ride,
+                formats.dateShort(option.createdAt),
+            )
+            val familiarTag = when {
+                familiarCount >= 2 -> stringResource(R.string.indoor_app_route_familiar_badge, familiarCount)
+                isPinned -> stringResource(R.string.indoor_app_route_pinned_badge)
+                else -> null
+            }
+            val subtitle = if (familiarTag != null) "$familiarTag · $baseSubtitle" else baseSubtitle
             RouteCard(
                 title = option.name,
-                subtitle = stringResource(
-                    if (option.planned) R.string.indoor_app_route_kind_planned else R.string.indoor_app_route_kind_ride,
-                    formats.dateShort(option.createdAt),
-                ),
+                subtitle = subtitle,
                 distanceText = stringResource(R.string.indoor_app_value_km, formats.km(option.distanceKm)),
                 ascentText = stringResource(R.string.indoor_app_value_elevation, formats.indoorAscent(option.ascentM)),
                 durationText = catalogDuration(durationS),

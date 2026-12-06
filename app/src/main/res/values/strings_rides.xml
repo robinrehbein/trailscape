@@ -298,4 +298,21 @@
     <string name="rides_meta_bike_label">Rad</string>
     <string name="rides_meta_notes_label">Notizen zur Tour</string>
     <string name="rides_meta_notes_placeholder">Wie haben sich die Beine angefühlt?</string>
+
+    <!-- Hausrunden (gewohnte Strecken Indoor & Outdoor) -->
+    <string name="rides_familiar_pin_action">Als Hausrunde anheften</string>
+    <string name="rides_familiar_unpin_action">Von Hausrunden lösen</string>
+    <string name="rides_familiar_pinned_status">Als Hausrunde angeheftet.</string>
+    <string name="rides_familiar_unpinned_status">Von Hausrunden gelöst.</string>
+    <string name="rides_familiar_empty_title">Noch keine Hausrunden</string>
+    <string name="rides_familiar_empty_body">Fahre eine Strecke mindestens zweimal oder hefte eine Tour im Menü als Hausrunde an.</string>
+    <!-- %1$d = Anzahl Fahrten -->
+    <string name="rides_familiar_count">%1$d× gefahren</string>
+    <!-- %1$d = draussen, %2$d = drinnen -->
+    <string name="rides_familiar_split">%1$d draußen · %2$d drinnen</string>
+    <!-- %1$s = Bestzeit (H:MM:SS) -->
+    <string name="rides_familiar_best_time">Bestzeit %1$s</string>
+    <string name="rides_familiar_ride_outdoor_action">Draußen</string>
+    <string name="rides_familiar_ride_indoor_action">Drinnen (Ghost)</string>
+    <string name="rides_familiar_pin_cd">Hausrunde anheften oder lösen</string>
 </resources>

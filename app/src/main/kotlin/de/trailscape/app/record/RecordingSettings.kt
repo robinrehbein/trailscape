@@ -34,6 +34,9 @@ import de.trailscape.app.data.trailscapePrefs
 /** Schluessel des Auto-Pause-Schalters (Boolean, Default AN). */
 internal const val PREF_AUTO_PAUSE = "trailscape.autopause"
 
+/** Schluessel des Schalters „Automatisch umplanen" bei Abweichung (Boolean, Default AN). */
+internal const val PREF_AUTO_REROUTE = "trailscape.autoReroute"
+
 /**
  * Schluessel des Hauptschalters „Sprachansagen" (Boolean, Default AUS).
  *
@@ -80,6 +83,15 @@ internal fun autoPauseAktiviert(context: Context): Boolean =
 /** Schreibt den Auto-Pause-Schalter. */
 internal fun setzeAutoPauseAktiviert(context: Context, aktiviert: Boolean) {
     trailscapePrefs(context).edit().putBoolean(PREF_AUTO_PAUSE, aktiviert).apply()
+}
+
+/** Ob automatisches Umplanen abseits der Route aktiviert ist (Default AN). */
+internal fun autoRerouteAktiviert(context: Context): Boolean =
+    trailscapePrefs(context).getBoolean(PREF_AUTO_REROUTE, true)
+
+/** Schreibt den Schalter „Automatisch umplanen". */
+internal fun setzeAutoRerouteAktiviert(context: Context, aktiviert: Boolean) {
+    trailscapePrefs(context).edit().putBoolean(PREF_AUTO_REROUTE, aktiviert).apply()
 }
 
 /**

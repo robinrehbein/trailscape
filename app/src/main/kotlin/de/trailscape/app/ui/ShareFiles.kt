@@ -1,5 +1,8 @@
 package de.trailscape.app.ui
 
+import de.trailscape.core.FitEncoder
+import de.trailscape.core.TrackPoint
+import de.trailscape.core.safeFileName
 import java.io.File
 
 /**
@@ -66,4 +69,19 @@ fun pruneShareDirectory(
         if (age > maxAgeMs && file.delete()) deleted++
     }
     return deleted
+}
+
+/**
+ * Schreibt eine geplante Route als `.fit`-Strecke (FIT Course) fuer Garmin,
+ * Wahoo und Hammerhead in [dir]. Reiner JVM-Helfer.
+ */
+fun writeFitCourseFile(
+    dir: File,
+    name: String,
+    points: List<TrackPoint>,
+    createdAtMs: Long = System.currentTimeMillis(),
+): File {
+    val file = File(dir, "${safeFileName(name)}.fit")
+    file.writeBytes(FitEncoder.encodeFitCourse(name = name, points = points, createdAtMs = createdAtMs))
+    return file
 }
