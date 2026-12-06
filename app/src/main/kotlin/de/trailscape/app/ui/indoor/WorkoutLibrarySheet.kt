@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,7 +30,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,7 +46,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -162,9 +168,11 @@ internal fun WorkoutLibraryDialog(
     onSaveCustom: (CustomWorkout) -> Unit,
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
+    onStartOutdoor: ((LibraryWorkout) -> Unit)? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val copySuffix = stringResource(R.string.indoor_app_workouts_builder_copy_suffix)
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
@@ -328,27 +336,72 @@ internal fun WorkoutLibraryDialog(
                                             )
                                         }
                                     } else {
-                                        IconButton(
-                                            onClick = {
-                                                editingWorkout = CustomWorkout.fromLibraryWorkout(
-                                                    workout = workout,
-                                                    idOverride = "custom_${System.currentTimeMillis()}",
-                                                    nameOverride = "${workout.title(german)} ($copySuffix)",
-                                                    german = german,
-                                                    nowMs = System.currentTimeMillis(),
+                                            IconButton(
+                                                onClick = {
+                                                    editingWorkout = CustomWorkout.fromLibraryWorkout(
+                                                        workout = workout,
+                                                        idOverride = "custom_${System.currentTimeMillis()}",
+                                                        nameOverride = "${workout.title(german)} ($copySuffix)",
+                                                        german = german,
+                                                        nowMs = System.currentTimeMillis(),
+                                                    )
+                                                    showBuilder = true
+                                                },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.ContentCopy,
+                                                    contentDescription = stringResource(R.string.indoor_app_workouts_duplicate_cd),
+                                                    modifier = Modifier.size(17.dp),
                                                 )
-                                                showBuilder = true
-                                            },
-                                            modifier = Modifier.size(32.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.ContentCopy,
-                                                contentDescription = stringResource(R.string.indoor_app_workouts_duplicate_cd),
-                                                modifier = Modifier.size(17.dp),
-                                            )
+                                            }
+                                        }
+                                        var shareMenuOpen by remember { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = { shareMenuOpen = true },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Share,
+                                                    contentDescription = stringResource(R.string.indoor_app_workouts_share_cd),
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = shareMenuOpen,
+                                                onDismissRequest = { shareMenuOpen = false },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.indoor_app_workouts_export_fit)) },
+                                                    onClick = {
+                                                        shareMenuOpen = false
+                                                        scope.launch {
+                                                            shareFitWorkout(
+                                                                context = context,
+                                                                title = workout.title(german),
+                                                                workout = workout.toErgWorkout(german),
+                                                                ftpW = ftpW,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(stringResource(R.string.indoor_app_workouts_export_zwo)) },
+                                                    onClick = {
+                                                        shareMenuOpen = false
+                                                        scope.launch {
+                                                            shareZwoWorkout(
+                                                                context = context,
+                                                                workout = workout,
+                                                                german = german,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
-                                }
                                 WorkoutProfileGraph(steps = workout.steps, height = 34.dp)
                                 val desc = workout.description(german)
                                 if (desc.isNotBlank()) {
@@ -365,6 +418,15 @@ internal fun WorkoutLibraryDialog(
                                     horizontalArrangement = Arrangement.End,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (onStartOutdoor != null) {
+                                        TextButton(
+                                            onClick = { onStartOutdoor(workout) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(stringResource(R.string.indoor_app_workouts_start_outdoor))
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     TextButton(
                                         onClick = { onSelect(workout) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),

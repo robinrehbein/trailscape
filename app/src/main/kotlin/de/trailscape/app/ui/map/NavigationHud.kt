@@ -27,8 +27,10 @@ import androidx.compose.material.icons.filled.UTurnLeft
 import androidx.compose.material.icons.filled.UTurnRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,10 +54,15 @@ import de.trailscape.app.i18n.UiText
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalAtlasColors
+import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.ANSAGE_ANNAHME_KMH
 import de.trailscape.core.ANSAGE_GLEICH_M
+import de.trailscape.core.LiveClimbSegmentState
+import de.trailscape.core.LiveSegmentPhase
+import de.trailscape.core.OutdoorGhostDelta
 import de.trailscape.core.TurnRichtung
+import de.trailscape.core.formatDuration
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.i18n.formatDistanceKm
 import de.trailscape.core.turnAnsageText
@@ -123,6 +130,9 @@ internal fun NavigationHud(
     onToggleSprachansagen: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    rerouting: Boolean = false,
+    liveGhostDelta: OutdoorGhostDelta? = null,
+    liveSegment: LiveClimbSegmentState? = null,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -135,7 +145,7 @@ internal fun NavigationHud(
         // man im Fahren schaut, und soll sich deshalb klar vom Statusteil
         // darunter abheben (das Muster der aktiven Navigation bei Google Maps).
         if (offRoute) {
-            OffRouteBanner()
+            OffRouteBanner(rerouting = rerouting)
         } else {
             TurnRow(richtung = naechsteKurve, abstandM = kurveAbstandM)
         }
@@ -213,6 +223,88 @@ internal fun NavigationHud(
                     imageVector = Icons.Filled.Close,
                     contentDescription = stringResource(R.string.map_nav_stop_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (liveGhostDelta != null || liveSegment != null) {
+            HorizontalDivider(color = LocalAtlasColors.current.cardBorder)
+            LiveGhostAndSegmentBar(
+                liveGhostDelta = liveGhostDelta,
+                liveSegment = liveSegment,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun formatLiveDeltaText(deltaS: Int): String {
+    val absS = kotlin.math.abs(deltaS)
+    return if (absS < 60) "${absS} s" else formatDuration(absS)
+}
+
+@Composable
+private fun LiveGhostAndSegmentBar(
+    liveGhostDelta: OutdoorGhostDelta?,
+    liveSegment: LiveClimbSegmentState?,
+) {
+    val signals = LocalSignalColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CardPadding, vertical = 6.dp),
+    ) {
+        liveGhostDelta?.let { ghost ->
+            val (text, color) = when {
+                ghost.deltaS < 0 -> stringResource(R.string.map_nav_ghost_ahead, formatLiveDeltaText(ghost.deltaS)) to signals.good
+                ghost.deltaS > 0 -> stringResource(R.string.map_nav_ghost_behind, formatLiveDeltaText(ghost.deltaS)) to signals.warning
+                else -> stringResource(R.string.map_nav_ghost_even) to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        liveSegment?.let { seg ->
+            val segLine = when (seg.phase) {
+                LiveSegmentPhase.APPROACHING -> stringResource(
+                    R.string.map_nav_segment_approach,
+                    seg.name,
+                    (seg.distanceToStartM ?: 0.0).roundToInt(),
+                )
+                LiveSegmentPhase.ACTIVE -> stringResource(
+                    R.string.map_nav_segment_active,
+                    seg.name,
+                    formatDuration(seg.elapsedS),
+                )
+                LiveSegmentPhase.FINISHED -> stringResource(
+                    R.string.map_nav_segment_finished,
+                    seg.name,
+                    formatDuration(seg.elapsedS),
+                )
+            }
+            val segDelta = seg.deltaS
+            val segColor = when {
+                segDelta != null && segDelta < 0 -> signals.good
+                segDelta != null && segDelta > 0 -> signals.warning
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Text(
+                text = segLine,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                color = segColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (seg.phase == LiveSegmentPhase.ACTIVE) {
+                Spacer(Modifier.height(3.dp))
+                LinearProgressIndicator(
+                    progress = { seg.progressFraction.coerceIn(0.02f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
                 )
             }
         }
@@ -299,18 +391,26 @@ private fun TurnRow(richtung: TurnRichtung?, abstandM: Double?) {
  * ist bei Sonne und Vibration zu wenig.
  */
 @Composable
-private fun OffRouteBanner() {
+private fun OffRouteBanner(rerouting: Boolean = false) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
-        Text(
-            text = stringResource(R.string.map_nav_off_route_title),
-            modifier = Modifier.padding(horizontal = CardPadding, vertical = 20.dp),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
+        Column(modifier = Modifier.padding(horizontal = CardPadding, vertical = if (rerouting) 12.dp else 20.dp)) {
+            Text(
+                text = stringResource(R.string.map_nav_off_route_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            if (rerouting) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.map_nav_rerouting_status),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }
 

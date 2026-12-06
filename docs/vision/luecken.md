@@ -1,6 +1,6 @@
 # Lückenliste: Was fehlt, damit Trailscape vier Apps ersetzt
 
-Stand 25.11.2026, erhoben an `origin/main`. Reine Analyse am Code und an der Doku; nichts davon lief auf einem Gerät.
+Stand 05.12.2026 (nach Abschluss der autonomen Implementierungsphase). Analyse am aktuellen Codebestand; Hardware- und Play-Console-Freigaben sind noch auf echten Geräten zu verifizieren.
 
 **Vision.** Eine App für Rennrad und Gravel, die komoot (Planen, Navigieren), Strava (Aufzeichnen, Auswerten, Motivation), Zwift (drinnen fahren) und eine Trainingsapp (Plan, Steuerung) ersetzt – ohne Konto, ohne Telemetrie, Daten auf dem Gerät. Diese drei Grenzen sind gewollt. Was sie zwingend verletzt, steht unter „Bewusst nicht“ und zählt nicht als Lücke.
 
@@ -14,7 +14,26 @@ Stand 25.11.2026, erhoben an `origin/main`. Reine Analyse am Code und an der Dok
 - Fremdgehen: Ist die Lücke ein Grund, die andere App weiter zu öffnen?
 - Aufwand: klein (Tage) / mittel (ein bis drei Wochen) / groß (mehr, oder mit fremder Abhängigkeit). Grobe Schätzung.
 
-## Zusammenfassung: die zehn wichtigsten Lücken
+## Status-Update: Im Code mittlerweile geschlossen
+
+Folgende ehemals offenen Top-Lücken sind inzwischen im Code vollständig umgesetzt und unit-getestet:
+
+1. **Automatisches Off-Route-Rerouting (`OffRouteRerouting.kt`, `MapScreen.kt`)**: Erkennt Verlassen der Route und rechnet per lokalem BRouter-Routing automatisch einen Rückweg auf die Route inkl. TTS-Hinweis.
+2. **FIT-Encoder & Radcomputer-/Zwift-Exporte (`FitEncoder.kt`, `ShareFiles.kt`, `WorkoutShare.kt`, `WorkoutCodec.kt`)**: Export von Aktivitäten, geplanten Strecken (FIT Course), strukturierten Workouts (FIT Workout) und Zwift-`.zwo`-Dateien direkt im UI.
+3. **Workout-Bibliothek, Builder, `.zwo`/`.mrc`-Import & FTP-Stufentest (`WorkoutLibrary.kt`, `WorkoutBuilderSheet.kt`, `WorkoutLibrarySheet.kt`)** inkl. Start drinnen (ERG) und draußen (Cockpit + TTS).
+4. **Leistungsauswertung (`PerformanceManagement.kt`, Leistungskurve, Zeit in Zonen, Kalender, Jahresrückblick, Räder/Verschleiß, RPE)**.
+5. **Gruppenfahrt-Raum-UI, Pacer-Gruppen, Power-Ups, Garage-3D-Studio & klassischer Leistungsmesser (`PowerMeterTrainer`, `BlePowerMeterSource`)** im Indoor-Modus.
+6. **Hausrunden-System (`FamiliarRoutes.kt`, `FavoriteRoutesStore`)**: Wiederholte/angeheftete Strecken mit 1-Tipp-Start für Outdoor (inkl. Live-PR-Ghost-Delta & Live-Anstiegssegment-Banner) sowie Indoor-Ghost.
+7. **Profi-Planung & flexibler Plan**: Farbige Belagsleiste & Steigungs-Scrubbing am Höhenprofil, Anstiegsvorschau (`RouteProfileAnalysis.kt`), Wegpunkt-Sortierung/Umkehrung, Höhenprofil-Wunsch & Himmelsrichtung im Rundkurs-Generator, Offline-Karte entlang Route, Tagesverschiebungen (`PlanScheduleOverrides.kt`) sowie Strava-Privatzonen-Kürzung beim Upload (`StravaUploadWorker.kt`).
+
+## Verbleibende externe Blocker (Hardware / Doku / Freigaben)
+
+- **Physische Hardware-Tests**: Smart-Trainer per FTMS, klassischer Leistungsmesser, Zwift Click, BLE-Sensoren parallel, 60-Min-Godot-Dauerlauf und reale Outdoor-Testfahrten.
+- **Play-Console- & Rechtsfreigaben**: Health-Connect-Prüfung mit Demo-Video, Foreground-Service-Freigabe (inkl. späterem Indoor-Hintergrunddienst mit `connectedDevice`), Closed-Beta-Tests, schriftliche Zusage von `info@openfreemap.org`, sowie App-Review der Strava-API-Zugangsdaten.
+
+---
+
+## Ursprüngliche Erhebung (Stand 25.11.2026 als historische Referenz)
 
 1. **Navigation plant bei Abweichung nicht um.** Die App erkennt „abseits der Route“ und vibriert, rechnet aber keinen Weg zurück; wer eine Sperrung umfährt, navigiert ab da ohne Hilfe – das Kernversprechen von komoot.
 2. **Kein Weg zum Radcomputer und kein FIT-Export.** Viele Rennradfahrer fahren mit Garmin, Wahoo oder Hammerhead; Trailscape kann Routen und Einheiten nur als GPX von Hand herausgeben, und der im README genannte FIT-Export existiert im Code nicht.

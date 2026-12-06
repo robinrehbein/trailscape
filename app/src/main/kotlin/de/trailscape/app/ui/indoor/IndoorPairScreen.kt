@@ -50,6 +50,7 @@ fun IndoorPairScreen(
     onDemoChange: (Boolean) -> Unit,
     onDone: () -> Unit,
     onBack: () -> Unit,
+    onUsePowerMeterChange: (Boolean) -> Unit = {},
 ) {
     IndoorPage(
         title = stringResource(R.string.indoor_app_pair_title),
@@ -78,6 +79,24 @@ fun IndoorPairScreen(
                     subtitle = stringResource(R.string.indoor_app_pair_demo_body),
                     checked = ui.demoTrainer,
                     onCheckedChange = onDemoChange,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        AtlasCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                val pmName = ui.pairedPowerMeterName
+                SettingsSwitchRow(
+                    title = stringResource(R.string.indoor_app_pair_power_meter_title),
+                    subtitle = if (pmName != null) {
+                        stringResource(R.string.indoor_app_pair_power_meter_paired, pmName)
+                    } else {
+                        stringResource(R.string.indoor_app_pair_power_meter_missing)
+                    },
+                    checked = ui.usePowerMeterAsTrainer,
+                    enabled = pmName != null || ui.usePowerMeterAsTrainer,
+                    onCheckedChange = onUsePowerMeterChange,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }

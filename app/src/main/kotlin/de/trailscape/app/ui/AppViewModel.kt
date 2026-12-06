@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.data.ExplorerTilesCacheStore
+import de.trailscape.app.data.FavoriteRoutesStore
+import de.trailscape.app.data.PlanOverridesStore
 import de.trailscape.app.data.RideLoadCacheStore
 import de.trailscape.app.data.RideStorage
 import de.trailscape.app.data.RouteSignatureCacheStore
@@ -28,6 +30,7 @@ import de.trailscape.core.asRidden
 import de.trailscape.core.EXPLORER_TILES_CHEAP_REFRESH_MAX
 import de.trailscape.core.ExplorerTile
 import de.trailscape.core.ExplorerTilesStore
+import de.trailscape.core.FamiliarRouteGroup
 import de.trailscape.core.GoalType
 import de.trailscape.core.HealthConnection
 import de.trailscape.core.HealthRoutePoint
@@ -49,6 +52,7 @@ import de.trailscape.core.RideLoad
 import de.trailscape.core.RideSummary
 import de.trailscape.core.RouteComparison
 import de.trailscape.core.RouteConsentRequest
+import de.trailscape.core.RouteSignature
 import de.trailscape.core.RouteTarget
 import de.trailscape.core.SegmentNewBest
 import de.trailscape.core.SegmentRegistry
@@ -74,6 +78,7 @@ import de.trailscape.core.formatDuration
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.garage.RiderAvatarStore
 import de.trailscape.core.getSyncConfig
+import de.trailscape.core.groupFamiliarRoutes
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.i18n.coreTexts
 import de.trailscape.core.loadPlan
@@ -83,6 +88,7 @@ import de.trailscape.core.readVitalsHistory
 import de.trailscape.core.retainRidesInSegmentRegistry
 import de.trailscape.core.ridesNeedingSegmentUpdate
 import de.trailscape.core.routeConsentStorageKey
+import de.trailscape.core.routeSignature
 import de.trailscape.core.savePlan
 import de.trailscape.core.shouldShowShortSleeperHint
 import de.trailscape.core.syncRides
@@ -494,6 +500,27 @@ class AppViewModel(
     fun consumeIndoorWorkoutRequest(): PendingIndoorWorkout? =
         _pendingIndoorWorkout.value?.also { _pendingIndoorWorkout.value = null }
 
+    /** Strukturiertes Workout fuer die Live-Fuehrung draussen (WP5). */
+    data class ActiveOutdoorWorkout(
+        val workout: de.trailscape.core.indoor.ErgWorkout,
+        val ftpW: Double,
+    )
+
+    private val _activeOutdoorWorkout = MutableStateFlow<ActiveOutdoorWorkout?>(null)
+    val activeOutdoorWorkout: StateFlow<ActiveOutdoorWorkout?> = _activeOutdoorWorkout.asStateFlow()
+
+    fun startOutdoorWorkout(
+        workout: de.trailscape.core.indoor.ErgWorkout,
+        ftpW: Double,
+    ) {
+        _activeOutdoorWorkout.value = ActiveOutdoorWorkout(workout = workout, ftpW = ftpW)
+        requestTab(AppTab.MAP)
+    }
+
+    fun clearOutdoorWorkout() {
+        _activeOutdoorWorkout.value = null
+    }
+
     /**
      * Oeffnet die gespeicherten Herausforderungen: Tab „Indoor", Segment
      * „Herausforderungen" — das Ziel von „Trailscape öffnen" nach dem Import
@@ -758,6 +785,7 @@ class AppViewModel(
     // -------------------------------------------------------------------------
 
     private val _rideAsRouteRequest = MutableStateFlow<String?>(null)
+    private var rideAsRouteGhostId: String? = null
 
     /**
      * Die Tour, deren Spur der Karten-Tab als **Route** uebernehmen soll —
@@ -773,7 +801,8 @@ class AppViewModel(
     val rideAsRouteRequest: StateFlow<String?> = _rideAsRouteRequest.asStateFlow()
 
     /** Bittet den Karten-Tab, die Tour [rideId] als Route zu laden, und wechselt dorthin. */
-    fun requestRideAsRoute(rideId: String) {
+    fun requestRideAsRoute(rideId: String, ghostReferenceRideId: String? = null) {
+        rideAsRouteGhostId = ghostReferenceRideId
         _rideAsRouteRequest.value = rideId
         requestTab(AppTab.MAP)
     }
@@ -782,6 +811,9 @@ class AppViewModel(
     fun consumeRideAsRouteRequest() {
         _rideAsRouteRequest.value = null
     }
+
+    /** Optionale Referenz-Tour-ID fuer den Live-Outdoor-PR-Ghost. */
+    fun consumeRideAsRouteGhostId(): String? = rideAsRouteGhostId.also { rideAsRouteGhostId = null }
 
     // -------------------------------------------------------------------------
     // Geplante Route → der Aufnahme-Knopf der Navigationshuelle
@@ -2227,6 +2259,9 @@ class AppViewModel(
 
     /** Speichert den Plan; `null` loescht den gespeicherten Plan. */
     fun setPlan(plan: TrainingPlan?) {
+        if (plan == null || plan.createdAt != _plan.value?.createdAt) {
+            planOverridesStore.clear()
+        }
         _plan.value = plan
         viewModelScope.launch {
             withContext(io) { savePlan(trainingPlanStore, plan) }
@@ -2870,6 +2905,84 @@ class AppViewModel(
                     routeSignatureStore.flush()
                 }
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Hausrunden (gewohnte Strecken Indoor & Outdoor)
+    // -------------------------------------------------------------------------
+
+    private val favoriteRoutesStore = FavoriteRoutesStore(keyValueStore)
+    private val planOverridesStore = PlanOverridesStore(keyValueStore)
+
+    /** Flexible Tagesverschiebungen/-tausche fuer den aktuellen Trainingsplan. */
+    val planOverrides: StateFlow<List<de.trailscape.core.PlanDayOverride>> = planOverridesStore.overrides
+
+    fun movePlanSessionDay(weekIndex: Int, fromDay: String, toDay: String) {
+        planOverridesStore.moveDay(weekIndex = weekIndex, fromDay = fromDay, toDay = toDay)
+    }
+
+    fun clearPlanOverrides() {
+        planOverridesStore.clear()
+    }
+
+    /** Angeheftete Touren/Planungen („Hausrunden“). */
+    val favoriteRouteIds: StateFlow<Set<String>> = favoriteRoutesStore.pinnedIds
+
+    private val _familiarRoutes = MutableStateFlow<List<FamiliarRouteGroup>>(emptyList())
+
+    /** Gruppierte Hausrunden (wiederholt gefahren oder angeheftet). */
+    val familiarRoutes: StateFlow<List<FamiliarRouteGroup>> = _familiarRoutes.asStateFlow()
+
+    private val extraRouteSignatures = HashMap<String, Pair<Pair<Long, Int>, RouteSignature?>>()
+
+    fun toggleFavoriteRoute(rideId: String): Boolean {
+        val pinned = favoriteRoutesStore.toggle(rideId)
+        refreshFamiliarRoutes()
+        return pinned
+    }
+
+    fun refreshFamiliarRoutes() {
+        val summaries = allSummaries
+        val visible = _rides.value
+        val pinned = favoriteRoutesStore.pinnedIds.value
+        viewModelScope.launch {
+            val groups = routeComparisonMutex.withLock {
+                withContext(io) {
+                    try {
+                        val combined = LinkedHashMap<String, RouteSignature>()
+                        combined += collectRouteSignatures(
+                            rides = summaries,
+                            store = routeSignatureStore,
+                            loadRide = { rideStorage.loadRide(it) },
+                        )
+                        val extraTargets = summaries.filter {
+                            (it.indoor && !it.planned) || (it.id in pinned && it.id !in combined)
+                        }
+                        for (info in extraTargets) {
+                            val fp = info.updatedAt to info.pointCount
+                            val cached = extraRouteSignatures[info.id]
+                            val sig = if (cached != null && cached.first == fp) {
+                                cached.second
+                            } else {
+                                val loaded = rideStorage.loadRide(info.id)
+                                val computed = loaded?.let { routeSignature(it.points) }
+                                extraRouteSignatures[info.id] = fp to computed
+                                computed
+                            }
+                            if (sig != null) combined[info.id] = sig
+                        }
+                        groupFamiliarRoutes(visible, combined, pinnedIds = pinned)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    } finally {
+                        routeSignatureStore.flush()
+                    }
+                }
+            }
+            _familiarRoutes.value = groups
         }
     }
 

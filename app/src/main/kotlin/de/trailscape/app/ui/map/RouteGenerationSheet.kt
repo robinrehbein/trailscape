@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
@@ -63,6 +64,7 @@ import de.trailscape.core.RouteTarget
 import de.trailscape.core.RouteTargetSource
 import de.trailscape.core.TrackPoint
 import de.trailscape.core.ascentPreferenceLabel
+import de.trailscape.core.surfaceBandsFromWaySections
 import de.trailscape.core.formatHours
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.i18n.formatDecimal
@@ -173,6 +175,7 @@ internal fun RouteGenerationSheet(
     windEnabled: Boolean = false,
     inSidePanel: Boolean = false,
     autoStarting: Boolean = false,
+    onDownloadOfflineAlongRoute: (() -> Unit)? = null,
 ) {
     val coreTexts = LocalCoreTexts.current
     val target = state.target ?: return
@@ -456,11 +459,14 @@ internal fun RouteGenerationSheet(
             ) {
                 if (hasCandidates) {
                     if (route != null && route.points.size >= 2) {
+                        val bands = remember(route) { surfaceBandsFromWaySections(route.waySections) }
                         ElevationProfile(
                             points = route.points,
                             lineColor = theme.primary,
                             onHover = onHoverPoint,
+                            surfaceBands = bands,
                         )
+                        RouteClimbsSummary(points = route.points, modifier = Modifier.padding(top = 4.dp))
                         Spacer(Modifier.height(8.dp))
                     }
                     FlowRow(
@@ -480,6 +486,17 @@ internal fun RouteGenerationSheet(
                         // bestimmen — nach einem GPS-Fix oder einer
                         // verschobenen Karte.
                         TextButton(onClick = onStart) { Text(stringResource(R.string.map_generation_research_action)) }
+                        if (onDownloadOfflineAlongRoute != null && route != null && route.points.size >= 2) {
+                            TextButton(onClick = onDownloadOfflineAlongRoute) {
+                                Icon(
+                                    Icons.Filled.DownloadForOffline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.map_planning_offline_route_action))
+                            }
+                        }
                     }
                 } else {
                     // Solange nichts zu waehlen ist, traegt der Koerper die

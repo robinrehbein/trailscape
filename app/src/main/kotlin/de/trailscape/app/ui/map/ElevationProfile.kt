@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -29,8 +30,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.core.SurfaceBand
+import de.trailscape.core.SurfaceClass
 import de.trailscape.core.TrackPoint
+import de.trailscape.core.detectPlannedClimbs
 import de.trailscape.core.haversineM
+import de.trailscape.core.indoor.climb.ClimbCategory
+import de.trailscape.core.localGradePctAt
+import de.trailscape.core.surfaceAtFraction
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -61,6 +68,7 @@ internal fun ElevationProfile(
     modifier: Modifier = Modifier,
     lineColor: Color = MaterialTheme.colorScheme.primary,
     onHover: (TrackPoint?) -> Unit = {},
+    surfaceBands: List<SurfaceBand> = emptyList(),
 ) {
     val samples = remember(points) { buildElevationSamples(points) }
     var hoverIndex by remember(samples) { mutableIntStateOf(-1) }
@@ -106,13 +114,32 @@ internal fun ElevationProfile(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge,
             )
+            val hoverSurfaceText = if (hovered != null && hoverIndex >= 0 && surfaceBands.isNotEmpty() && samples.size >= 2) {
+                val frac = hoverIndex.toFloat() / (samples.size - 1).toFloat()
+                when (surfaceAtFraction(surfaceBands, frac)) {
+                    SurfaceClass.PAVED -> stringResource(R.string.map_elevation_surface_paved)
+                    SurfaceClass.UNPAVED -> stringResource(R.string.map_elevation_surface_unpaved)
+                    SurfaceClass.UNKNOWN, null -> null
+                }
+            } else {
+                null
+            }
             Text(
                 text = if (hovered != null) {
-                    stringResource(R.string.common_value_km, formats.km(hovered.distanceKm)) + " · ${hovered.eleM.roundToInt()} m"
+                    val gradeStr = hovered.gradePct?.roundToInt()?.let { g ->
+                        if (g >= 0) "+$g %" else "$g %"
+                    }
+                    listOfNotNull(
+                        stringResource(R.string.common_value_km, formats.km(hovered.distanceKm)),
+                        "${hovered.eleM.roundToInt()} m",
+                        gradeStr,
+                        hoverSurfaceText,
+                    ).joinToString(" · ")
                 } else {
                     "${minEle.roundToInt()}–${maxEle.roundToInt()} m"
                 },
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium,
                 color = labelColor,
             )
@@ -175,6 +202,26 @@ internal fun ElevationProfile(
             }
             drawPath(line, color = lineColor, style = Stroke(width = 2.5f))
 
+            if (surfaceBands.isNotEmpty()) {
+                val bandH = 4.dp.toPx().coerceAtMost(height * 0.16f)
+                val bandTop = height - bandH
+                for (band in surfaceBands) {
+                    val startX = (band.startFraction.coerceIn(0f, 1f) * width)
+                    val endX = (band.endFraction.coerceIn(0f, 1f) * width)
+                    val bandWidth = (endX - startX).coerceAtLeast(1f)
+                    val color = when (band.surfaceClass) {
+                        SurfaceClass.PAVED -> Color(0xFF475569)
+                        SurfaceClass.UNPAVED -> Color(0xFFD97706)
+                        SurfaceClass.UNKNOWN -> gridColor
+                    }
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(startX, bandTop),
+                        size = Size(bandWidth, bandH),
+                    )
+                }
+            }
+
             if (hovered != null && hoverIndex >= 0) {
                 val x = xOf(hoverIndex)
                 val y = yOf(hovered.eleM)
@@ -202,11 +249,57 @@ internal fun ElevationProfile(
     }
 }
 
+/** Kompakte Anstiegsvorschau fuer geplante oder generierte Routen. */
+@Composable
+internal fun RouteClimbsSummary(
+    points: List<TrackPoint>,
+    modifier: Modifier = Modifier,
+) {
+    val climbs = remember(points) { detectPlannedClimbs(points) }
+    if (climbs.isEmpty()) return
+    val top = climbs.maxByOrNull { it.score } ?: climbs.first()
+    val formats = LocalAppFormats.current
+    val catLabel = when (top.category) {
+        ClimbCategory.HC -> "HC"
+        ClimbCategory.CAT1 -> "Cat 1"
+        ClimbCategory.CAT2 -> "Cat 2"
+        ClimbCategory.CAT3 -> "Cat 3"
+        ClimbCategory.CAT4 -> "Cat 4"
+        ClimbCategory.UNCATEGORIZED -> "↑"
+    }
+    val summary = if (climbs.size == 1) {
+        stringResource(
+            R.string.map_planning_climb_badge,
+            catLabel,
+            formats.km(top.lengthM / 1000.0),
+            top.gainM.roundToInt(),
+            "%.1f".format(top.avgGradePct),
+        )
+    } else {
+        stringResource(
+            R.string.map_planning_climbs_summary,
+            climbs.size,
+            formats.km(top.lengthM / 1000.0),
+            top.gainM.roundToInt(),
+            "%.1f".format(top.avgGradePct),
+        )
+    }
+    Text(
+        text = summary,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
 /** Eine Stuetzstelle des Profils. */
 internal data class ElevationSample(
     val distanceKm: Double,
     val eleM: Double,
     val point: TrackPoint,
+    val gradePct: Double? = null,
 )
 
 private fun indexFor(x: Float, width: Int, count: Int): Int {
@@ -224,20 +317,25 @@ internal fun buildElevationSamples(points: List<TrackPoint>): List<ElevationSamp
     if (points.size < 2 || points.none { it.ele != null }) return emptyList()
 
     val step = max(1, points.size / MAX_SAMPLES)
-    val samples = mutableListOf<ElevationSample>()
+    val allDistM = DoubleArray(points.size)
+    val allEleM = DoubleArray(points.size)
     var distanceM = 0.0
     var lastEle = points.firstOrNull { it.ele != null }?.ele ?: 0.0
-
     points.forEachIndexed { index, point ->
-        if (index > 0) {
-            distanceM += haversineM(points[index - 1], point)
-        }
+        if (index > 0) distanceM += haversineM(points[index - 1], point)
         point.ele?.let { lastEle = it }
+        allDistM[index] = distanceM
+        allEleM[index] = lastEle
+    }
+
+    val samples = mutableListOf<ElevationSample>()
+    points.forEachIndexed { index, point ->
         if (index % step == 0 || index == points.lastIndex) {
             samples += ElevationSample(
-                distanceKm = distanceM / 1000,
-                eleM = lastEle,
+                distanceKm = allDistM[index] / 1000,
+                eleM = allEleM[index],
                 point = point,
+                gradePct = localGradePctAt(allDistM, allEleM, index),
             )
         }
     }

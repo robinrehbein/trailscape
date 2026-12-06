@@ -237,6 +237,10 @@ fun IndoorFlowScreen(
     }
 
     val stage by vm.stage.collectAsStateWithLifecycle()
+    val rides by appViewModel.rides.collectAsStateWithLifecycle()
+    val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
+    val familiarGroups by appViewModel.familiarRoutes.collectAsStateWithLifecycle()
+    LaunchedEffect(rides, favoriteIds) { appViewModel.refreshFamiliarRoutes() }
     val appProfile by appViewModel.profile.collectAsStateWithLifecycle()
     val appInsights by appViewModel.insights.collectAsStateWithLifecycle()
     val effectiveFtpW = appInsights.eftp.watts.takeIf { it > 40.0 } ?: appProfile.eftpW
@@ -290,6 +294,8 @@ fun IndoorFlowScreen(
                     tabHeader = tabHeader,
                     onOpenGarage = onOpenGarage,
                     ftpW = effectiveFtpW,
+                    familiarGroups = familiarGroups,
+                    pinnedRideIds = favoriteIds,
                 )
             }
             IndoorFlowMode.PUSHED -> HomeStage(
@@ -299,6 +305,8 @@ fun IndoorFlowScreen(
                 onExit = onExit,
                 onOpenSettings = vm::openSettings,
                 ftpW = effectiveFtpW,
+                familiarGroups = familiarGroups,
+                pinnedRideIds = favoriteIds,
             )
             // Die Einstellungsseite ist geschlossen: zurueck in die Einstellungen der App.
             IndoorFlowMode.SETTINGS -> {
@@ -402,6 +410,7 @@ private fun PairStage(vm: IndoorViewModel) {
         onDemoChange = vm::setDemoTrainer,
         onDone = if (fromRideFlow && trainerReady) vm::continueFromPair else vm::closeSubPage,
         onBack = vm::closeSubPage,
+        onUsePowerMeterChange = vm::setUsePowerMeterAsTrainer,
     )
 }
 
@@ -510,6 +519,8 @@ private fun HomeStage(
     tabHeader: (@Composable () -> Unit)? = null,
     onOpenGarage: (() -> Unit)? = null,
     ftpW: Double = 240.0,
+    familiarGroups: List<de.trailscape.core.FamiliarRouteGroup> = emptyList(),
+    pinnedRideIds: Set<String> = emptySet(),
 ) {
     val ui by vm.route.collectAsStateWithLifecycle()
     val pair by vm.pair.collectAsStateWithLifecycle()
@@ -581,6 +592,8 @@ private fun HomeStage(
         selectedWorkoutTitle = selectedWorkout?.title(german),
         equippedBikeId = avatar.bikeModelId,
         onEquipRecommendedBike = vm::equipRecommendedBike,
+        familiarGroups = familiarGroups,
+        pinnedRideIds = pinnedRideIds,
     )
     if (showWorkouts) {
         WorkoutLibraryDialog(

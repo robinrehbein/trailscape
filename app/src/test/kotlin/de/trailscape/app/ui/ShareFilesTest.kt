@@ -88,4 +88,24 @@ class ShareFilesTest {
     fun `ein nicht existierendes Verzeichnis ist kein Fehler`() {
         assertEquals(0, pruneShareDirectory(File(cacheDir, "gibt-es-nicht")))
     }
+
+    @Test
+    fun `writeFitCourseFile schreibt gueltigen FIT-Streckenheader`() {
+        val dir = prepareShareDirectory(cacheDir)
+        val file = writeFitCourseFile(
+            dir = dir,
+            name = "Hausrunde / Berg",
+            points = listOf(
+                de.trailscape.core.TrackPoint(lat = 47.5, lon = 11.1, ele = 600.0),
+                de.trailscape.core.TrackPoint(lat = 47.505, lon = 11.11, ele = 620.0),
+            ),
+            createdAtMs = 1_700_000_000_000L,
+        )
+
+        assertTrue(file.exists())
+        assertTrue(file.name.endsWith(".fit"))
+        val bytes = file.readBytes()
+        assertTrue(bytes.size > 14)
+        assertEquals(".FIT", String(bytes.sliceArray(8..11), Charsets.US_ASCII))
+    }
 }

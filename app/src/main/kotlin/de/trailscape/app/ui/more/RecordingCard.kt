@@ -20,11 +20,13 @@ import de.trailscape.app.R
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.record.abbiegehinweiseAktiviert
 import de.trailscape.app.record.autoPauseAktiviert
+import de.trailscape.app.record.autoRerouteAktiviert
 import de.trailscape.app.record.batterieAusnahmeIntent
 import de.trailscape.app.record.kilometerAnsagenAktiviert
 import de.trailscape.app.record.offRouteVibrationAktiviert
 import de.trailscape.app.record.setzeAbbiegehinweiseAktiviert
 import de.trailscape.app.record.setzeAutoPauseAktiviert
+import de.trailscape.app.record.setzeAutoRerouteAktiviert
 import de.trailscape.app.record.setzeKilometerAnsagenAktiviert
 import de.trailscape.app.record.setzeOffRouteVibrationAktiviert
 import de.trailscape.app.record.setzeSprachansagenAktiviert
@@ -55,6 +57,7 @@ fun RecordingCardContent() {
     val context = LocalContext.current
 
     var autoPause by remember { mutableStateOf(autoPauseAktiviert(context)) }
+    var autoReroute by remember { mutableStateOf(autoRerouteAktiviert(context)) }
 
     // Der Systemdialog liefert kein Ergebnis im eigentlichen Sinn — nach der
     // Rueckkehr wird der Status schlicht neu gelesen. Eigener Zustand statt
@@ -75,6 +78,16 @@ fun RecordingCardContent() {
         onCheckedChange = {
             autoPause = it
             setzeAutoPauseAktiviert(context, it)
+        },
+    )
+
+    SettingsSwitchRow(
+        title = stringResource(R.string.more_recording_auto_reroute_title),
+        subtitle = stringResource(R.string.more_recording_auto_reroute_hint),
+        checked = autoReroute,
+        onCheckedChange = {
+            autoReroute = it
+            setzeAutoRerouteAktiviert(context, it)
         },
     )
 

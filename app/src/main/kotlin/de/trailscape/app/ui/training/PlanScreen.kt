@@ -25,6 +25,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +71,8 @@ import de.trailscape.app.ui.indoor.WorkoutBuilderSheet
 import de.trailscape.app.ui.indoor.WorkoutLibraryDialog
 import de.trailscape.app.ui.indoor.WorkoutProfileGraph
 import de.trailscape.app.ui.indoor.formatWorkoutDuration
+import de.trailscape.app.ui.indoor.shareFitWorkout
+import de.trailscape.app.ui.indoor.shareZwoWorkout
 import de.trailscape.app.ui.planFeasibilityIdentityKey
 import de.trailscape.app.ui.theme.CardGap
 import de.trailscape.app.ui.theme.CardPadding
@@ -76,8 +81,10 @@ import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.TabletCardGap
 import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useTwoPaneLayout
+import de.trailscape.core.PLAN_WEEK_DAYS
 import de.trailscape.core.TrainingSession
 import de.trailscape.core.adaptPlan
+import de.trailscape.core.applyPlanScheduleOverrides
 import de.trailscape.core.assessPlanFeasibility
 import de.trailscape.core.currentWeekIndex
 import de.trailscape.core.i18n.AppLanguage
@@ -129,7 +136,11 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     val coreTexts = LocalCoreTexts.current
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
     val plan by appViewModel.plan.collectAsStateWithLifecycle()
+    val planOverrides by appViewModel.planOverrides.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
+    val effectivePlan = remember(plan, planOverrides) {
+        plan?.let { applyPlanScheduleOverrides(it, planOverrides) }
+    }
     val planFeasibilityAckKey by appViewModel.planFeasibilityAckKey.collectAsStateWithLifecycle()
     // Lastwerte je Tour fuer Status-Zuordnung und Plan-Adaption.
     val rideLoadValues = remember(insights) {
@@ -139,8 +150,8 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     // Der ANGEZEIGTE Plan: an die gefahrene Realitaet angepasst (`:core`,
     // adaptPlan). Der gespeicherte Plan bleibt unveraendert — Format und
     // Referenz fuer kuenftige Vergleiche.
-    val adaptedPlan = remember(plan, rides, rideLoadValues, currentCtl, coreTexts) {
-        plan?.let {
+    val adaptedPlan = remember(effectivePlan, rides, rideLoadValues, currentCtl, coreTexts) {
+        effectivePlan?.let {
             adaptPlan(
                 plan = it,
                 rides = rides,
@@ -325,6 +336,13 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                             shownPlan.weeks.size,
                             coreTexts.training.weekKind(week.kind),
                         ),
+                        ftpW = effectiveFtpW,
+                        onMoveSessionDay = { fromDay, toDay ->
+                            appViewModel.movePlanSessionDay(week.index, fromDay, toDay)
+                        },
+                        onStartOutdoorWorkout = { erg ->
+                            appViewModel.startOutdoorWorkout(erg, effectiveFtpW)
+                        },
                     )
                 }
             }
@@ -384,6 +402,10 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 },
                 onStartErg = { w ->
                     appViewModel.requestIndoorWorkout(w.toLibraryWorkout(), startImmediately = true)
+                },
+                ftpW = effectiveFtpW,
+                onStartOutdoor = { w ->
+                    appViewModel.startOutdoorWorkout(w.toErgWorkout(), effectiveFtpW)
                 },
             )
         }
@@ -524,6 +546,10 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 showWorkoutLibrary = false
                 appViewModel.requestIndoorWorkout(wkt, startImmediately = true)
             },
+            onStartOutdoor = { wkt ->
+                showWorkoutLibrary = false
+                appViewModel.startOutdoorWorkout(wkt.toErgWorkout(german), effectiveFtpW)
+            },
             onSaveCustom = { cw ->
                 scope.launch(Dispatchers.IO) { customWorkoutStore.save(cw) }
             },
@@ -543,7 +569,12 @@ internal fun CustomWorkoutsCard(
     onEdit: (CustomWorkout) -> Unit,
     onDelete: (String) -> Unit,
     onStartErg: (CustomWorkout) -> Unit,
+    ftpW: Double = 220.0,
+    onStartOutdoor: ((CustomWorkout) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val german = LocalAppLanguage.current == AppLanguage.DE
+    val scope = rememberCoroutineScope()
     val theme = MaterialTheme.colorScheme
     AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -592,6 +623,51 @@ internal fun CustomWorkoutsCard(
                                             color = theme.onSurfaceVariant,
                                         )
                                     }
+                                    var exportOpen by remember { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { exportOpen = true },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Share,
+                                                contentDescription = stringResource(R.string.indoor_app_workouts_share_cd),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = exportOpen,
+                                            onDismissRequest = { exportOpen = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.indoor_app_workouts_export_fit)) },
+                                                onClick = {
+                                                    exportOpen = false
+                                                    scope.launch {
+                                                        shareFitWorkout(
+                                                            context = context,
+                                                            title = workout.name,
+                                                            workout = workout.toErgWorkout(),
+                                                            ftpW = ftpW,
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.indoor_app_workouts_export_zwo)) },
+                                                onClick = {
+                                                    exportOpen = false
+                                                    scope.launch {
+                                                        shareZwoWorkout(
+                                                            context = context,
+                                                            workout = workout.toLibraryWorkout(),
+                                                            german = german,
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { onEdit(workout) },
                                         modifier = Modifier.size(32.dp),
@@ -620,7 +696,17 @@ internal fun CustomWorkoutsCard(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (onStartOutdoor != null) {
+                                        TextButton(
+                                            onClick = { onStartOutdoor(workout) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(stringResource(R.string.training_workouts_start_outdoor))
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     OutlinedButton(
                                         onClick = { onStartErg(workout) },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),

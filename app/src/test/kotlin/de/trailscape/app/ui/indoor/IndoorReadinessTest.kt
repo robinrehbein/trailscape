@@ -47,6 +47,18 @@ class IndoorReadinessTest {
         assertEquals(IndoorTrainerIssue.NO_PERMISSION, indoorTrainerIssue(kickr, bluetoothOn = false, permissionGranted = false))
         // Der Demo-Trainer braucht kein Bluetooth.
         assertNull(indoorTrainerIssue(demo, bluetoothOn = false, permissionGranted = false))
+
+        // Reiner Leistungsmesser braucht BLE, aber keinen FTMS-Trainer.
+        val powerMeter = IndoorPairUi(
+            demoTrainer = false,
+            trainerName = null,
+            shifterName = null,
+            usePowerMeterAsTrainer = true,
+            pairedPowerMeterName = "Assioma",
+        )
+        assertNull(indoorTrainerIssue(powerMeter, bluetoothOn = true, permissionGranted = true))
+        assertTrue(powerMeter.canContinue)
+        assertEquals(IndoorTrainerIssue.BLUETOOTH_OFF, indoorTrainerIssue(powerMeter, bluetoothOn = false, permissionGranted = true))
     }
 
     @Test

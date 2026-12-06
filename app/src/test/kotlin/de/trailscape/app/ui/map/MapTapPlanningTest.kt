@@ -153,4 +153,19 @@ class MapTapPlanningTest {
         // Der juengste Schritt bleibt der naechste, der zurueckgenommen wird.
         assertEquals(list.dropLast(1), stack.undo()!!.first)
     }
+
+    @Test
+    fun `moveWaypoint verschiebt gueltige Indizes und ignoriert Raender`() {
+        val list = listOf(a, b, c)
+        assertEquals(listOf(b, a, c), moveWaypoint(list, index = 0, delta = 1))
+        assertEquals(listOf(a, c, b), moveWaypoint(list, index = 2, delta = -1))
+        assertEquals(list, moveWaypoint(list, index = 0, delta = -1))
+        assertEquals(list, moveWaypoint(list, index = 2, delta = 1))
+    }
+
+    @Test
+    fun `reverseWaypoints kehrt Liste um`() {
+        assertEquals(listOf(c, b, a), reverseWaypoints(listOf(a, b, c)))
+        assertEquals(listOf(a), reverseWaypoints(listOf(a)))
+    }
 }

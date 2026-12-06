@@ -30,6 +30,7 @@ interface SpeechTexts {
 
     fun offRoute(): String
     fun backOnRoute(): String
+    fun routeRecalculated(): String
     fun destinationReached(): String
     fun recordingStarted(): String
     fun recordingPaused(): String
@@ -71,6 +72,7 @@ internal object SpeechTextsDe : SpeechTexts {
 
     override fun offRoute() = "Du bist abseits der Route."
     override fun backOnRoute() = "Zurück auf der Route."
+    override fun routeRecalculated() = "Route neu berechnet."
     override fun destinationReached() = "Ziel erreicht."
     override fun recordingStarted() = "Aufzeichnung gestartet."
     override fun recordingPaused() = "Aufzeichnung pausiert."
@@ -106,6 +108,7 @@ internal object SpeechTextsEn : SpeechTexts {
 
     override fun offRoute() = "You’re off route."
     override fun backOnRoute() = "Back on route."
+    override fun routeRecalculated() = "Route recalculated."
     override fun destinationReached() = "You’ve arrived."
     override fun recordingStarted() = "Recording started."
     override fun recordingPaused() = "Recording paused."

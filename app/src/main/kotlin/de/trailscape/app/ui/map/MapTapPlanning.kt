@@ -118,3 +118,17 @@ internal data class WaypointUndoStack(val fruehere: List<List<Waypoint>> = empty
         return letzter to WaypointUndoStack(fruehere.dropLast(1))
     }
 }
+
+/** Verschiebt den Wegpunkt an [index] um [delta] (-1 hoch, +1 runter). */
+internal fun moveWaypoint(waypoints: List<Waypoint>, index: Int, delta: Int): List<Waypoint> {
+    val target = index + delta
+    if (delta == 0 || index !in waypoints.indices || target !in waypoints.indices) return waypoints
+    val mutable = waypoints.toMutableList()
+    val moved = mutable.removeAt(index)
+    mutable.add(target, moved)
+    return mutable
+}
+
+/** Kehrt die Reihenfolge der Wegpunkte um (Ziel wird Start, Start wird Ziel). */
+internal fun reverseWaypoints(waypoints: List<Waypoint>): List<Waypoint> =
+    if (waypoints.size < 2) waypoints else waypoints.reversed()

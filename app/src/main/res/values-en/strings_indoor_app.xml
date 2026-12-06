@@ -721,4 +721,19 @@
     <string name="indoor_app_recommend_reason_aero">Aero advantage</string>
     <string name="indoor_app_recommend_equip_action">Equip</string>
     <string name="indoor_app_recommend_cd">Recommended bike for this route: %1$s (%2$s)</string>
+    <!-- %1$d = ride count -->
+    <string name="indoor_app_route_familiar_badge">Familiar · %1$d×</string>
+    <string name="indoor_app_route_pinned_badge">Pinned</string>
+    <!-- Power meter as trainer (PowerMeterTrainer) -->
+    <string name="indoor_app_pair_power_meter_title">Use power meter as trainer</string>
+    <string name="indoor_app_pair_power_meter_paired">Paired sensor (%1$s) drives indoor rides without a smart trainer.</string>
+    <string name="indoor_app_pair_power_meter_missing">Pair a BLE power meter under “More → Sensors” first.</string>
+    <string name="indoor_app_home_trainer_power_meter_body">Power meter active (no controllable resistance).</string>
+    <string name="indoor_app_hud_power_meter_no_control">Power meter only · no resistance control</string>
+    <!-- Workout export (.fit / .zwo) -->
+    <string name="indoor_app_workouts_share_cd">Export workout</string>
+    <string name="indoor_app_workouts_export_fit">FIT workout (Garmin / Wahoo)</string>
+    <string name="indoor_app_workouts_export_zwo">Zwift workout (.zwo)</string>
+    <string name="indoor_app_workouts_share_chooser">Share workout</string>
+    <string name="indoor_app_workouts_start_outdoor">Outdoors</string>
 </resources>

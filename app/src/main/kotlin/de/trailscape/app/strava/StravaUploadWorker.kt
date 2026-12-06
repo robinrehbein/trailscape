@@ -11,6 +11,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.ui.rides.shareHideEnds
+import de.trailscape.core.SHARE_END_RADIUS_M
 import de.trailscape.core.StravaError
 import de.trailscape.core.StravaException
 import de.trailscape.core.StravaUploadOutcome
@@ -66,8 +68,13 @@ class StravaUploadWorker(
 
         val previous = StravaServices.recordFor(rideId)
         val knownUploadId = previous?.uploadId?.takeIf { previous.state == StravaUploadState.UPLOADING }
+        val trimMeters = if (!ride.indoor && shareHideEnds(applicationContext)) SHARE_END_RADIUS_M else 0.0
         val outcome = try {
-            if (knownUploadId != null) client.resumePolling(knownUploadId) else client.upload(ride)
+            if (knownUploadId != null) {
+                client.resumePolling(knownUploadId)
+            } else {
+                client.upload(ride, privacyTrimMeters = trimMeters)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: StravaException) {

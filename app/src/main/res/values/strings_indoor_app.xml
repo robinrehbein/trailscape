@@ -721,4 +721,19 @@
     <string name="indoor_app_recommend_reason_aero">Aero-Vorteil</string>
     <string name="indoor_app_recommend_equip_action">Ausrüsten</string>
     <string name="indoor_app_recommend_cd">Empfohlenes Rad für diese Strecke: %1$s (%2$s)</string>
+    <!-- %1$d = Anzahl Fahrten -->
+    <string name="indoor_app_route_familiar_badge">Hausrunde · %1$d×</string>
+    <string name="indoor_app_route_pinned_badge">Angeheftet</string>
+    <!-- Leistungsmesser als Trainer (PowerMeterTrainer) -->
+    <string name="indoor_app_pair_power_meter_title">Leistungsmesser als Trainer nutzen</string>
+    <string name="indoor_app_pair_power_meter_paired">Gekoppelter Sensor (%1$s) treibt Indoor-Fahrten ohne Smart-Trainer an.</string>
+    <string name="indoor_app_pair_power_meter_missing">Kopple unter „Mehr → Sensoren“ zuerst einen BLE-Leistungsmesser.</string>
+    <string name="indoor_app_home_trainer_power_meter_body">Leistungsmesser aktiv (kein steuerbarer Widerstand).</string>
+    <string name="indoor_app_hud_power_meter_no_control">Nur Leistungsmessung · kein Widerstand</string>
+    <!-- Workout Export (.fit / .zwo) -->
+    <string name="indoor_app_workouts_share_cd">Workout exportieren</string>
+    <string name="indoor_app_workouts_export_fit">FIT-Workout (Garmin / Wahoo)</string>
+    <string name="indoor_app_workouts_export_zwo">Zwift-Workout (.zwo)</string>
+    <string name="indoor_app_workouts_share_chooser">Workout teilen</string>
+    <string name="indoor_app_workouts_start_outdoor">Draußen</string>
 </resources>

@@ -35,12 +35,16 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -101,6 +105,7 @@ import de.trailscape.app.i18n.UiText
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.record.RecordingRepository
 import de.trailscape.app.record.abbiegehinweiseAktiviert
+import de.trailscape.app.record.autoRerouteAktiviert
 import de.trailscape.app.record.batterieAusnahmeIntent
 import de.trailscape.app.record.batterieHinweisGezeigt
 import de.trailscape.app.record.merkeBatterieHinweisGezeigt
@@ -109,6 +114,7 @@ import de.trailscape.app.record.setzeNavCourseUpAktiviert
 import de.trailscape.app.record.setzeSprachansagenAktiviert
 import de.trailscape.app.record.sprachansagenAktiviert
 import de.trailscape.app.record.vonBatterieoptimierungAusgenommen
+import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.routing.missingSegmentsFor
 import de.trailscape.app.routing.planRouteOfflineFirst
 import de.trailscape.app.ui.AppTab
@@ -121,6 +127,7 @@ import de.trailscape.app.ui.components.TrailscapePrimaryButton
 import de.trailscape.app.ui.mapStyleSubtitle
 import de.trailscape.app.ui.mapStyles
 import de.trailscape.app.ui.prepareShareDirectory
+import de.trailscape.app.ui.writeFitCourseFile
 import de.trailscape.app.ui.rememberNow
 import de.trailscape.app.ui.rememberTodayDecision
 import de.trailscape.app.ui.rememberWeekTarget
@@ -142,11 +149,20 @@ import de.trailscape.app.navigation.TurnInstruction
 import de.trailscape.app.navigation.VoiceNavigationState
 import de.trailscape.app.voice.vibriereOffRoute
 import de.trailscape.core.AscentPreference
+import de.trailscape.core.CompassDirection
 import de.trailscape.core.ExplorerSquare
 import de.trailscape.core.GeoResult
+import de.trailscape.core.LiveClimbSegmentState
 import de.trailscape.core.NAV_ZOOM_NAH
 import de.trailscape.core.NavState
+import de.trailscape.core.OutdoorGhostDelta
+import de.trailscape.core.OutdoorGhostTracker
+import de.trailscape.core.OutdoorSegmentTracker
+import de.trailscape.core.OutdoorWorkoutController
+import de.trailscape.core.OutdoorWorkoutCue
+import de.trailscape.core.OutdoorWorkoutSnapshot
 import de.trailscape.core.PlannedRoute
+import de.trailscape.core.RerouteController
 import de.trailscape.core.Ride
 import de.trailscape.core.RouteNavigator
 import de.trailscape.core.RouteProfile
@@ -157,6 +173,7 @@ import de.trailscape.core.SessionIntensity
 import de.trailscape.core.TrackPoint
 import de.trailscape.core.Waypoint
 import de.trailscape.core.buildGpx
+import de.trailscape.core.chooseRejoinIndex
 import de.trailscape.core.computeStats
 import de.trailscape.core.daempfeKurs
 import de.trailscape.core.extractTurnHints
@@ -168,7 +185,10 @@ import de.trailscape.core.largestExplorerSquare
 import de.trailscape.core.naechsteKurve
 import de.trailscape.core.safeFileName
 import de.trailscape.core.searchPlaces
+import de.trailscape.core.spliceReroute
 import de.trailscape.core.zoomFuerTempo
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import java.io.File
 import java.time.LocalDate
 import java.util.Locale
@@ -663,6 +683,8 @@ fun MapScreen(appViewModel: AppViewModel) {
     var roundTripStart by remember { mutableStateOf<Place?>(null) }
     var roundTripKm by rememberSaveable { mutableIntStateOf(DEFAULT_ROUND_TRIP_KM) }
     var discoveryMode by rememberSaveable { mutableStateOf(DiscoveryMode.NEW_AREAS) }
+    var roundTripAscent by rememberSaveable { mutableStateOf(AscentPreference.MODERAT) }
+    var roundTripDirection by rememberSaveable { mutableStateOf(CompassDirection.AUTO) }
     // „Wind berücksichtigen": gemerkt im Controller — hier nur der Spiegel
     // fuer den Schalter im Setup-Blatt und den Tipp im Vorschlagsblatt.
     // Einmal laden genuegt (idempotent, liest nur die Prefs, kein Netz).
@@ -715,6 +737,20 @@ fun MapScreen(appViewModel: AppViewModel) {
     // geladenen Touren bzw. aus der geretteten Route (siehe Effekt unten).
     var navRideId by rememberSaveable { mutableStateOf<String?>(null) }
     var navLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeGhostRideId by rememberSaveable { mutableStateOf<String?>(null) }
+    val rerouteController = remember { RerouteController() }
+    var reroutingBusy by remember { mutableStateOf(false) }
+    var liveGhostDelta by remember { mutableStateOf<OutdoorGhostDelta?>(null) }
+    var liveSegmentState by remember { mutableStateOf<LiveClimbSegmentState?>(null) }
+    val segmentRegistry by appViewModel.segmentRegistry.collectAsStateWithLifecycle()
+    LaunchedEffect(isRecording, navTarget != null) {
+        if ((isRecording || navTarget != null) && segmentRegistry == null) {
+            appViewModel.refreshSegments()
+        }
+    }
+    val segmentTracker = remember(segmentRegistry) {
+        OutdoorSegmentTracker(segmentRegistry?.segments.orEmpty())
+    }
 
     // Ob die Karte der eigenen Position folgen soll. Bis hierher tat sie das
     // immer und ohne Schalter: Wer beim Navigieren vorausschauen wollte, war
@@ -840,6 +876,8 @@ fun MapScreen(appViewModel: AppViewModel) {
     var deleteDialogRide by remember { mutableStateOf<Ride?>(null) }
     // Gefahrene Tour, deren Teilen-Dialog (Bild oder GPX) gerade offen ist.
     var shareDialogRide by remember { mutableStateOf<Ride?>(null) }
+    // Geplante Route, deren Formatwahl (GPX oder FIT-Strecke) offen ist.
+    var sharePlannedRoute by remember { mutableStateOf<Pair<String, List<TrackPoint>>?>(null) }
 
     // Die Absicht hinter einer Berechtigungsanfrage — bewusst ein
     // `rememberSaveable`-faehiger Wert und kein Lambda: Waehrend des
@@ -1295,6 +1333,14 @@ fun MapScreen(appViewModel: AppViewModel) {
         // `OutdoorVoiceNavigator`.
         voiceNavigator.reset()
 
+        val ghostTracker: OutdoorGhostTracker? = withContext(Dispatchers.IO) {
+            val ghostId = activeGhostRideId ?: target.rideId
+            val ghostRide = ghostId?.let { appViewModel.loadRide(it) }
+            ghostRide?.takeIf { !it.indoor && !it.planned }?.let { OutdoorGhostTracker(it.points) }
+                ?.takeIf { it.isAvailable }
+        }
+        if (ghostTracker == null) liveGhostDelta = null
+
         // Laeuft eine Aufzeichnung, kommen die Positionen von dort — ein
         // zweiter GPS-Abonnent braeuchte nur Strom fuer dieselben Punkte.
         val positions: Flow<Pair<Double, Double>> = if (isRecording) {
@@ -1405,9 +1451,100 @@ fun MapScreen(appViewModel: AppViewModel) {
                     ),
                     nowMs = jetztMs,
                 )
+
+                if (ghostTracker != null) {
+                    val elapsedS = (RecordingRepository.elapsedMs.value / 1000L).toInt()
+                    liveGhostDelta = ghostTracker.evaluate(state.doneKm * 1000.0, elapsedS)
+                }
+                liveSegmentState = segmentTracker.update(lat, lon, jetztMs)
+
+                if (autoRerouteAktiviert(context) && rerouteController.shouldReroute(state, jetztMs, reroutingBusy)) {
+                    val rejoinIdx = chooseRejoinIndex(target.points, state.nearestIndex)
+                    val rejoinPt = target.points.getOrNull(rejoinIdx)
+                    if (rejoinPt != null) {
+                        reroutingBusy = true
+                        rerouteController.markStarted(jetztMs)
+                        val rerouteProfile = routeProfile
+                        scope.launch {
+                            try {
+                                val detour = withContext(Dispatchers.IO) {
+                                    planRouteOfflineFirst(
+                                        context,
+                                        listOf(Waypoint(lat, lon), Waypoint(rejoinPt.lat, rejoinPt.lon)),
+                                        rerouteProfile,
+                                    )
+                                }
+                                val merged = spliceReroute(detour.route.points, target.points, rejoinIdx)
+                                if (merged.size >= 2 && navTarget === target) {
+                                    navTarget = target.copy(points = merged)
+                                    if (target.rideId == null) {
+                                        plannedRoute = plannedRoute?.copy(points = merged)
+                                    }
+                                    voiceNavigator.announceRerouted(!sprachansagenAn)
+                                    appViewModel.showMessage(UiText.Res(R.string.map_nav_rerouted_status))
+                                }
+                                rerouteController.markFinished(success = true, nowMs = System.currentTimeMillis())
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                rerouteController.markFinished(success = false, nowMs = System.currentTimeMillis())
+                            } finally {
+                                reroutingBusy = false
+                            }
+                        }
+                    }
+                }
             }
         } finally {
             voiceNavigator.stopSpeaking()
+        }
+    }
+
+    // Live-Climb-Segmente auch bei freier Aufzeichnung ohne aktive Navigation aktualisieren.
+    LaunchedEffect(isRecording, navTarget == null, segmentTracker) {
+        if (!isRecording || navTarget != null) {
+            if (!isRecording) {
+                segmentTracker.reset()
+                liveSegmentState = null
+            }
+            return@LaunchedEffect
+        }
+        RecordingRepository.lastPoint.filterNotNull().collect { pt ->
+            liveSegmentState = segmentTracker.update(pt.lat, pt.lon, pt.time ?: System.currentTimeMillis())
+        }
+    }
+
+    // Live-Outdoor-Intervalleinheit waehrend aktiver Aufzeichnung (WP5).
+    val activeOutdoorWorkout by appViewModel.activeOutdoorWorkout.collectAsStateWithLifecycle()
+    val outdoorWorkoutCtrl = remember(activeOutdoorWorkout) {
+        activeOutdoorWorkout?.let { OutdoorWorkoutController(it.workout, it.ftpW) }
+    }
+    var outdoorWorkoutSnapshot by remember { mutableStateOf<OutdoorWorkoutSnapshot?>(null) }
+    var outdoorWorkoutSkipNonce by remember { mutableIntStateOf(0) }
+    val bleKanaele by BleSensors.kanaele.collectAsStateWithLifecycle()
+    val livePowerW = bleKanaele.leistung.wert?.takeIf { bleKanaele.leistung.aktiv }
+    LaunchedEffect(outdoorWorkoutCtrl, isRecording, elapsedMs, livePowerW, outdoorWorkoutSkipNonce) {
+        val ctrl = outdoorWorkoutCtrl
+        if (ctrl == null || !isRecording) {
+            if (ctrl == null) outdoorWorkoutSnapshot = null
+            return@LaunchedEffect
+        }
+        val (snap, cue) = ctrl.tick((elapsedMs / 1000L).toInt(), livePowerW)
+        outdoorWorkoutSnapshot = snap
+        if (cue != null) {
+            val phrase = when (cue) {
+                is OutdoorWorkoutCue.StepStarted -> context.getString(
+                    R.string.map_outdoor_workout_tts_step,
+                    cue.stepIndex + 1,
+                    cue.targetW,
+                )
+                is OutdoorWorkoutCue.Countdown10s -> context.getString(
+                    R.string.map_outdoor_workout_tts_next10,
+                    cue.nextTargetW,
+                )
+                OutdoorWorkoutCue.Finished -> context.getString(R.string.map_outdoor_workout_tts_done)
+            }
+            voiceNavigator.announceDirect(muted = !sprachansagenAn) { phrase }
         }
     }
 
@@ -1468,6 +1605,10 @@ fun MapScreen(appViewModel: AppViewModel) {
      */
     fun stopNavigation() {
         voiceNavigator.reset()
+        rerouteController.reset()
+        reroutingBusy = false
+        liveGhostDelta = null
+        activeGhostRideId = null
         navTarget = null
         navState = null
         navTotalKm = 0.0
@@ -2105,7 +2246,7 @@ fun MapScreen(appViewModel: AppViewModel) {
         RouteGenerationController.open(
             RouteTarget(
                 distanceKm = distanceKm,
-                ascentPreference = AscentPreference.MODERAT,
+                ascentPreference = roundTripAscent,
                 durationH = null,
                 speedKmh = 0.0,
                 intensity = SessionIntensity.GRUNDLAGE,
@@ -2124,6 +2265,7 @@ fun MapScreen(appViewModel: AppViewModel) {
             exploredTiles = appViewModel::exploredTilesForPlanning,
             preferNewWays = discoveryMode.preferNewWays,
             riddenWays = appViewModel::riddenWaysForPlanning,
+            preferredDirection = roundTripDirection,
         )
     }
 
@@ -2176,6 +2318,24 @@ fun MapScreen(appViewModel: AppViewModel) {
         }
     }
 
+    fun shareFitCourse(name: String, points: List<TrackPoint>) {
+        if (points.isEmpty()) {
+            appViewModel.showMessage(UiText.Res(R.string.map_screen_share_empty_error))
+            return
+        }
+        scope.launch {
+            runCatching { shareFitCourseFile(context, name, points) }
+                .onFailure {
+                    appViewModel.showMessage(
+                        UiText.Res(
+                            R.string.map_screen_share_failed_error,
+                            listOf(it.message?.let(UiText::Plain) ?: UiText.Res(R.string.common_unknown)),
+                        ),
+                    )
+                }
+        }
+    }
+
     fun startDownload() {
         if (downloadState.running) return
         val bounds = controller.visibleBounds()
@@ -2192,6 +2352,32 @@ fun MapScreen(appViewModel: AppViewModel) {
             // Bewusst nicht in `scope` (der stirbt beim Tab-Wechsel mitsamt
             // dem halbfertigen Download), sondern im App-Scope; die
             // Abschlussmeldung kommt ueber den geteilten Meldungskanal zurueck.
+            is OfflineDownloadPlan.Ready -> OfflineDownloadController.start(
+                context = context,
+                style = mapStyle,
+                bounds = bounds,
+                plan = plan,
+                name = context.getString(
+                    R.string.map_screen_offline_region_name,
+                    context.getString(mapStyle.labelRes),
+                    formats.dateFull(LocalDate.now()),
+                ),
+                onMessage = appViewModel::showMessage,
+            )
+        }
+    }
+
+    fun startDownloadAlongRoute(points: List<TrackPoint>) {
+        if (downloadState.running || points.size < 2) return
+        val padDeg = 0.015
+        val builder = LatLngBounds.Builder()
+        for (p in points) {
+            builder.include(LatLng(p.lat - padDeg, p.lon - padDeg))
+            builder.include(LatLng(p.lat + padDeg, p.lon + padDeg))
+        }
+        val bounds = runCatching { builder.build() }.getOrNull() ?: return
+        when (val plan = planOfflineDownload(bounds, 12.0, mapStyle)) {
+            is OfflineDownloadPlan.Rejected -> appViewModel.showMessage(plan.message)
             is OfflineDownloadPlan.Ready -> OfflineDownloadController.start(
                 context = context,
                 style = mapStyle,
@@ -2255,6 +2441,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                 exploredTiles = appViewModel::exploredTilesForPlanning,
                 preferNewWays = discoveryMode.preferNewWays,
                 riddenWays = appViewModel::riddenWaysForPlanning,
+                preferredDirection = roundTripDirection,
             )
         }
     }
@@ -2288,7 +2475,7 @@ fun MapScreen(appViewModel: AppViewModel) {
         RouteGenerationController.open(
             RouteTarget(
                 distanceKm = distanceKm,
-                ascentPreference = AscentPreference.MODERAT,
+                ascentPreference = roundTripAscent,
                 durationH = null,
                 speedKmh = 0.0,
                 intensity = SessionIntensity.GRUNDLAGE,
@@ -2378,6 +2565,11 @@ fun MapScreen(appViewModel: AppViewModel) {
     fun runNavigateRide(ride: Ride) {
         pendingNavigateRideId = null
         locationGranted = true
+        rerouteController.reset()
+        reroutingBusy = false
+        if (activeGhostRideId == null && !ride.indoor && !ride.planned) {
+            activeGhostRideId = ride.id
+        }
         navState = null
         navRideId = ride.id
         navLabel = ride.name
@@ -2420,6 +2612,9 @@ fun MapScreen(appViewModel: AppViewModel) {
         val route = routeOverride ?: plannedRoute ?: return
         if (route.points.size < 2) return
         locationGranted = true
+        rerouteController.reset()
+        reroutingBusy = false
+        activeGhostRideId = null
         navState = null
         navRideId = null
         val plannedLabel = context.getString(R.string.map_screen_planned_route_label)
@@ -2801,12 +2996,14 @@ fun MapScreen(appViewModel: AppViewModel) {
     val rideAsRouteRequest by appViewModel.rideAsRouteRequest.collectAsStateWithLifecycle()
     LaunchedEffect(rideAsRouteRequest) {
         val rideId = rideAsRouteRequest ?: return@LaunchedEffect
+        val ghostRef = appViewModel.consumeRideAsRouteGhostId()
         appViewModel.consumeRideAsRouteRequest()
         if (isRecording) return@LaunchedEffect
         if (mode == MapMode.PLANEN) exitPlanning()
         if (generation.target != null) RouteGenerationController.close()
         roundTripSetupOpen = false
         selectedPlace = null
+        activeGhostRideId = ghostRef ?: rideId
         appViewModel.select(rideId)
     }
 
@@ -3094,6 +3291,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                     windEnabled = considerWind,
                     inSidePanel = inSidePanel,
                     autoStarting = generationStateForSheet.autoStartPending,
+                    onDownloadOfflineAlongRoute = { plannedRoute?.let { startDownloadAlongRoute(it.points) } },
                 )
             }
             DockedSheet.PLANUNG -> {
@@ -3157,11 +3355,17 @@ fun MapScreen(appViewModel: AppViewModel) {
                     onShare = {
                         plannedRoute?.let { shareRoute("trailscape-route", it.points) }
                     },
+                    onShareFit = {
+                        plannedRoute?.let { shareFitCourse("trailscape-route", it.points) }
+                    },
                     onNavigate = { navigatePlannedRoute() },
                     onHoverPoint = { hoverPoint = it },
                     onClose = { goToSheetStage(MapSheetStage.AUFGEZOGEN) },
                     bottomInset = bottomInsetForSheet,
                     inSidePanel = inSidePanel,
+                    onMoveWaypoint = { idx, delta -> changeWaypoints(moveWaypoint(waypoints, idx, delta)) },
+                    onReverseWaypoints = { changeWaypoints(reverseWaypoints(waypoints)) },
+                    onDownloadOfflineAlongRoute = { plannedRoute?.let { startDownloadAlongRoute(it.points) } },
                 )
             }
             DockedSheet.ORT -> placeForSheet?.let { card ->
@@ -3206,7 +3410,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                     onNavigate = { navigateRide(card) },
                     onShare = {
                         if (card.planned) {
-                            shareRoute(card.name, card.points)
+                            sharePlannedRoute = card.name to card.points
                         } else {
                             shareDialogRide = card
                         }
@@ -3260,6 +3464,10 @@ fun MapScreen(appViewModel: AppViewModel) {
                     onClose = { roundTripSetupOpen = false },
                     bottomInset = bottomInsetForSheet,
                     inSidePanel = inSidePanel,
+                    ascentPreference = roundTripAscent,
+                    onAscentPreferenceChange = { roundTripAscent = it },
+                    compassDirection = roundTripDirection,
+                    onCompassDirectionChange = { roundTripDirection = it },
                 )
             }
             DockedSheet.ERKUNDEN -> {
@@ -3418,6 +3626,42 @@ fun MapScreen(appViewModel: AppViewModel) {
                     )
                 }
 
+                activeOutdoorWorkout?.takeIf { !isRecording }?.let { armed ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.DirectionsBike,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.map_outdoor_workout_armed, armed.workout.title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalButton(onClick = ::startRecording) {
+                                Text(stringResource(R.string.map_outdoor_workout_start_recording))
+                            }
+                            IconButton(onClick = appViewModel::clearOutdoorWorkout) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.map_outdoor_workout_dismiss_cd),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 navTarget?.let { target ->
                     NavigationHud(
                         label = target.label,
@@ -3434,6 +3678,9 @@ fun MapScreen(appViewModel: AppViewModel) {
                             sprachansagenAn = neu
                         },
                         onStop = ::stopNavigation,
+                        rerouting = reroutingBusy,
+                        liveGhostDelta = liveGhostDelta,
+                        liveSegment = liveSegmentState,
                     )
                     // Der Kompass-Umschalter der Navi-Kamera, rechtsbuendig
                     // unter dem HUD: Fahrtrichtung oben <-> Nord oben; die
@@ -3923,6 +4170,9 @@ fun MapScreen(appViewModel: AppViewModel) {
                     offRoute = navState?.offRoute == true,
                     naechsteKurve = naechsteKurveInfo?.first?.richtung,
                     naechsteKurveM = naechsteKurveInfo?.second,
+                    rerouting = reroutingBusy,
+                    liveGhostDelta = liveGhostDelta,
+                    liveSegment = liveSegmentState,
                 )
             },
             onTogglePause = { RecordingRepository.togglePause() },
@@ -3942,6 +4192,16 @@ fun MapScreen(appViewModel: AppViewModel) {
             mapContent = if (isExpanded) mapPane else null,
             pointCount = livePoints.size,
             gpsSilentMinutes = gpsSilentMinutes,
+            liveSegment = liveSegmentState,
+            outdoorWorkout = outdoorWorkoutSnapshot,
+            onSkipWorkoutStep = {
+                outdoorWorkoutCtrl?.skipStep((elapsedMs / 1000L).toInt())
+                outdoorWorkoutSkipNonce++
+            },
+            onStopWorkout = {
+                appViewModel.clearOutdoorWorkout()
+                outdoorWorkoutSnapshot = null
+            },
         )
     }
 
@@ -3985,6 +4245,43 @@ fun MapScreen(appViewModel: AppViewModel) {
         if (rideModeDialogTheme) CockpitTheme { content() } else content()
     }
 
+    sharePlannedRoute?.let { (routeName, routePoints) ->
+        val content: @Composable () -> Unit = {
+            OneUiDialog(
+                onDismissRequest = { sharePlannedRoute = null },
+                title = { Text(stringResource(R.string.map_route_share_format_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareRoute(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_gpx_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareFitCourse(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_fit_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { sharePlannedRoute = null }) {
+                        Text(stringResource(R.string.common_action_cancel))
+                    }
+                },
+            )
+        }
+        if (rideModeDialogTheme) CockpitTheme { content() } else content()
+    }
+
     shareDialogRide?.let { ride ->
         val insights by appViewModel.insights.collectAsStateWithLifecycle()
         val content: @Composable () -> Unit = {
@@ -3995,6 +4292,43 @@ fun MapScreen(appViewModel: AppViewModel) {
                 onDismiss = { shareDialogRide = null },
                 // Wie im Tourdetail: „Herausforderung teilen" einer teilbaren Indoor-Tour.
                 extraRows = { de.trailscape.app.ui.rides.ChallengeShareRow(ride) },
+            )
+        }
+        if (rideModeDialogTheme) CockpitTheme { content() } else content()
+    }
+
+    sharePlannedRoute?.let { (routeName, routePoints) ->
+        val content: @Composable () -> Unit = {
+            OneUiDialog(
+                onDismissRequest = { sharePlannedRoute = null },
+                title = { Text(stringResource(R.string.map_route_share_format_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareRoute(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_gpx_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareFitCourse(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_fit_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { sharePlannedRoute = null }) {
+                        Text(stringResource(R.string.common_action_cancel))
+                    }
+                },
             )
         }
         if (rideModeDialogTheme) CockpitTheme { content() } else content()
@@ -4020,6 +4354,43 @@ fun MapScreen(appViewModel: AppViewModel) {
                 dismissButton = {
                     TextButton(onClick = { deleteDialogRide = null }) {
                         Text(stringResource(R.string.map_screen_delete_cancel_action))
+                    }
+                },
+            )
+        }
+        if (rideModeDialogTheme) CockpitTheme { content() } else content()
+    }
+
+    sharePlannedRoute?.let { (routeName, routePoints) ->
+        val content: @Composable () -> Unit = {
+            OneUiDialog(
+                onDismissRequest = { sharePlannedRoute = null },
+                title = { Text(stringResource(R.string.map_route_share_format_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareRoute(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_gpx_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                        TextButton(
+                            onClick = {
+                                sharePlannedRoute = null
+                                shareFitCourse(routeName, routePoints)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.map_route_share_fit_choice), modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { sharePlannedRoute = null }) {
+                        Text(stringResource(R.string.common_action_cancel))
                     }
                 },
             )
@@ -4418,6 +4789,24 @@ private suspend fun shareGpxFile(context: Context, name: String, points: List<Tr
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_SUBJECT, name)
         putExtra(Intent.EXTRA_TITLE, name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, context.getString(R.string.map_share_chooser_title)))
+}
+
+/** Teilt eine geplante Strecke als standardkonforme `.fit`-Strecke (Garmin/Wahoo). */
+private suspend fun shareFitCourseFile(context: Context, name: String, points: List<TrackPoint>) {
+    val uri = withContext(Dispatchers.IO) {
+        val dir = prepareShareDirectory(context.cacheDir)
+        val file = writeFitCourseFile(dir = dir, name = name, points = points)
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/octet-stream"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, name)
+        putExtra(Intent.EXTRA_TITLE, "$name.fit")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(send, context.getString(R.string.map_share_chooser_title)))

@@ -176,12 +176,13 @@ class StravaClient(
      *   Anfrage abgeht. Alle anderen Fehler kommen als
      *   [StravaUploadOutcome.Failed] zurueck.
      */
-    fun upload(ride: Ride): StravaUploadOutcome {
+    fun upload(ride: Ride, privacyTrimMeters: Double = 0.0): StravaUploadOutcome {
         if (!isStravaUploadable(ride)) {
             throw StravaException(StravaError.NOT_UPLOADABLE, "geplante Tour oder ohne Zeitstempel")
         }
         return catchingFailure {
-            val gpx = withGpxTrackType(rideToGpx(ride), "cycling")
+            val effectiveTrim = if (!ride.indoor && privacyTrimMeters > 0.0) privacyTrimMeters else 0.0
+            val gpx = withGpxTrackType(rideToGpx(ride, privacyTrimMeters = effectiveTrim), "cycling")
             val multipart = buildMultipartFormData(
                 buildList {
                     add(MultipartPart("data_type", "gpx"))

@@ -45,6 +45,9 @@ enum class BleNutzer {
      * Schalttaster laufen NICHT hierueber, sondern ueber `sensors/indoor/`.
      */
     INDOOR,
+
+    /** Reiner BLE-Leistungsmesser / klassische Rolle waehrend der Indoor-Fahrt. */
+    INDOOR_POWER,
 }
 
 /**

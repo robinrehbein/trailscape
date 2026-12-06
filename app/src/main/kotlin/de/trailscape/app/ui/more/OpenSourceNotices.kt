@@ -92,6 +92,12 @@ val libraryNotices: List<LicenseNotice> = listOf(
         license = UiText.Plain("Apache 2.0"),
         url = "https://github.com/google/filament",
     ),
+    // Indoor: 3D-Motor (Godot 4.4.1) fuer Streckenwelt & Garage-3D-Studio.
+    LicenseNotice(
+        name = UiText.Plain("Godot Engine 4.4.1"),
+        license = UiText.Plain("MIT — Copyright (c) 2014-present Godot Engine contributors"),
+        url = "https://godotengine.org",
+    ),
 )
 
 /**
