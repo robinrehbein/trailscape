@@ -56,4 +56,24 @@
     <!-- %1$s = streak ("5 weeks"), %2$s = progress ("42 of 60 km"); for screen readers -->
     <string name="wear_glance_cd">Streak %1$s, %2$s</string>
     <string name="wear_glance_open_cd">Open Trailscape</string>
+
+    <!-- broadcast/HeartRateBroadcastService.kt, broadcast/HrBroadcastScreen.kt -->
+    <string name="wear_hr_channel_name">BLE HR broadcast</string>
+    <string name="wear_hr_channel_description">Broadcasts heart rate over Bluetooth to Zwift or bike computers.</string>
+    <string name="wear_hr_button_label">BLE HR</string>
+    <string name="wear_hr_button_cd">Broadcast heart rate over Bluetooth</string>
+    <string name="wear_hr_status_starting">Starting…</string>
+    <string name="wear_hr_status_waiting">Ready · pair in Zwift</string>
+    <string name="wear_hr_status_connected">Connected</string>
+    <string name="wear_hr_status_connected_named">Connected · %1$s</string>
+    <string name="wear_hr_unit_bpm">bpm</string>
+    <string name="wear_hr_no_contact">Tighten watch fit</string>
+    <string name="wear_hr_notification_waiting">BLE HR ready</string>
+    <string name="wear_hr_notification_bpm">BLE · %1$d bpm</string>
+    <string name="wear_hr_error_bt_off">Bluetooth is turned off</string>
+    <string name="wear_hr_error_unsupported">BLE broadcasting is not supported</string>
+    <string name="wear_hr_error_permission">Bluetooth or sensor permission missing</string>
+    <string name="wear_hr_error_advertising">Could not start Bluetooth broadcast</string>
+    <string name="wear_hr_error_no_sensor">No heart rate sensor available</string>
+    <string name="wear_hr_error_foreground_service">Could not start BLE service in foreground</string>
 </resources>

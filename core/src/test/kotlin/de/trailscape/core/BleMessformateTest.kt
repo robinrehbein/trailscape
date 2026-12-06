@@ -86,6 +86,37 @@ class BleMessformateTest {
         assertNull(parsePulsMessung(bytes(0x08, 70, 0x01)))
     }
 
+    @Test
+    fun `Puls-Encoder 8 Bit mit und ohne Kontakt`() {
+        assertEquals(bytes(0x00, 0x00).toList(), kodierePulsMessung(0, null).toList())
+        assertEquals(bytes(0x00, 0x48).toList(), kodierePulsMessung(72, null).toList())
+        assertEquals(bytes(0x04, 0xB9).toList(), kodierePulsMessung(185, false).toList())
+        assertEquals(bytes(0x06, 0xFF).toList(), kodierePulsMessung(255, true).toList())
+    }
+
+    @Test
+    fun `Puls-Encoder 16 Bit little-endian`() {
+        assertEquals(bytes(0x01, 0x00, 0x01).toList(), kodierePulsMessung(256, null).toList())
+        assertEquals(bytes(0x07, 0x2C, 0x01).toList(), kodierePulsMessung(300, true).toList())
+    }
+
+    @Test
+    fun `Puls-Encoder klemmt Ausreisser auf 0 bis 65535`() {
+        assertEquals(bytes(0x00, 0x00).toList(), kodierePulsMessung(-5, null).toList())
+        assertEquals(bytes(0x01, 0xFF, 0xFF).toList(), kodierePulsMessung(70_000, null).toList())
+    }
+
+    @Test
+    fun `Puls-Encoder und Parser sind umkehrbar`() {
+        for (kontakt in listOf(null, false, true)) {
+            for (bpm in listOf(0, 45, 72, 140, 255, 256, 300, 65_535)) {
+                val geparst = parsePulsMessung(kodierePulsMessung(bpm, kontakt))!!
+                assertEquals(bpm, geparst.bpm)
+                assertEquals(kontakt, geparst.sensorKontakt)
+            }
+        }
+    }
+
     // ---------------------------------------------------------- Cycling Power
 
     @Test

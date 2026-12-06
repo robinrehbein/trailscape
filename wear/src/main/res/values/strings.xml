@@ -57,4 +57,24 @@
     <!-- %1$s = Serie („5 Wochen“), %2$s = Fortschritt („42 von 60 km“); für Screenreader -->
     <string name="wear_glance_cd">Serie %1$s, %2$s</string>
     <string name="wear_glance_open_cd">Trailscape öffnen</string>
+
+    <!-- broadcast/HeartRateBroadcastService.kt, broadcast/HrBroadcastScreen.kt -->
+    <string name="wear_hr_channel_name">BLE-Puls-Sender</string>
+    <string name="wear_hr_channel_description">Sendet die Herzfrequenz per Bluetooth an Zwift oder Radcomputer.</string>
+    <string name="wear_hr_button_label">BLE-Puls</string>
+    <string name="wear_hr_button_cd">Herzfrequenz per Bluetooth senden</string>
+    <string name="wear_hr_status_starting">Startet…</string>
+    <string name="wear_hr_status_waiting">Bereit · Zwift verbinden</string>
+    <string name="wear_hr_status_connected">Verbunden</string>
+    <string name="wear_hr_status_connected_named">Verbunden · %1$s</string>
+    <string name="wear_hr_unit_bpm">bpm</string>
+    <string name="wear_hr_no_contact">Uhr enger anlegen</string>
+    <string name="wear_hr_notification_waiting">BLE-Puls bereit</string>
+    <string name="wear_hr_notification_bpm">BLE · %1$d bpm</string>
+    <string name="wear_hr_error_bt_off">Bluetooth ist ausgeschaltet</string>
+    <string name="wear_hr_error_unsupported">BLE-Senden wird nicht unterstützt</string>
+    <string name="wear_hr_error_permission">Bluetooth- oder Sensor-Recht fehlt</string>
+    <string name="wear_hr_error_advertising">Bluetooth-Signal konnte nicht starten</string>
+    <string name="wear_hr_error_no_sensor">Kein Herzfrequenzsensor verfügbar</string>
+    <string name="wear_hr_error_foreground_service">BLE-Dienst konnte nicht im Vordergrund starten</string>
 </resources>
