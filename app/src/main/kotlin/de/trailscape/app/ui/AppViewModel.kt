@@ -3,12 +3,17 @@ package de.trailscape.app.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.data.ExplorerTilesCacheStore
+import de.trailscape.app.data.FavoriteRoutesStore
+import de.trailscape.app.data.PlanOverridesStore
 import de.trailscape.app.data.RideLoadCacheStore
 import de.trailscape.app.data.RideStorage
+import de.trailscape.app.data.RouteSignatureCacheStore
 import de.trailscape.app.data.SegmentStore
 import de.trailscape.app.data.TombstoneStore
+import de.trailscape.app.i18n.UiText
 import de.trailscape.app.record.RecordingRepository
 import de.trailscape.app.reminder.ReminderStore
 import de.trailscape.app.routing.RoutingServerSettings
@@ -16,52 +21,92 @@ import de.trailscape.app.routing.SegmentDownloads
 import de.trailscape.app.routing.SegmentOffer
 import de.trailscape.app.routing.SegmentSettings
 import de.trailscape.app.routing.describeSegmentOffer
+import de.trailscape.app.ui.rides.formatImprovementDe
 import de.trailscape.app.update.UpdateCheckResult
 import de.trailscape.app.update.UpdateChecker
+import de.trailscape.core.ActivityFileInput
+import de.trailscape.core.asPlanned
+import de.trailscape.core.asRidden
+import de.trailscape.core.EXPLORER_TILES_CHEAP_REFRESH_MAX
 import de.trailscape.core.ExplorerTile
 import de.trailscape.core.ExplorerTilesStore
+import de.trailscape.core.FamiliarRouteGroup
+import de.trailscape.core.GoalType
 import de.trailscape.core.HealthConnection
+import de.trailscape.core.HealthRoutePoint
 import de.trailscape.core.HealthSyncException
 import de.trailscape.core.HealthSyncReport
 import de.trailscape.core.HealthSyncService
 import de.trailscape.core.HttpClient
 import de.trailscape.core.KeyValueStore
+import de.trailscape.core.YearGoal
+import de.trailscape.app.widget.ShownWeekTarget
+import de.trailscape.core.maxYearGoalKm
+import de.trailscape.core.minYearGoalKm
 import de.trailscape.core.ReminderSettings
+import de.trailscape.core.RiddenWaysIndex
+import de.trailscape.core.RiddenWaysSnapshot
+import de.trailscape.core.RiddenWaysStore
 import de.trailscape.core.Ride
 import de.trailscape.core.RideLoad
 import de.trailscape.core.RideSummary
+import de.trailscape.core.RouteComparison
+import de.trailscape.core.RouteConsentRequest
+import de.trailscape.core.RouteSignature
 import de.trailscape.core.RouteTarget
 import de.trailscape.core.SegmentNewBest
 import de.trailscape.core.SegmentRegistry
 import de.trailscape.core.SyncConfig
 import de.trailscape.core.SyncResult
+import de.trailscape.core.TrackPoint
 import de.trailscape.core.TrainingPlan
 import de.trailscape.core.TrainingPlanStore
 import de.trailscape.core.TrainingProfile
 import de.trailscape.core.VitalsHistory
 import de.trailscape.core.VitalsSummary
+import de.trailscape.core.attachRouteToRide
+import de.trailscape.core.bulkImportFailureText
+import de.trailscape.core.bulkImportMessage
 import de.trailscape.core.collectExplorerTiles
+import de.trailscape.core.collectRouteSignatures
+import de.trailscape.core.compareOnRoute
+import de.trailscape.core.decodeRouteConsentRequests
+import de.trailscape.core.encodeRouteConsentRequests
+import de.trailscape.core.explorerTilesCacheGaps
+import de.trailscape.core.explorerTilesNewInRide
 import de.trailscape.core.formatDuration
+import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.RiderAvatarStore
 import de.trailscape.core.getSyncConfig
-import de.trailscape.core.healthSyncInitialWindowMs
+import de.trailscape.core.groupFamiliarRoutes
+import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.core.i18n.coreTexts
 import de.trailscape.core.loadPlan
+import de.trailscape.core.mergeRouteConsentRequests
+import de.trailscape.core.outdoorRides
 import de.trailscape.core.readVitalsHistory
 import de.trailscape.core.retainRidesInSegmentRegistry
 import de.trailscape.core.ridesNeedingSegmentUpdate
+import de.trailscape.core.routeConsentStorageKey
+import de.trailscape.core.routeSignature
 import de.trailscape.core.savePlan
 import de.trailscape.core.shouldShowShortSleeperHint
 import de.trailscape.core.syncRides
 import de.trailscape.core.toLocalRideSummary
 import de.trailscape.core.updateSegmentRegistry
+import de.trailscape.core.withVitalsDiagnostics
 import de.trailscape.core.writeBackupJson
 import de.trailscape.core.writeVitalsHistory
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,9 +118,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,38 +134,89 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Die Hauptbereiche als navigierbarer Wert (siehe [AppViewModel.requestTab]).
  *
- * Reihenfolge wie in der Navigationsleiste (`ui/TrailscapeApp.kt`): [HOME] ist
- * die Startseite „Heute" und damit der erste Tab, danach [MAP], [RIDES] und
- * [TRAINING] — vier gleichrangige Ziele in der schwebenden Kapsel.
+ * Reihenfolge wie in der Navigationsleiste (`ui/AppNavigation.kt`,
+ * [SHELL_TABS]): [HOME] ist die Startseite „Heute" und damit der erste Tab,
+ * danach [MAP], [INDOOR] und [RIDES] („Verlauf") — vier gleichrangige Ziele in
+ * der schwebenden Kapsel (Seitenkarte `docs/ux/seitenkarte.md`, Umbau
+ * `docs/ux/umbau.md`).
  *
- * [MORE] ist der eine Wert, der **kein** Tab ist: „Mehr" liegt seit der
- * Fuehrung „Eine Leiste" hinter dem Zahnrad in den Kopfzeilen von Heute,
- * Touren und Training und ist ein gepushtes Ziel der Route „mehr" (siehe
- * `ui/TrailscapeApp.kt`). Der Aufzaehlungswert bleibt trotzdem bestehen: Ein
+ * Den frueheren Tab „Training" gibt es nicht mehr: Der Plan liegt im
+ * Indoor-Tab ([IndoorSegment.PLAN], siehe [AppViewModel.requestPlan]), der
+ * Fortschritt im Verlauf ([HistorySegment.PROGRESS], siehe
+ * [AppViewModel.requestProgress]).
+ *
+ * [MORE] ist der eine Wert, der **kein** Tab ist: Die Einstellungen liegen
+ * hinter dem Zahnrad in den Kopfzeilen aller vier Tabs und sind ein gepushtes
+ * Ziel der Route „mehr". Der Aufzaehlungswert bleibt trotzdem bestehen: Ein
  * gutes Dutzend Aufrufer — Leerzustaende, Hinweise, [requestMoreSection] —
- * bittet weiterhin schlicht um „den Mehr-Bereich" und braucht den Unterschied
+ * bittet weiterhin schlicht um „die Einstellungen" und braucht den Unterschied
  * zwischen Tab und gepushtem Ziel nicht zu kennen. Die Huelle loest ihn auf.
  */
-enum class AppTab { HOME, MAP, RIDES, TRAINING, MORE }
+enum class AppTab { HOME, MAP, INDOOR, RIDES, MORE }
 
 /**
- * Eine einzelne Zeile des Mehr-Tabs als Sprungziel (siehe
+ * Die Sichten des Tabs „Verlauf" (Segmente unter dem Titel).
+ *
+ * [ACHIEVEMENTS] ist der festgelegte Platz fuer die Erfolge
+ * (`docs/ux/umbau.md`, „Erfolge"): Solange es die Funktion nicht gibt oder sie
+ * ausgeschaltet ist, liefert [historySegments] das Segment nicht — der Platz
+ * bleibt unsichtbar.
+ */
+enum class HistorySegment { TOURS, PROGRESS, ACHIEVEMENTS }
+
+/**
+ * Die Sichten des Tabs „Indoor" (Segmente unter dem Titel).
+ *
+ * [CHALLENGES] und [ROOM] sind die festgelegten Plaetze fuer Herausforderungen
+ * und den Raum fuer Gruppenfahrten (`docs/ux/umbau.md`); [indoorSegments]
+ * liefert sie erst, wenn es die Funktion gibt.
+ */
+enum class IndoorSegment {
+    ROUTES,
+    PLAN,
+    CHALLENGES,
+    ROOM,
+
+    /**
+     * „Gemeinsam": der eine Platz fuer [ROOM] und [CHALLENGES] zusammen (zwei
+     * Abschnitte einer Sicht), weil vier Segmente nicht in die Zeile passen
+     * (`docs/ux/umbau.md`, „Platzfrage"). Wuensche nach [ROOM] oder
+     * [CHALLENGES] landen hier ([indoorSegmentTarget]).
+     */
+    TOGETHER,
+}
+
+/**
+ * Die gepushten Indoor-Ziele im `NavHost` (siehe `TrailscapeApp.kt`), alle
+ * ohne Navigationsleiste. Die Indoor-Startseite selbst ist **kein** solches
+ * Ziel, sondern der Tab [AppTab.INDOOR].
+ *
+ *  * [FLOW] — der Ablauf mit einer vorgewaehlten Strecke (Einheit des Tages
+ *    von „Heute", „Indoor fahren" und „In 3D ansehen" aus dem Tourdetail);
+ *    Zurueck fuehrt dorthin, woher man kam.
+ *  * [SETTINGS] — „Einstellungen → Indoor".
+ *  * [WORLDS], [DIAGNOSTICS] — Strecken auf dem Geraet und die Diagnose der
+ *    Darstellung, beide unter „Einstellungen → Indoor".
+ */
+enum class IndoorDestination { FLOW, SETTINGS, WORLDS, DIAGNOSTICS }
+
+/**
+ * Eine Unterseite der Einstellungen als Sprungziel (siehe
  * [AppViewModel.requestMoreSection]).
  *
- * Bewusst nur die Zeilen, auf die von aussen verwiesen wird — nicht alle acht.
+ * Bewusst nur die Seiten, auf die von aussen verwiesen wird — nicht alle.
  * Ein Aufzaehlungswert ohne Verweis waere ein Versprechen ohne Einloeser; die
- * Zuordnung Wert → Gruppe steht an genau einer Stelle
- * (`ui/more/MoreScreen.kt`, `moreGroupIndex`).
+ * Zuordnung Wert → Seite steht an genau einer Stelle (`ui/more/MoreScreen.kt`).
  */
 enum class MoreSection {
     /** „Profil" — Alter, Gewicht, Zeitbudget, HFmax/FTP. */
     PROFILE,
 
-    /** „Daten & Backup" — Einzel-, Archiv- und Backup-Import. */
-    BACKUP,
-
     /** „Health Connect" — Uhr verbinden, Vitalwerte holen. */
     HEALTH,
+
+    /** „Strava" — Konto verbinden (z. B. nachdem Strava den Zugang entzogen hat). */
+    STRAVA,
 }
 
 /**
@@ -171,6 +270,10 @@ class AppViewModel(
     private val rideLoadCache: de.trailscape.core.RideLoadFactsStore = AppServices.rideLoadCacheStore,
     /** Persistenter Kachel-Cache der Entdeckt-Kacheln (siehe [ExplorerTilesCacheStore]). */
     private val explorerTilesStore: ExplorerTilesStore = AppServices.explorerTilesCacheStore,
+    /** Persistenter Signatur-Cache des Rundenvergleichs (siehe [RouteSignatureCacheStore]). */
+    private val routeSignatureStore: RouteSignatureCacheStore = AppServices.routeSignatureCacheStore,
+    /** Persistenter Wege-Cache fuer „Neue Wege" (siehe `data/RiddenWaysCacheStore.kt`). */
+    private val riddenWaysStore: RiddenWaysStore = AppServices.riddenWaysCacheStore,
     /** Loesch-Merkzettel des Selfhost-Syncs (siehe [TombstoneStore]). */
     private val tombstoneStore: TombstoneStore = AppServices.tombstoneStore,
     /** Persistente Segment-Registry der lokalen Bestleistungen (siehe [SegmentStore]). */
@@ -209,17 +312,32 @@ class AppViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /**
-     * Einmalige, kurze Hinweise fuer eine Snackbar (deutschsprachig). Der
-     * Screen, der gerade sichtbar ist, sammelt sie ein:
+     * Einmalige, kurze Hinweise fuer eine Snackbar, bereits in der App-Sprache
+     * aufgeloest (siehe [showMessage] mit [UiText]). Der Screen, der gerade
+     * sichtbar ist, sammelt sie ein:
      * ```kotlin
      * LaunchedEffect(Unit) { appViewModel.messages.collect { snackbarHostState.showSnackbar(it) } }
      * ```
      */
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    /** Stellt einen Hinweis in die Warteschlange (verwirft ihn bei vollem Puffer). */
+    /**
+     * Stellt einen fertigen Hinweis in die Warteschlange (verwirft ihn bei
+     * vollem Puffer). Fuer Texte, die schon aufgeloest sind — Fehlermeldungen
+     * aus `:core`, Namen. Neue Meldungen kommen als [UiText] (siehe unten).
+     */
     fun showMessage(text: String) {
         _messages.tryEmit(text)
+    }
+
+    /**
+     * Stellt einen Ressourcen-Hinweis in die Warteschlange. Er wird **sofort**
+     * in der aktuellen App-Sprache aufgeloest ([AppServices.localizedContext]):
+     * [messages] bleibt ein Strom fertiger Strings, und die Sammler in den
+     * Screens aendern sich nicht.
+     */
+    fun showMessage(text: UiText) {
+        showMessage(text.resolve(AppServices.localizedContext()))
     }
 
     // -------------------------------------------------------------------------
@@ -283,6 +401,226 @@ class AppViewModel(
     }
 
     // -------------------------------------------------------------------------
+    // Indoor-Ablauf oeffnen (docs/indoor.md, Abschnitt 10.1)
+    // -------------------------------------------------------------------------
+
+    private val _indoorRequest = MutableStateFlow<IndoorDestination?>(null)
+
+    /**
+     * Bitte an die Navigationshuelle, ein gepushtes Indoor-Ziel zu oeffnen —
+     * dasselbe Muster wie [tabRequest]: `TrailscapeApp()` navigiert und
+     * quittiert mit [consumeIndoorRequest]. Die Indoor-Startseite ist ein Tab:
+     * dafuer `requestTab(AppTab.INDOOR)`.
+     */
+    val indoorRequest: StateFlow<IndoorDestination?> = _indoorRequest.asStateFlow()
+
+    /** Bewusst ohne Vorgabewert: Jeder Aufrufer sagt, welches Ziel er meint. */
+    fun requestIndoor(destination: IndoorDestination) {
+        _indoorRequest.value = destination
+    }
+
+    private val _indoorTaskActive = MutableStateFlow(false)
+
+    /**
+     * Ob der Indoor-Tab gerade eine Aufgabe zeigt, die den ganzen Bildschirm
+     * braucht (Koppeln, Strecke vorbereiten, Fahrt, Auswertung) — dann treten
+     * Kapsel und Fahren-Knopf zurueck, wie bei [mapTaskActive] und
+     * [rideDetailOpen]. Auf der Startseite des Tabs ist der Wert `false`.
+     */
+    val indoorTaskActive: StateFlow<Boolean> = _indoorTaskActive.asStateFlow()
+
+    fun setIndoorTaskActive(active: Boolean) {
+        _indoorTaskActive.value = active
+    }
+
+    // -------------------------------------------------------------------------
+    // Segmente der Tabs „Indoor" und „Verlauf" als Sprungziel
+    // -------------------------------------------------------------------------
+
+    private val _pendingIndoorSegment = MutableStateFlow<IndoorSegment?>(null)
+
+    /**
+     * Das Segment, das der Indoor-Tab als Naechstes zeigen soll — dasselbe
+     * Muster wie [pendingRideDetail]: Der Wert wartet, bis der Tab in der
+     * Komposition ist, und wird mit [consumeIndoorSegmentRequest] quittiert.
+     */
+    val pendingIndoorSegment: StateFlow<IndoorSegment?> = _pendingIndoorSegment.asStateFlow()
+
+    fun consumeIndoorSegmentRequest() {
+        _pendingIndoorSegment.value = null
+    }
+
+    private val _pendingGoalEditor = MutableStateFlow(false)
+
+    /** Ob die Sicht „Plan" beim Erscheinen gleich das Blatt „Ziel festlegen" oeffnen soll. */
+    val pendingGoalEditor: StateFlow<Boolean> = _pendingGoalEditor.asStateFlow()
+
+    fun consumeGoalEditorRequest() {
+        _pendingGoalEditor.value = false
+    }
+
+    /**
+     * Oeffnet den Trainingsplan: Tab „Indoor", Segment „Plan". Jeder Knopf,
+     * der „Plan", „Diese Woche" oder „Dein Ziel" sagt, landet damit dort, wo
+     * er hinzeigt (Seitenkarte, Befund 9).
+     *
+     * @param openGoalEditor `true` oeffnet zusaetzlich das Blatt „Ziel
+     *   festlegen" — fuer den Knopf „Ziel festlegen" auf „Heute".
+     */
+    fun requestPlan(openGoalEditor: Boolean = false) {
+        _pendingGoalEditor.value = openGoalEditor
+        _pendingIndoorSegment.value = IndoorSegment.PLAN
+        requestTab(AppTab.INDOOR)
+    }
+
+    /** Oeffnet die Streckenwahl: Tab „Indoor", Segment „Strecken". */
+    fun requestIndoorRoutes() {
+        _pendingIndoorSegment.value = IndoorSegment.ROUTES
+        requestTab(AppTab.INDOOR)
+    }
+
+    /** Ausgewaehltes/erstelltes Workout fuer den direkten Start im Indoor-ERG-Modus. */
+    data class PendingIndoorWorkout(
+        val workout: de.trailscape.core.indoor.LibraryWorkout,
+        val startImmediately: Boolean = true,
+    )
+
+    private val _pendingIndoorWorkout = MutableStateFlow<PendingIndoorWorkout?>(null)
+    val pendingIndoorWorkout: StateFlow<PendingIndoorWorkout?> = _pendingIndoorWorkout.asStateFlow()
+
+    /** Startet (oder waehlt) ein strukturiertes Workout im Indoor-ERG-Modus. */
+    fun requestIndoorWorkout(
+        workout: de.trailscape.core.indoor.LibraryWorkout,
+        startImmediately: Boolean = true,
+    ) {
+        _pendingIndoorWorkout.value = PendingIndoorWorkout(workout, startImmediately)
+        requestIndoorRoutes()
+    }
+
+    fun consumeIndoorWorkoutRequest(): PendingIndoorWorkout? =
+        _pendingIndoorWorkout.value?.also { _pendingIndoorWorkout.value = null }
+
+    /** Strukturiertes Workout fuer die Live-Fuehrung draussen (WP5). */
+    data class ActiveOutdoorWorkout(
+        val workout: de.trailscape.core.indoor.ErgWorkout,
+        val ftpW: Double,
+    )
+
+    private val _activeOutdoorWorkout = MutableStateFlow<ActiveOutdoorWorkout?>(null)
+    val activeOutdoorWorkout: StateFlow<ActiveOutdoorWorkout?> = _activeOutdoorWorkout.asStateFlow()
+
+    fun startOutdoorWorkout(
+        workout: de.trailscape.core.indoor.ErgWorkout,
+        ftpW: Double,
+    ) {
+        _activeOutdoorWorkout.value = ActiveOutdoorWorkout(workout = workout, ftpW = ftpW)
+        requestTab(AppTab.MAP)
+    }
+
+    fun clearOutdoorWorkout() {
+        _activeOutdoorWorkout.value = null
+    }
+
+    /**
+     * Oeffnet die gespeicherten Herausforderungen: Tab „Indoor", Segment
+     * „Herausforderungen" — das Ziel von „Trailscape öffnen" nach dem Import
+     * einer Datei von aussen (`ChallengeImportActivity`).
+     */
+    fun requestChallenges() {
+        _pendingIndoorSegment.value = IndoorSegment.CHALLENGES
+        requestTab(AppTab.INDOOR)
+    }
+
+    private val _pendingRoomInvite = MutableStateFlow<String?>(null)
+
+    /**
+     * Ein von aussen geoeffneter Einladungslink zu einem Raum (`trailscape://room?…`),
+     * bis ihn der Abschnitt „Raum" uebernommen hat ([consumeRoomInvite]). Er wird
+     * nur vorgemerkt: Verbunden wird erst, wenn der Nutzer im Dialog „Raum
+     * beitreten" bestaetigt. Nie gespeichert, nie protokolliert (er enthaelt das
+     * Raum-Geheimnis).
+     */
+    val pendingRoomInvite: StateFlow<String?> = _pendingRoomInvite.asStateFlow()
+
+    fun consumeRoomInvite() {
+        _pendingRoomInvite.value = null
+    }
+
+    /**
+     * Oeffnet den Raum fuer Gruppenfahrten: Tab „Indoor", Segment „Gemeinsam",
+     * Abschnitt „Raum" — mit [inviteLink] gleich der Dialog „Raum beitreten".
+     * Das Ziel eines Einladungslinks von aussen (`MainActivity`).
+     */
+    fun requestRoom(inviteLink: String? = null) {
+        if (inviteLink != null) _pendingRoomInvite.value = inviteLink
+        _pendingIndoorSegment.value = IndoorSegment.ROOM
+        requestTab(AppTab.INDOOR)
+    }
+
+    private val _pendingHistorySegment = MutableStateFlow<HistorySegment?>(null)
+
+    /** Das Segment, das der Verlauf als Naechstes zeigen soll (wie [pendingIndoorSegment]). */
+    val pendingHistorySegment: StateFlow<HistorySegment?> = _pendingHistorySegment.asStateFlow()
+
+    fun consumeHistorySegmentRequest() {
+        _pendingHistorySegment.value = null
+    }
+
+    /** Oeffnet den Fortschritt: Tab „Verlauf", Segment „Fortschritt". */
+    fun requestProgress() {
+        _pendingHistorySegment.value = HistorySegment.PROGRESS
+        requestTab(AppTab.RIDES)
+    }
+
+    fun consumeIndoorRequest() {
+        _indoorRequest.value = null
+    }
+
+    /** Auf „Heute" gewaehlter Vorschlag der Einheit des Tages (Schluessel der Streckenwahl). */
+    private var indoorDayPick: String? = null
+
+    /**
+     * „Einheit des Tages fahren" auf „Heute": oeffnet den Indoor-Ablauf, und
+     * der Schritt Strecke zeigt den gewaehlten Vorschlag [key] vorausgewaehlt
+     * (docs/indoor/app.md, „Einheit des Tages").
+     */
+    fun requestIndoorDay(key: String?) {
+        indoorDayPick = key
+        requestIndoor(IndoorDestination.FLOW)
+    }
+
+    /** Holt den Vorschlag ab (einmal; der Indoor-Ablauf ruft es beim Anlegen). */
+    fun consumeIndoorDayPick(): String? = indoorDayPick.also { indoorDayPick = null }
+
+    /** In der Tourdetailansicht gewaehlte Tour oder Planung fuer „Indoor fahren". */
+    private var indoorRidePick: String? = null
+
+    /**
+     * „Indoor fahren" in der Tourdetailansicht: oeffnet den Indoor-Ablauf mit
+     * genau dieser Strecke vorausgewaehlt; bei einer gefahrenen Tour faehrt die
+     * Aussenfahrt als Mitfahrer mit (docs/indoor/app.md, „Drinnen nachfahren").
+     */
+    fun requestIndoorRide(rideId: String) {
+        indoorRidePick = rideId
+        requestIndoor(IndoorDestination.FLOW)
+    }
+
+    /** Holt die Tour ab (einmal; der Indoor-Ablauf ruft es beim Anlegen). */
+    fun consumeIndoorRidePick(): String? = indoorRidePick.also { indoorRidePick = null }
+
+    /** Tour, deren Strecke der Indoor-Ablauf als 3D-Vorschau zeigen soll (Idee 4, docs/indoor/vorschau.md). */
+    private var indoorPreviewPick: String? = null
+
+    /** „In 3D ansehen" im Tourdetail: oeffnet den Indoor-Ablauf direkt mit der Vorschau dieser Tour. */
+    fun requestIndoorPreview(rideId: String) {
+        indoorPreviewPick = rideId
+        requestIndoor(IndoorDestination.FLOW)
+    }
+
+    /** Holt die Tour fuer die Vorschau ab (einmal; der Indoor-Ablauf ruft es beim Anlegen). */
+    fun consumeIndoorPreviewPick(): String? = indoorPreviewPick.also { indoorPreviewPick = null }
+
+    // -------------------------------------------------------------------------
     // Trainingsempfehlung → Routenziel
     // -------------------------------------------------------------------------
 
@@ -301,18 +639,41 @@ class AppViewModel(
     val pendingRouteTarget: StateFlow<RouteTarget?> = _pendingRouteTarget.asStateFlow()
 
     /**
+     * Ob der Karten-Tab die Suche zum [pendingRouteTarget] sofort starten soll,
+     * statt nur das Panel mit „Routen suchen" zu oeffnen. Eine einfache `var`:
+     * Sie wird immer vor dem Ziel gesetzt und mit ihm zusammen abgeholt, beides
+     * auf dem Main-Thread.
+     */
+    private var pendingRouteAutoStart = false
+
+    /**
      * Uebergibt ein aus einer Einheit oder der Tagesempfehlung abgeleitetes
      * Ziel an den Karten-Tab und wechselt dorthin
-     * (`:core`: `routeTargetForSession` / `routeTargetForToday`).
+     * (`:core`: `routeTargetForSession` / `routeTargetForToday` /
+     * `firstRoundTarget`).
+     *
+     * @param autoStart `true` startet die Suche direkt (nur ab echtem
+     *   Standort, siehe MapScreen). Das gibt es nur nach einer ausdruecklichen
+     *   „Runde bauen"-Handlung — am Ende der Einfuehrung und bei der ersten
+     *   Runde auf „Heute". Die uebrigen Aufrufer (Training, Heute-Normalfall)
+     *   oeffnen weiterhin nur das Panel; dort entscheidet erst „Routen suchen".
      */
-    fun requestRouteGeneration(target: RouteTarget) {
+    fun requestRouteGeneration(target: RouteTarget, autoStart: Boolean = false) {
+        pendingRouteAutoStart = autoStart
         _pendingRouteTarget.value = target
         requestTab(AppTab.MAP)
     }
 
-    /** Quittiert das abgeholte Ziel (ruft der Karten-Screen). */
-    fun consumeRouteTarget() {
+    /**
+     * Quittiert das abgeholte Ziel (ruft der Karten-Screen).
+     *
+     * @return ob die Suche sofort starten soll (siehe [requestRouteGeneration]).
+     */
+    fun consumeRouteTarget(): Boolean {
+        val autoStart = pendingRouteAutoStart
+        pendingRouteAutoStart = false
         _pendingRouteTarget.value = null
+        return autoStart
     }
 
     // -------------------------------------------------------------------------
@@ -420,6 +781,41 @@ class AppViewModel(
     }
 
     // -------------------------------------------------------------------------
+    // Verlauf (Klartext): „Diese Tour nochmal fahren" → Tour als Route
+    // -------------------------------------------------------------------------
+
+    private val _rideAsRouteRequest = MutableStateFlow<String?>(null)
+    private var rideAsRouteGhostId: String? = null
+
+    /**
+     * Die Tour, deren Spur der Karten-Tab als **Route** uebernehmen soll —
+     * ausgeloest ueber „Diese Tour nochmal fahren" in der Detailansicht
+     * (`ui/rides/RideDetailScreen.kt`). Dasselbe gehaltene Muster wie
+     * [showRideOnMapRequest], aus demselben Grund (Tab-Wechsel dazwischen).
+     *
+     * Anders als dort soll die Spur nicht nur *gezeigt*, sondern als geplante
+     * Route geladen werden, mit der man losfahren kann. Was genau daraus wird
+     * (Abbiegehinweise, Neuberechnung), entscheidet der Karten-Screen, der den
+     * Wert abholt und mit [consumeRideAsRouteRequest] quittiert.
+     */
+    val rideAsRouteRequest: StateFlow<String?> = _rideAsRouteRequest.asStateFlow()
+
+    /** Bittet den Karten-Tab, die Tour [rideId] als Route zu laden, und wechselt dorthin. */
+    fun requestRideAsRoute(rideId: String, ghostReferenceRideId: String? = null) {
+        rideAsRouteGhostId = ghostReferenceRideId
+        _rideAsRouteRequest.value = rideId
+        requestTab(AppTab.MAP)
+    }
+
+    /** Quittiert die abgeholte Bitte (ruft der Karten-Screen). */
+    fun consumeRideAsRouteRequest() {
+        _rideAsRouteRequest.value = null
+    }
+
+    /** Optionale Referenz-Tour-ID fuer den Live-Outdoor-PR-Ghost. */
+    fun consumeRideAsRouteGhostId(): String? = rideAsRouteGhostId.also { rideAsRouteGhostId = null }
+
+    // -------------------------------------------------------------------------
     // Geplante Route → der Aufnahme-Knopf der Navigationshuelle
     // -------------------------------------------------------------------------
 
@@ -514,38 +910,26 @@ class AppViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // Leerzustand → passende Karte im Mehr-Tab
+    // Leerzustand → passende Seite der Einstellungen
     // -------------------------------------------------------------------------
 
     private val _pendingMoreSection = MutableStateFlow<MoreSection?>(null)
 
     /**
-     * Die Karte, zu der der Mehr-Tab als Naechstes scrollen soll — dasselbe
+     * Die Seite, die die Einstellungen als Naechstes oeffnen sollen — dasselbe
      * Muster wie [pendingRideDetail], aus demselben Grund: Zwischen dem Tippen
-     * im Leerzustand und dem Erscheinen des Mehr-Screens liegt ein Tab-Wechsel,
+     * im Leerzustand und dem Erscheinen der Einstellungen liegt ein Wechsel,
      * den ein einmaliges Ereignis nicht ueberleben wuerde.
      *
-     * ## Warum ueberhaupt
-     * Vier Leerzustaende („Touren importieren") riefen bis hierher nur
-     * `requestTab(AppTab.MORE)`. Der Nutzer landete damit **oben** in einer
-     * Liste aus neun Karten und sah zuerst das Profilformular; die Import-
-     * Knoepfe liegen in der zweiten Karte und dort noch einmal tiefer. Genau
-     * dieser Handgriff ist aber der, den die Einfuehrung selbst als „Schritt 1
-     * von 3" fuehrt.
-     *
-     * ## Warum kein direkter Dateiwaehler
-     * Der Launcher aus `ui/ActivityFileImport.kt` haette sich auch an jedem
-     * Leerzustand aufhaengen lassen. Dagegen sprechen zwei Dinge: Es gibt
-     * **vier** Importwege (Einzeldatei, ZIP-Archiv, Backup, Health Connect),
-     * und welcher der richtige ist, weiss nur der Nutzer — ein direkt
-     * geoeffneter Dateiwaehler entscheidet das fuer ihn und verschweigt die
-     * anderen drei. Ausserdem lernt er dabei nicht, wo der Import wohnt, und
-     * sucht ihn beim naechsten Mal erneut. Das Sprungziel zeigt ihm die Karte
-     * mit allen Wegen — einmal — und er findet sie danach selbst wieder.
+     * ## Wofuer
+     * Hinweise und Leerzustaende verweisen auf genau eine Seite (Profil,
+     * Uhr & Gesundheitsdaten, Strava); ohne Sprungziel landete man oben in
+     * der Liste und muesste die Seite selbst suchen. Der Tour-Import ist kein
+     * Sprungziel mehr: Er liegt im Verlauf („+").
      */
     val pendingMoreSection: StateFlow<MoreSection?> = _pendingMoreSection.asStateFlow()
 
-    /** Wechselt in den Mehr-Tab und scrollt dort zur Karte [section]. */
+    /** Oeffnet die Einstellungen direkt auf der Seite [section]. */
     fun requestMoreSection(section: MoreSection) {
         _pendingMoreSection.value = section
         requestTab(AppTab.MORE)
@@ -673,6 +1057,12 @@ class AppViewModel(
                 out = out,
                 rides = summaries.asSequence().mapNotNull { rideStorage.loadRide(it.id) },
                 profile = _profile.value,
+                yearGoal = _yearGoal.value,
+                climbBests = de.trailscape.app.indoor.ClimbBestStore.read(keyValueStore),
+                // Erfolge (`docs/erfolge.md`): der kleine gespeicherte Stand.
+                progress = de.trailscape.app.data.ErfolgeStore.shared.value,
+                // Garage: nur, wenn je etwas gewaehlt wurde (sonst bleibt das Backup wie bisher).
+                avatar = runCatching { RiderAvatarStore(keyValueStore).takeIf { it.hasSaved() }?.load() }.getOrNull(),
             )
         }
     }
@@ -680,6 +1070,31 @@ class AppViewModel(
     /** Laedt alle gespeicherten Touren neu. Die Auswahl bleibt erhalten. */
     fun refreshRides() {
         viewModelScope.launch { reloadRides() }
+    }
+
+    /**
+     * Meldung des Indoor-Ablaufs (`ui/indoor`), dass er eine Indoor-Tour
+     * ([Ride.indoor]) selbst ueber [RideStorage] gespeichert hat: Die Liste
+     * wird aus dem Index neu gelesen, damit Tourenliste, Wochenziel und
+     * Belastung die Fahrt sofort zeigen.
+     *
+     * Bewusst ohne Segment- und Kachel-Lauf: Eine Indoor-Fahrt hat keinen
+     * echten Ort (`docs/indoor.md` 10.2), `ridesNeedingSegmentUpdate` und
+     * `collectExplorerTiles` lassen sie ohnehin aus. Auch die Auswahl bleibt
+     * unangetastet — die Auswertung zeigt der Indoor-Ablauf selbst.
+     *
+     * @param rideId die ID der gespeicherten Tour (fuer kuenftige Zwecke wie
+     *   eine Auswahl; heute nur zur Nachvollziehbarkeit).
+     */
+    fun onIndoorRideSaved(rideId: String) {
+        viewModelScope.launch {
+            reloadRides()
+            if (_rides.value.none { it.id == rideId }) {
+                // Index noch ohne die Tour (z. B. Datei gerade erst atomar
+                // umbenannt): einmal nachlesen schadet nicht.
+                reloadRides()
+            }
+        }
     }
 
     /**
@@ -712,13 +1127,7 @@ class AppViewModel(
     private fun reportQuarantined(count: Int) {
         if (count <= 0 || quarantineReported) return
         quarantineReported = true
-        showMessage(
-            if (count == 1) {
-                "1 Tourdatei war unlesbar und liegt jetzt im Ordner „defekt“."
-            } else {
-                "$count Tourdateien waren unlesbar und liegen jetzt im Ordner „defekt“."
-            },
-        )
+        showMessage(UiText.Plural(R.plurals.rides_import_quarantined_count, count))
     }
 
     /**
@@ -730,13 +1139,19 @@ class AppViewModel(
      */
     private fun Ride.touchedNow(): Ride = copy(updatedAt = System.currentTimeMillis())
 
-    /** Speichert eine neue Tour, ergaenzt die Liste inkrementell und waehlt sie aus. */
-    fun addRide(ride: Ride) {
+    /**
+     * Speichert eine neue Tour, ergaenzt die Liste inkrementell und waehlt sie aus.
+     *
+     * @param selectAfter `false`, wenn die Tour nicht ausgewaehlt werden soll — die
+     *   Planung auf der Karte bleibt nach „Speichern" stehen, eine zusaetzlich
+     *   ausgewaehlte Tour laege dann unsichtbar unter ihr.
+     */
+    fun addRide(ride: Ride, selectAfter: Boolean = true) {
         viewModelScope.launch {
             val touched = ride.touchedNow()
             withContext(io) { rideStorage.saveRide(touched) }
             upsertSummary(touched.toSummary())
-            select(ride.id)
+            if (selectAfter) select(ride.id)
             // Segment-Bestleistungen im Hintergrund nachziehen — mit
             // Bestzeit-Hinweis, das hier ist eine neue Tour.
             refreshSegments(reportRideIds = setOf(ride.id))
@@ -754,15 +1169,202 @@ class AppViewModel(
      */
     fun addRides(newRides: List<Ride>) {
         if (newRides.isEmpty()) return
+        viewModelScope.launch { saveNewRides(newRides) }
+    }
+
+    /** Der eigentliche Speicherweg von [addRides] — aufrufbar, wo man auf das Ende warten muss. */
+    private suspend fun saveNewRides(newRides: List<Ride>) {
+        if (newRides.isEmpty()) return
+        val touched = newRides.map { it.touchedNow() }
+        withContext(io) { rideStorage.saveRides(touched) }
+        val byId = touched.associateBy { it.id }
+        allSummaries = (allSummaries.filterNot { it.id in byId } + byId.values.map { it.toSummary() })
+            .sortedByDescending { it.createdAt }
+        publishRides()
+        refreshSegments(reportRideIds = byId.keys)
+        refreshExplorerTilesIfEnabled()
+    }
+
+    // -------------------------------------------------------------------------
+    // Datei-Import (Teilen/Oeffnen und Mehrfachauswahl)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Reiht Importe hintereinander: Zwei gleichzeitig laufende Laeufe saehen
+     * die Touren des jeweils anderen noch nicht und liessen dieselbe Datei
+     * zweimal durch die Duplikatpruefung.
+     */
+    private val fileImportMutex = Mutex()
+
+    private val _fileImportsRunning = MutableStateFlow(0)
+
+    /** Laeuft gerade ein Datei-Import? Import-Knoepfe zeigen dann einen Spinner. */
+    val fileImportRunning: StateFlow<Boolean> = _fileImportsRunning
+        .map { it > 0 }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _fileImportFailure = MutableStateFlow<String?>(null)
+
+    /**
+     * Fehlertext, wenn sich von einem Import **keine** Datei lesen liess —
+     * fuer den stehenden Fehlerdialog (`ui/ActivityImportAction.kt`). Ein
+     * [StateFlow] statt einer Snackbar: Der Text muss stehen bleiben, bis
+     * jemand reagiert, und eine Drehung ueberleben.
+     */
+    val fileImportFailure: StateFlow<String?> = _fileImportFailure.asStateFlow()
+
+    /** Schliesst den Fehlerdialog aus [fileImportFailure]. */
+    fun dismissFileImportFailure() {
+        _fileImportFailure.value = null
+    }
+
+    private val _fileImportNotice = MutableStateFlow<FileImportNotice?>(null)
+
+    /**
+     * Die Ergebnismeldung des letzten Datei-Imports („7 importiert · 1 schon
+     * vorhanden · 1 unlesbar"), bis ein Screen sie anzeigt und mit
+     * [consumeFileImportNotice] quittiert (`FileImportNoticeEffect` in
+     * `ui/ActivityImportAction.kt`).
+     *
+     * Ein gehaltener Zustand statt [showMessage]: Beim Teilen aus einer
+     * anderen App steht die MainActivity waehrend des Imports still, der
+     * Tab-Wechsel in den Verlauf passiert erst im naechsten Frame danach. Eine
+     * einmalige Meldung fing bis dahin der Snackbar-Host des **alten** Tabs
+     * ein und verschwand mit ihm; beim Erststart (Einfuehrung davor) sammelte
+     * sie gar niemand. So wartet sie, bis der richtige Screen steht.
+     */
+    val fileImportNotice: StateFlow<FileImportNotice?> = _fileImportNotice.asStateFlow()
+
+    private val _importRecognition = MutableStateFlow<ImportRecognition?>(null)
+
+    /**
+     * Was eine per Teilen/Oeffnen gereichte **einzelne** Datei war (Planung
+     * oder gefahrene Tour), bis der Nutzer es bestaetigt oder umdreht. Der
+     * Dialog dazu steht in `ImportRecognitionHost`; mehrere Dateien und
+     * Importe aus dem App-Dialog laufen weiter ueber [fileImportNotice].
+     */
+    val importRecognition: StateFlow<ImportRecognition?> = _importRecognition.asStateFlow()
+
+    /** Schliesst den Erkennungs-Dialog, die Datei bleibt, wie erkannt. */
+    fun dismissImportRecognition() {
+        _importRecognition.value = null
+    }
+
+    /** Dreht die Erkennung einmalig um: Planung wird Tour und umgekehrt. */
+    fun flipImportRecognition() {
+        val recognition = _importRecognition.value ?: return
+        _importRecognition.value = null
+        setRidePlanned(recognition.rideId, !recognition.planned)
+    }
+
+    /**
+     * Wandelt eine Tour in eine Planung um ([planned] = `true`) oder eine
+     * Planung in eine gefahrene Tour. Die Punkte bleiben unveraendert; die
+     * Tour faellt aus Statistik, Wochenfortschritt, Fitness und
+     * Entdeckt-Kacheln (alle filtern ueber `Ride.planned`) bzw. kommt hinein.
+     *
+     * Der Weg ist derselbe wie beim Umbenennen: laden, aendern, speichern,
+     * Zusammenfassung ersetzen. `updatedAt` waechst (`asPlanned`/`asRidden`),
+     * damit der Selfhost-Sync die Aenderung per Last-Write-Wins uebernimmt --
+     * `planned` steht bereits in Tour-Datei, Sicherung und Index. Die
+     * Segment-Bestzeiten werden danach neu abgeglichen.
+     */
+    fun setRidePlanned(id: String, planned: Boolean) {
         viewModelScope.launch {
-            val touched = newRides.map { it.touchedNow() }
-            withContext(io) { rideStorage.saveRides(touched) }
-            val byId = touched.associateBy { it.id }
-            allSummaries = (allSummaries.filterNot { it.id in byId } + byId.values.map { it.toSummary() })
-                .sortedByDescending { it.createdAt }
-            publishRides()
-            refreshSegments(reportRideIds = byId.keys)
-            refreshExplorerTilesIfEnabled()
+            val current = _rides.value.firstOrNull { it.id == id } ?: return@launch
+            if (current.planned == planned || current.indoor) return@launch
+            val changed = withContext(io) {
+                val ride = rideStorage.loadRide(id) ?: return@withContext null
+                val now = System.currentTimeMillis()
+                val updated = if (planned) ride.asPlanned(now) else ride.asRidden(now)
+                rideStorage.saveRide(updated)
+                updated.toSummary()
+            } ?: return@launch
+            upsertSummary(changed)
+            refreshSegments()
+            showMessage(
+                UiText.Res(
+                    if (planned) R.string.gpxplan_flipped_to_planned_message else R.string.gpxplan_flipped_to_ridden_message,
+                    listOf(changed.name),
+                ),
+            )
+        }
+    }
+
+    /** Quittiert [notice] — nur, wenn inzwischen keine neuere Meldung darueber liegt. */
+    fun consumeFileImportNotice(notice: FileImportNotice) {
+        _fileImportNotice.compareAndSet(notice, null)
+    }
+
+    /**
+     * Importiert bereits eingelesene Aktivitaetsdateien (GPX/FIT) — der eine
+     * Weg fuer „Teilen an Trailscape", „Oeffnen mit" und die Mehrfachauswahl
+     * im App-Dialog.
+     *
+     * Laeuft im `viewModelScope`, nicht im Scope eines Screens: Eine Drehung
+     * mitten im Import darf ihn weder abbrechen noch (ueber einen neu
+     * gestarteten Aufruf) verdoppeln. Die Duplikatpruefung wartet, bis der
+     * Bestand geladen ist — beim Kaltstart ueber „Teilen" kommt der Import
+     * sonst vor den Touren an und wuerde gegen eine leere Liste pruefen.
+     *
+     * Das Ergebnis steht danach in [fileImportNotice]; liess sich gar nichts
+     * lesen oder scheiterte der Lauf selbst (Speicherfehler, volles Geraet),
+     * stattdessen in [fileImportFailure] — nie nur im Log.
+     *
+     * Bei genau einer neuen Tour wird sie ausgewaehlt; mit [openInHistory]
+     * springt die App ausserdem in den Verlauf und oeffnet sie dort. Tab- und
+     * Detailwunsch sind gehaltene Zustaende: Laeuft beim Erststart noch die
+     * Einfuehrung, greifen sie erst danach (siehe `TrailscapeApp`).
+     */
+    fun importActivityFiles(
+        files: List<ActivityFileInput>,
+        openInHistory: Boolean = false,
+    ): Job {
+        if (openInHistory) requestTab(AppTab.RIDES)
+        _fileImportsRunning.update { it + 1 }
+        return viewModelScope.launch {
+            try {
+                fileImportMutex.withLock {
+                    _ridesLoading.first { loading -> !loading }
+                    val texts = AppServices.coreTexts()
+                    val result = withContext(computation) {
+                        de.trailscape.core.importActivityFiles(files, allSummaries, texts = texts)
+                    }
+                    saveNewRides(result.rides)
+                    val single = result.rides.singleOrNull()
+                    single?.let { ride ->
+                        select(ride.id)
+                        if (openInHistory) {
+                            // Eine erkannte Route gehoert auf die Karte (dort ist sie
+                            // abzufahren), eine Aufzeichnung in die Tourdetails.
+                            if (ride.planned) requestShowRideOnMap(ride.id) else requestRideDetail(ride.id)
+                        }
+                    }
+                    val failure = bulkImportFailureText(result, texts = texts)
+                    if (failure != null) {
+                        _fileImportFailure.value = failure
+                    } else if (openInHistory && single != null && result.errors.isEmpty()) {
+                        // Teilen/Oeffnen einer einzelnen Datei: ein Dialog sagt, als was
+                        // sie erkannt wurde, und laesst es einmalig umdrehen -- er
+                        // ersetzt hier die Snackbar (Idee 7, siehe [importRecognition]).
+                        _importRecognition.value = ImportRecognition(single.id, single.name, single.planned)
+                    } else {
+                        _fileImportNotice.value = FileImportNotice(
+                            message = bulkImportMessage(result, texts = texts),
+                            errors = result.errors,
+                            inHistory = openInHistory,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _fileImportFailure.value = withCause(FILE_IMPORT_CRASH_MESSAGE, e)
+            } catch (e: OutOfMemoryError) {
+                _fileImportFailure.value = FILE_IMPORT_CRASH_MESSAGE
+            } finally {
+                _fileImportsRunning.update { it - 1 }
+            }
         }
     }
 
@@ -949,7 +1551,7 @@ class AppViewModel(
      *
      * ## Wer es setzt
      * Jeder Weg, auf dem ein Profil bewusst uebernommen wird, laeuft ueber
-     * [setProfile]: „Profil speichern" im Mehr-Tab, die Profilseite der
+     * [setProfile]: die Profilseite der Einstellungen (speichert sofort), die Profilseite der
      * Einfuehrung und der Backup-Import (ein wiederhergestelltes Profil ist
      * ebenso das eigene). Ueberspringt die Einfuehrung, ruft niemand
      * [setProfile] — und das Kennzeichen bleibt aus.
@@ -1087,8 +1689,11 @@ class AppViewModel(
      */
     private suspend fun syncVitals() {
         val now = LocalDateTime.now()
-        val days = vitalsHistory.daysToFetch(now, VITALS_WINDOW_DAYS)
+        // Hooks in den Block „Health Connect: Routen-Einzelfreigabe &
+        // Vitaldiagnose" weiter unten.
+        val days = vitalsDaysToFetch(now)
         val fresh = withContext(io) { healthSync.readVitals(days = days) }
+        attachVitalsDiagnostics(fresh)
         val merged = vitalsHistory.merge(fresh, now = now)
         vitalsHistory = merged
         _vitals.value = merged.toSummary(
@@ -1097,11 +1702,31 @@ class AppViewModel(
             unavailable = fresh.unavailable,
         )
         withContext(io) { runCatching { writeVitalsHistory(keyValueStore, merged) } }
+        // --- Klartext/Training: Zeitpunkt des letzten Vitalwerte-Syncs ---
+        _vitalsSyncedAt.value = now
     }
+
+    // -------------------------------------------------------------------------
+    // Klartext/Training (Anfang): Zeitpunkt des letzten Vitalwerte-Syncs
+    // -------------------------------------------------------------------------
+
+    private val _vitalsSyncedAt = MutableStateFlow<LocalDateTime?>(null)
+
+    /**
+     * Wann [syncVitals] in dieser Sitzung zuletzt erfolgreich durchlief —
+     * Grundlage der Quellzeile „Von deiner Uhr über Health Connect · heute
+     * 6:12" unter den Körperwerten des Trainings-Tabs. `null`, solange in
+     * dieser Sitzung noch kein Sync lief; die Zeile nennt dann keine Uhrzeit.
+     * Bewusst nicht gespeichert: Eine alte Uhrzeit von gestern waere eine
+     * Auskunft ueber einen Zustand, den niemand mehr geprueft hat.
+     */
+    val vitalsSyncedAt: StateFlow<LocalDateTime?> = _vitalsSyncedAt.asStateFlow()
+
+    // Klartext/Training (Ende)
 
     private val _lastSyncReport = MutableStateFlow<HealthSyncReport?>(null)
 
-    /** Bericht des letzten Imports — Grundlage der Diagnose im Mehr-Tab. */
+    /** Bericht des letzten Imports — Grundlage der Diagnose in den Einstellungen. */
     val lastSyncReport: StateFlow<HealthSyncReport?> = _lastSyncReport.asStateFlow()
 
     private val _healthConnection = MutableStateFlow<HealthConnection?>(null)
@@ -1109,11 +1734,47 @@ class AppViewModel(
     /** Zuletzt ermittelter Health-Connect-Status; `null` = noch nicht geprueft. */
     val healthConnection: StateFlow<HealthConnection?> = _healthConnection.asStateFlow()
 
-    /** Fragt den Health-Connect-Status ab und legt ihn in [healthConnection] ab. */
+    private val _healthHistoryAccess = MutableStateFlow<Boolean?>(null)
+
+    /**
+     * Stand der Historien-Freigabe (Daten aelter als 30 Tage): `true`
+     * erteilt, `false` moeglich, aber nicht erteilt, `null` unbekannt, nicht
+     * verbunden oder vom Geraet nicht unterstuetzt. Nur bei `false` bietet
+     * die Health-Karte die Freigabe an.
+     */
+    val healthHistoryAccess: StateFlow<Boolean?> = _healthHistoryAccess.asStateFlow()
+
+    /**
+     * Fragt den Health-Connect-Status ab und legt ihn in [healthConnection]
+     * (und den Stand der Historien-Freigabe in [healthHistoryAccess]) ab.
+     */
     suspend fun refreshHealthConnection(): HealthConnection {
         val connection = withContext(io) { healthSync.checkAvailability() }
         _healthConnection.value = connection
+        _healthHistoryAccess.value = if (connection.isReady) {
+            withContext(io) { healthSync.historyAccessStatus() }
+        } else {
+            null
+        }
         return connection
+    }
+
+    /**
+     * Fragt die Historien-Freigabe nach und holt, wenn sie erteilt wurde,
+     * sofort den einmaligen Lang-Import (bis zu 365 Tage Radfahrten).
+     *
+     * Direkt synchronisieren statt auf den naechsten Sync zu warten: Die
+     * Nutzerin hat gerade ausdruecklich „aeltere Fahrten holen" gewaehlt und
+     * erwartet ein Ergebnis, nicht einen stillen Zustandswechsel.
+     *
+     * @return der Bericht des Lang-Imports, `null` wenn die Freigabe
+     *   ausblieb. Wirft wie [syncHealthNow] [HealthSyncException].
+     */
+    suspend fun requestHealthHistoryAccess(): HealthSyncReport? {
+        val granted = withContext(io) { healthSync.requestHistoryAccess() }
+        refreshHealthConnection()
+        if (!granted) return null
+        return runHealthImport(reimportAll = false)
     }
 
     /**
@@ -1138,18 +1799,18 @@ class AppViewModel(
             runCatching {
                 val connection = refreshHealthConnection()
                 if (!connection.isReady) return@runCatching
-                val report = withContext(io) {
-                    healthSync.importWithReport(
-                        existing = _rides.value,
-                        loadRide = { rideStorage.loadRide(it) },
-                    )
+                try {
+                    runHealthImport(reimportAll = false)
+                } catch (e: HealthSyncException) {
+                    // Ein fehlgeschlagenes Speichern ist der eine Fehler, den
+                    // auch der stille Sync melden muss: Die Nutzerin sieht
+                    // sonst nie, dass Touren fehlen (bestaetigt ist zwar nur,
+                    // was gespeichert wurde, der naechste Versuch kann aber
+                    // genauso scheitern — etwa bei vollem Speicher). Jeder
+                    // andere Fehler bleibt still.
+                    if (e.message != healthSaveFailedMessage()) throw e
+                    showMessage(e.message)
                 }
-                // Ein fehlgeschlagenes Speichern ist der eine Fehler, den auch
-                // der stille Sync melden muss: Die Nutzerin sieht sonst nie,
-                // dass Touren fehlen (der Zeitstempel ist zwar
-                // zurueckgerollt, der naechste Versuch kann aber genauso
-                // scheitern — etwa bei vollem Speicher).
-                if (!applyReport(report)) showMessage(HEALTH_SAVE_FAILED_MESSAGE)
                 syncVitals()
             }
         }
@@ -1164,87 +1825,281 @@ class AppViewModel(
      * geeigneten Meldung — anders als [autoSyncHealth] wird der Fehler hier
      * bewusst nicht verschluckt.
      *
-     * @param reimportAll betrachtet wieder das volle 30-Tage-Fenster. Der
-     *   gespeicherte Zeitstempel wird dafuer **nicht** geloescht (das
-     *   Importfenster kommt ueber `since`): Wirft der Import — etwa weil
-     *   Health Connect zwischenzeitlich die Berechtigung entzogen hat —,
-     *   bleibt der bisherige Stand erhalten, statt den naechsten normalen
-     *   Sync unnoetig 30 Tage scannen zu lassen.
+     * @param reimportAll betrachtet wieder das volle Fenster (30 Tage, mit
+     *   Historien-Freigabe ein Jahr). Der gespeicherte Zeitstempel wird
+     *   dafuer **nicht** geloescht (das Importfenster kommt ueber `since`):
+     *   Wirft der Import — etwa weil Health Connect zwischenzeitlich die
+     *   Berechtigung entzogen hat —, bleibt der bisherige Stand erhalten,
+     *   statt den naechsten normalen Sync unnoetig das ganze Fenster scannen
+     *   zu lassen.
      */
     suspend fun syncHealthNow(reimportAll: Boolean = false): Int {
-        val report = withContext(io) {
-            healthSync.importWithReport(
-                existing = _rides.value,
-                loadRide = { rideStorage.loadRide(it) },
-                since = if (reimportAll) fullHealthWindowStart() else null,
-            )
-        }
-        if (!applyReport(report)) {
-            throw HealthSyncException(HEALTH_SAVE_FAILED_MESSAGE)
-        }
+        val report = runHealthImport(reimportAll)
         syncVitals()
         refreshHealthConnection()
         return report.imported.size
     }
 
-    /**
-     * Merkt sich den Bericht und persistiert alles, was er veraendert hat:
-     * neue Touren **und** bestehende Touren, die um Watch-Herzfrequenz
-     * angereichert wurden (gleiche ID, `saveRide` ueberschreibt sie).
-     *
-     * `importWithReport` hat den Import-Zeitstempel bereits auf das Ende des
-     * betrachteten Fensters gesetzt, bevor diese Methode ueberhaupt laeuft.
-     * Scheitert das Speichern (voller Datentraeger, IO-Fehler), waeren die
-     * Workouts damit endgueltig verloren: Sie lagen im gerade abgehakten
-     * Fenster und tauchen nie wieder auf. Deshalb wird der Zeitstempel dann
-     * auf den Fensteranfang ([HealthSyncReport.from]) zurueckgerollt — der
-     * naechste Sync betrachtet exakt denselben Zeitraum erneut.
-     *
-     * @return `false`, wenn das Speichern fehlgeschlagen ist (Zeitstempel
-     *   wurde zurueckgerollt). Der Aufrufer meldet das der Nutzerin.
-     */
-    private suspend fun applyReport(report: HealthSyncReport): Boolean {
-        _lastSyncReport.value = report
-        if (report.isEmpty) return true
+    /** Serialisiert alle Health-Imports, siehe [runHealthImport]. */
+    private val healthImportMutex = Mutex()
 
-        val saved = withContext(io) {
-            runCatching {
-                // touchedNow(): Auch die HF-Anreicherung bestehender Touren
-                // ist eine Bearbeitung, die der Selfhost-Sync per
-                // Last-Write-Wins zum Server tragen soll.
-                rideStorage.saveRides(report.imported.map { it.touchedNow() })
-                rideStorage.saveRides(report.mergedRides.map { it.touchedNow() })
+    /**
+     * Ein Health-Import samt Speichern und Nachlauf.
+     *
+     * **Im [viewModelScope], nicht im Scope des Aufrufers.** Die Knoepfe der
+     * Health-Karte starten den Import aus `rememberCoroutineScope()`. Verliess
+     * die Nutzerin waehrend eines langen Imports die Einstellungen, lief der
+     * blockierende Teil zwar zu Ende, das Speichern danach aber nicht mehr —
+     * mit abgehakten Zeitstempeln und ohne Touren auf der Platte. Jetzt wird
+     * der Aufrufer nur vom *Warten* befreit; die Arbeit laeuft weiter.
+     *
+     * **Unter [healthImportMutex].** Der Start-Sync ([autoSyncHealth]) und ein
+     * Tippen auf „Ältere Fahrten freigeben" sehen sonst beide „Lang-Import
+     * offen" und laesen dasselbe Jahr parallel. Duplikate entstuenden dank der
+     * festen Ride-IDs nicht, wohl aber die doppelte Last.
+     *
+     * **Speichern je Abschnitt.** Die Touren gehen ueber den
+     * `persist`-Rueckruf direkt aus `:core` auf die Platte; erst danach
+     * bestaetigt `:core` Zeitstempel und Lang-Import-Fortschritt. Scheitert das
+     * Speichern, ist also nichts abgehakt, was nicht gespeichert ist — ein
+     * Zurueckrollen wie frueher entfaellt.
+     *
+     * @throws HealthSyncException bei Lesefehlern oder, mit
+     *   [healthSaveFailedMessage], wenn das Speichern scheiterte.
+     */
+    private suspend fun runHealthImport(reimportAll: Boolean): HealthSyncReport =
+        viewModelScope.async {
+            healthImportMutex.withLock {
+                var anySaved = false
+                val result = withContext(io) {
+                    runCatching {
+                        healthSync.importWithReport(
+                            existing = _rides.value,
+                            loadRide = { rideStorage.loadRide(it) },
+                            // fullWindowStart() fragt Health Connect, darum
+                            // erst hier im IO-Dispatcher.
+                            since = if (reimportAll) healthSync.fullWindowStart() else null,
+                            // Geloeschte Touren nicht zurueckholen — der
+                            // Lang-Import liest ein ganzes Jahr, nach einer
+                            // entzogenen und neu erteilten Freigabe auch
+                            // erneut. Das traegt, weil Tombstones nicht
+                            // zeitlich verfallen: planSync verwirft einen nur,
+                            // wenn eine neuere Fassung die Tour wiederbelebt.
+                            excludedRideIds = runCatching { tombstoneStore.list() }
+                                .getOrDefault(emptyList())
+                                .mapTo(HashSet()) { it.id },
+                            persist = { slice ->
+                                try {
+                                    // touchedNow(): Auch die HF-Anreicherung
+                                    // bestehender Touren ist eine Bearbeitung,
+                                    // die der Selfhost-Sync per Last-Write-Wins
+                                    // zum Server tragen soll.
+                                    rideStorage.saveRides(slice.imported.map { it.touchedNow() })
+                                    rideStorage.saveRides(slice.mergedRides.map { it.touchedNow() })
+                                } catch (e: Exception) {
+                                    throw HealthSaveFailedException(e)
+                                }
+                                anySaved = true
+                                // Hook in den Block „Health Connect:
+                                // Routen-Einzelfreigabe & Vitaldiagnose"
+                                // weiter unten — je Abschnitt, damit die
+                                // Freigaben gespeicherter Touren auch einen
+                                // spaeteren Abbruch ueberleben.
+                                rememberRouteConsents(slice)
+                            },
+                        )
+                    }
+                }
+                result.fold(
+                    onSuccess = { report ->
+                        finishReport(report, quietSegments = report.historyImport || reimportAll)
+                        report
+                    },
+                    onFailure = { error ->
+                        if (anySaved) {
+                            // Ein Teil liegt schon auf der Platte: Liste und
+                            // Bestzeiten trotzdem nachziehen.
+                            reloadRides()
+                            refreshSegments()
+                        }
+                        throw when (error) {
+                            is HealthSaveFailedException -> HealthSyncException(healthSaveFailedMessage())
+                            else -> error
+                        }
+                    },
+                )
             }
-        }
-        if (saved.isFailure) {
-            withContext(io) { runCatching { healthSync.setLastImportAt(report.from) } }
-            // Die Liste trotzdem neu laden: Vielleicht ist ein Teil der Touren
-            // vor dem Fehler schon auf der Platte gelandet.
-            reloadRides()
-            refreshSegments()
-            return false
-        }
+        }.await()
+
+    /** Speichern eines Import-Abschnitts ist gescheitert (nur intern, siehe [runHealthImport]). */
+    private class HealthSaveFailedException(cause: Throwable) : Exception(cause)
+
+    /**
+     * Nachlauf eines erfolgreichen Imports: Bericht fuer die Health-Karte
+     * merken, Touren-Liste neu laden, Bestzeiten und Kacheln nachziehen.
+     *
+     * Gespeichert ist hier schon alles (siehe [runHealthImport]); der Bericht
+     * traegt deshalb keine Trackpunkte mehr und wird nur noch angezeigt.
+     *
+     * @param quietSegments rechnet die neuen Touren ohne Bestzeit-Hinweis in
+     *   die Segmente ein. Fuer den Jahres-Import und „Alles neu importieren":
+     *   Dort kommen Dutzende alter Fahrten auf einmal, und eine Flut von
+     *   „Neue Bestzeit"-Meldungen fuer Fahrten vom letzten Herbst waere
+     *   Rauschen, keine Neuigkeit.
+     */
+    private suspend fun finishReport(report: HealthSyncReport, quietSegments: Boolean) {
+        _lastSyncReport.value = report
+        if (report.isEmpty) return
 
         reloadRides()
         // Neue Touren mit Bestzeit-Hinweis einrechnen; die nur um
         // Herzfrequenz angereicherten (mergedRides) zieht der Abgleich ueber
         // ihr neues updatedAt still nach.
-        refreshSegments(reportRideIds = report.imported.mapTo(HashSet()) { it.id })
+        refreshSegments(
+            reportRideIds = if (quietSegments) emptySet() else report.imported.mapTo(HashSet()) { it.id },
+        )
         // Still: Importierte Touren sind meist alte Fahrten — ein „+12 neue
         // Kacheln entdeckt" gehoert nur hinter eine gerade beendete Fahrt.
         refreshExplorerTilesIfEnabled()
+    }
+
+    // =========================================================================
+    // >>> Health Connect: Routen-Einzelfreigabe & Vitaldiagnose — BEGINN
+    // Eigener Block (plus je ein Hook-Aufruf in syncVitals und runHealthImport).
+    // Logik in :core: HealthRouteConsent.kt, HealthDiagnostics.kt,
+    // HealthVitalsDerivation.kt. UI-Einstieg: ui/health/RouteConsent.kt.
+    // =========================================================================
+
+    private val _routeConsentPending = MutableStateFlow<List<RouteConsentRequest>>(emptyList())
+
+    /**
+     * Importierte Touren, deren GPS-Route Health Connect nur nach einer
+     * Einzel-Freigabe herausgibt (`ExerciseRouteResult.ConsentRequired`),
+     * neueste zuerst.
+     *
+     * Ueberlebt App-Neustarts (gespeichert unter [routeConsentStorageKey]):
+     * Der Import sieht eine Session nur einmal — beim naechsten Lauf ist sie
+     * ein Duplikat und wuerde nie wieder gemeldet. Abarbeiten per
+     * `rememberRouteConsentLauncher(appViewModel)` (ui/health/RouteConsent.kt),
+     * das den Freigabedialog zeigt und [applyConsentedRoute] aufruft.
+     */
+    val routeConsentPending: StateFlow<List<RouteConsentRequest>> = _routeConsentPending.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val stored = withContext(io) {
+                runCatching { decodeRouteConsentRequests(keyValueStore.getString(routeConsentStorageKey)) }
+                    .getOrDefault(emptyList())
+            }
+            if (stored.isNotEmpty()) {
+                _routeConsentPending.update { mergeRouteConsentRequests(stored, it) }
+            }
+        }
+    }
+
+    /** Nimmt die offenen Freigaben eines Import-Berichts auf (Hook in [runHealthImport]). */
+    private fun rememberRouteConsents(report: HealthSyncReport) {
+        if (report.routeConsentPending.isEmpty()) return
+        updateRouteConsents { mergeRouteConsentRequests(it, report.routeConsentPending) }
+    }
+
+    private fun updateRouteConsents(transform: (List<RouteConsentRequest>) -> List<RouteConsentRequest>) {
+        _routeConsentPending.update(transform)
+        viewModelScope.launch {
+            withContext(io) {
+                runCatching {
+                    // Den dann aktuellen Stand schreiben: Zwei schnelle
+                    // Aenderungen sollen sich nicht ueberholen.
+                    val current = _routeConsentPending.value
+                    if (current.isEmpty()) {
+                        keyValueStore.remove(routeConsentStorageKey)
+                    } else {
+                        keyValueStore.setString(routeConsentStorageKey, encodeRouteConsentRequests(current))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Verwirft eine offene Freigabe, ohne die Route zu holen. */
+    fun dismissRouteConsent(request: RouteConsentRequest) {
+        updateRouteConsents { list -> list.filterNot { it.sessionId == request.sessionId } }
+    }
+
+    /**
+     * Traegt eine per Einzel-Freigabe erhaltene Route in die importierte Tour
+     * ein und speichert sie.
+     *
+     * @param route Ergebnis von `ExerciseRouteRequestContract`, schon in
+     *   `:core`-Punkte umgewandelt. `null` = Dialog abgebrochen oder abgelehnt
+     *   — die Freigabe bleibt offen. Leer = Health Connect hat doch keine
+     *   Route; die Freigabe wird verworfen.
+     * @return `true`, wenn die Tour jetzt eine Route hat.
+     */
+    suspend fun applyConsentedRoute(request: RouteConsentRequest, route: List<HealthRoutePoint>?): Boolean {
+        if (route == null) return false
+        if (route.isEmpty()) {
+            dismissRouteConsent(request)
+            showMessage(UiText.Res(R.string.rides_health_route_missing_error))
+            return false
+        }
+        val ride = withContext(io) { runCatching { rideStorage.loadRide(request.rideId) }.getOrNull() }
+        if (ride == null || ride.points.isNotEmpty()) {
+            // Tour geloescht oder schon mit Route: nichts mehr zu tun.
+            dismissRouteConsent(request)
+            return ride != null
+        }
+        val heartRate = withContext(io) {
+            runCatching { healthSync.gateway.readHeartRate(request.start, request.end) }
+                .getOrDefault(emptyList())
+        }
+        val updated = attachRouteToRide(ride, route, heartRate).touchedNow()
+        val saved = withContext(io) { runCatching { rideStorage.saveRides(listOf(updated)) } }
+        if (saved.isFailure) {
+            showMessage(UiText.Res(R.string.rides_health_route_save_error))
+            return false
+        }
+        dismissRouteConsent(request)
+        reloadRides()
+        refreshSegments(reportRideIds = setOf(updated.id))
+        refreshExplorerTilesIfEnabled()
+        showMessage(UiText.Res(R.string.rides_health_route_added_status, listOf(ride.name)))
         return true
     }
 
     /**
-     * Beginn des vollen Importfensters („Alles neu importieren"): jetzt minus
-     * [healthSyncInitialWindowMs], gerechnet auf der absoluten Zeitachse —
-     * dieselbe Rechnung, die `:core` ohne gesetzten Zeitstempel anstellt.
+     * Traegt die Vitaldaten-Diagnose in den letzten Import-Bericht ein
+     * (Hook in [syncVitals]) — sie erscheint damit unter „Diagnose-Details"
+     * und im Problembericht.
      */
-    private fun fullHealthWindowStart(): LocalDateTime = LocalDateTime.ofInstant(
-        Instant.ofEpochMilli(System.currentTimeMillis() - healthSyncInitialWindowMs),
-        ZoneId.systemDefault(),
-    )
+    private fun attachVitalsDiagnostics(fresh: VitalsSummary) {
+        _lastSyncReport.update { it?.withVitalsDiagnostics(fresh) }
+    }
+
+    /**
+     * Wie viele Tage [syncVitals] liest. Normalerweise nur die Luecke seit dem
+     * letzten Lauf; **einmalig** nach diesem Update aber das volle Fenster,
+     * damit der Ruhepuls-Ersatz aus dem Nacht-Puls und die korrigierte
+     * Schlafsumme (ueberlappende Sitzungen) auch die bereits gespeicherte
+     * Historie nachtraeglich fuellen bzw. berichtigen.
+     */
+    private val vitalsDerivationBackfillKey = "trailscape.vitals.derivationBackfill.v1"
+
+    private suspend fun vitalsDaysToFetch(now: LocalDateTime): Int {
+        val regular = vitalsHistory.daysToFetch(now, VITALS_WINDOW_DAYS)
+        if (regular >= VITALS_WINDOW_DAYS) return regular
+        val done = withContext(io) {
+            runCatching { keyValueStore.getString(vitalsDerivationBackfillKey) != null }
+                .getOrDefault(true)
+        }
+        if (done) return regular
+        withContext(io) { runCatching { keyValueStore.setString(vitalsDerivationBackfillKey, "1") } }
+        return VITALS_WINDOW_DAYS
+    }
+
+    // =========================================================================
+    // <<< Health Connect: Routen-Einzelfreigabe & Vitaldiagnose — ENDE
+    // =========================================================================
 
     // -------------------------------------------------------------------------
     // Abgeleitete Trainingsauswertung
@@ -1264,21 +2119,37 @@ class AppViewModel(
      * also nie zwei gleichzeitige Zugriffe auf den Cache aus diesem Flow.
      */
     val insights: StateFlow<TrainingInsights> =
-        combine(_rides, _vitals, _profile) { rides, vitals, profile ->
-            Triple(rides, vitals, profile)
+        combine(_rides, _vitals, _profile, AppServices.appLanguage) { rides, vitals, profile, language ->
+            InsightsInput(rides, vitals, profile, language)
         }
-            .mapLatest { (rides, vitals, profile) ->
+            .mapLatest { input ->
                 computeInsights(
-                    rides = rides,
-                    vitals = vitals,
-                    profile = profile,
+                    rides = input.rides,
+                    vitals = input.vitals,
+                    profile = input.profile,
                     now = LocalDateTime.now(),
                     factsStore = rideLoadCache,
                     loadRide = { rideStorage.loadRide(it) },
+                    // Die Sprache ist Eingang des Flows: Nach einem Wechsel
+                    // rechnet die Auswertung ihre Saetze neu, statt die alten
+                    // stehen zu lassen (siehe docs/i18n.md).
+                    texts = coreTexts(input.language),
                 )
             }
             .flowOn(computation)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyTrainingInsights())
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                emptyTrainingInsights(texts = AppServices.coreTexts()),
+            )
+
+    /** Eingang von [insights] — ein Tupel mit sprechenden Namen. */
+    private data class InsightsInput(
+        val rides: List<RideSummary>,
+        val vitals: VitalsSummary?,
+        val profile: TrainingProfile,
+        val language: AppLanguage,
+    )
 
     /** Trainingslast einer einzelnen Tour; `null`, wenn sie unbekannt ist. */
     fun rideLoad(rideId: String): RideLoad? = insights.value.rideLoads[rideId]
@@ -1344,7 +2215,7 @@ class AppViewModel(
             for (info in ridesNeedingSegmentUpdate(registry, summaries)) {
                 // Eine Volltour zurzeit: laden, einrechnen, verwerfen.
                 val ride = withContext(io) { rideStorage.loadRide(info.id) } ?: continue
-                val update = updateSegmentRegistry(registry, ride)
+                val update = updateSegmentRegistry(registry, ride, AppServices.coreTexts())
                 registry = update.registry
                 if (info.id in reportRideIds) {
                     newBests += update.newBests
@@ -1365,19 +2236,17 @@ class AppViewModel(
             newBests.size == 1 -> {
                 val best = newBests.first()
                 showMessage(
-                    "Neue Bestzeit auf „${best.segmentName}“: ${formatDuration(best.timeS)}, " +
-                        "${formatImprovement(best.improvementS)} schneller.",
+                    UiText.Res(
+                        R.string.rides_segment_new_best_status,
+                        listOf(best.segmentName, formatDuration(best.timeS), formatImprovementDe(best.improvementS)),
+                    ),
                 )
             }
             // Mehrere auf einmal (z. B. Runden-Tour ueber mehrere Anstiege):
             // EINE Meldung statt einer Snackbar-Kaskade.
-            else -> showMessage("Neue Bestzeiten auf ${newBests.size} Segmenten.")
+            else -> showMessage(UiText.Plural(R.plurals.rides_segment_new_bests_count, newBests.size))
         }
     }
-
-    /** „14 s" unter einer Minute, sonst „1:15 min" — fuer die Bestzeit-Meldung. */
-    private fun formatImprovement(seconds: Int): String =
-        if (seconds < 60) "$seconds s" else "${formatDuration(seconds)} min"
 
     // -------------------------------------------------------------------------
     // Trainingsplan
@@ -1390,6 +2259,9 @@ class AppViewModel(
 
     /** Speichert den Plan; `null` loescht den gespeicherten Plan. */
     fun setPlan(plan: TrainingPlan?) {
+        if (plan == null || plan.createdAt != _plan.value?.createdAt) {
+            planOverridesStore.clear()
+        }
         _plan.value = plan
         viewModelScope.launch {
             withContext(io) { savePlan(trainingPlanStore, plan) }
@@ -1432,6 +2304,103 @@ class AppViewModel(
     }.getOrNull()
 
     // -------------------------------------------------------------------------
+    // Jahresziel
+    // -------------------------------------------------------------------------
+
+    private val _yearGoal = MutableStateFlow<YearGoal?>(null)
+
+    /**
+     * Das selbst gesetzte Jahresziel — `null`, solange keines gesetzt ist.
+     * Es gilt ueber den Jahreswechsel hinweg weiter: Wer sich 4000 km
+     * vornimmt, meint das im Januar wieder; der Stand dazu
+     * ([de.trailscape.core.yearGoalProgress]) beginnt mit dem Kalenderjahr
+     * von selbst bei null.
+     */
+    val yearGoal: StateFlow<YearGoal?> = _yearGoal.asStateFlow()
+
+    /**
+     * Setzt das Jahresziel; `null` entfernt es. Wer nur die Zahl aendert,
+     * behaelt den Tag, ab dem das Soll laeuft ([YearGoal.since]) — sonst
+     * liesse sich ein Rueckstand durch erneutes Speichern wegklicken.
+     */
+    /** Aussehen aus einem Backup (Garage); ueberschreibt das gespeicherte. */
+    fun restoreAvatar(avatar: RiderAvatar) {
+        viewModelScope.launch { withContext(io) { RiderAvatarStore(keyValueStore).save(avatar) } }
+    }
+
+    /**
+     * Stellt ein Jahresziel aus einem Backup wieder her — mit [YearGoal.since]
+     * wie gesichert (anders als [setYearGoalKm], das den Starttag neu setzt).
+     */
+    fun restoreYearGoal(goal: YearGoal) {
+        val value = goal.copy(targetKm = goal.targetKm.coerceIn(minYearGoalKm, maxYearGoalKm))
+        _yearGoal.value = value
+        viewModelScope.launch {
+            withContext(io) {
+                runCatching { keyValueStore.setString(YEAR_GOAL_STORAGE_KEY, value.encode()) }
+            }
+        }
+    }
+
+    fun setYearGoalKm(km: Int?) {
+        val today = LocalDate.now()
+        val value = km?.let {
+            val since = _yearGoal.value?.since?.takeIf { it.year == today.year } ?: today
+            YearGoal(targetKm = it.coerceIn(minYearGoalKm, maxYearGoalKm), since = since)
+        }
+        _yearGoal.value = value
+        viewModelScope.launch {
+            withContext(io) {
+                runCatching {
+                    if (value == null) {
+                        keyValueStore.remove(YEAR_GOAL_STORAGE_KEY)
+                    } else {
+                        keyValueStore.setString(YEAR_GOAL_STORAGE_KEY, value.encode())
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Notiert das Wochenziel, das die Startseite gerade zeigt, fuer das
+     * Startbildschirm-Widget ([ShownWeekTarget]) — `null` entfernt die Notiz.
+     * Geschrieben wird nur bei einer Aenderung; die Startseite ruft das bei
+     * jedem Aufbau.
+     */
+    fun rememberShownWeekTarget(monday: LocalDate, targetKm: Int?) {
+        val encoded = targetKm?.takeIf { it > 0 }?.let { ShownWeekTarget(monday, it).encode() }
+        if (encoded == lastShownWeekTarget) return
+        lastShownWeekTarget = encoded
+        viewModelScope.launch {
+            // Nacheinander schreiben: Zwei kurz aufeinander folgende Werte
+            // (Plan geladen, Auswertung noch nicht) liefen sonst parallel im
+            // IO-Pool, und der aeltere konnte als letzter landen.
+            shownWeekTargetMutex.withLock {
+                withContext(io) {
+                    runCatching {
+                        if (encoded == null) {
+                            keyValueStore.remove(ShownWeekTarget.STORAGE_KEY)
+                        } else {
+                            keyValueStore.setString(ShownWeekTarget.STORAGE_KEY, encoded)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Haelt die Schreibvorgaenge von [rememberShownWeekTarget] in ihrer Reihenfolge. */
+    private val shownWeekTargetMutex = Mutex()
+
+    /** Zuletzt notierter Wert von [rememberShownWeekTarget]; nur auf dem Hauptthread gelesen und geschrieben. */
+    private var lastShownWeekTarget: String? = null
+
+    private fun readYearGoal(): YearGoal? = runCatching {
+        YearGoal.decode(keyValueStore.getString(YEAR_GOAL_STORAGE_KEY))
+    }.getOrNull()
+
+    // -------------------------------------------------------------------------
     // Erinnerungen
     // -------------------------------------------------------------------------
 
@@ -1440,7 +2409,7 @@ class AppViewModel(
     /**
      * Einstellungen der lokalen Erinnerungen — drei Schalter und zwei
      * Uhrzeiten, ab Werk alle aus (siehe [ReminderSettings]). Gelesen wird der
-     * Wert von der Karte im Mehr-Tab; der Hintergrundlauf liest ihn
+     * Wert von der Seite in den Einstellungen; der Hintergrundlauf liest ihn
      * unabhaengig davon direkt aus dem Speicher, weil er ohne ViewModel laeuft.
      */
     val reminderSettings: StateFlow<ReminderSettings> = _reminderSettings.asStateFlow()
@@ -1450,7 +2419,7 @@ class AppViewModel(
      *
      * Den **Zeitplan** stellt diese Methode bewusst nicht um: Dafuer braucht
      * es einen `Context` (WorkManager), den das ViewModel nicht hat und nicht
-     * haben soll. Die Karte im Mehr-Tab ruft direkt im Anschluss
+     * haben soll. Die Seite in den Einstellungen ruft direkt im Anschluss
      * `ReminderScheduler.reschedule(context, settings)` mit **demselben**
      * Wert auf — dadurch haengt die Neuplanung nicht davon ab, ob dieses
      * Speichern schon durch ist.
@@ -1549,10 +2518,10 @@ class AppViewModel(
      * koennen, um „+3 neue Kacheln" melden zu duerfen. Wer das nicht braucht,
      * ruft [refreshExplorerTilesIfEnabled].
      *
-     * Geplante Routen zaehlen nicht mit — das filtert `collectExplorerTiles`
-     * in `:core` selbst; hier gehen schlicht die aktuellen Zusammenfassungen
-     * hinein. Fehler sind still: Ein nicht aktualisierter Kachelbestand
-     * kostet nur einen spaeteren Neuversuch.
+     * Geplante Routen und Indoor-Fahrten zaehlen nicht mit — das filtert
+     * `collectExplorerTiles` in `:core` selbst (`outdoorRides`); hier gehen
+     * schlicht die aktuellen Zusammenfassungen hinein. Fehler sind still: Ein
+     * nicht aktualisierter Kachelbestand kostet nur einen spaeteren Neuversuch.
      */
     private suspend fun refreshExplorerTiles() {
         // Vor dem Dispatcher-Wechsel gelesen: [allSummaries] gehoert dem
@@ -1580,6 +2549,441 @@ class AppViewModel(
     private fun refreshExplorerTilesIfEnabled() {
         if (!_explorerTilesEnabled.value) return
         viewModelScope.launch { refreshExplorerTiles() }
+    }
+
+    // -------------------------------------------- Karte: Aufgabe und Cockpit
+    // (Fuehrung „Klartext")
+
+    private val _mapTaskActive = MutableStateFlow(false)
+
+    /**
+     * Ob die Karte gerade eine **Aufgabe** zeigt — Ortskarte, „Runde ab hier",
+     * Vorschlaege oder Planung. Die Huelle blendet dann die Navigationskapsel
+     * samt Fahren-Knopf aus, damit die Karte Platz hat; heraus geht es ueber
+     * ✕ oder die Zurueck-Geste.
+     */
+    val mapTaskActive: StateFlow<Boolean> = _mapTaskActive.asStateFlow()
+
+    fun setMapTaskActive(active: Boolean) {
+        _mapTaskActive.value = active
+    }
+
+    private val _mapSheetUnderNav = MutableStateFlow(false)
+
+    /**
+     * Ob auf der Karte gerade das „Wohin?"-Blatt unter der Navigationskapsel
+     * liegt. Die Kapsel liegt dann flach auf dem Blatt statt zu schweben.
+     */
+    val mapSheetUnderNav: StateFlow<Boolean> = _mapSheetUnderNav.asStateFlow()
+
+    fun setMapSheetUnderNav(value: Boolean) {
+        _mapSheetUnderNav.value = value
+    }
+
+    private val _rideDetailOpen = MutableStateFlow(false)
+
+    /**
+     * Ob der Verlauf gerade eine Tour im Detail zeigt. Die Huelle blendet
+     * solange die Navigationskapsel aus — das Detail ist eine Ebene tiefer
+     * und hat seinen eigenen Zurueck-Weg.
+     */
+    val rideDetailOpen: StateFlow<Boolean> = _rideDetailOpen.asStateFlow()
+
+    fun setRideDetailOpen(open: Boolean) {
+        _rideDetailOpen.value = open
+    }
+
+    private val _cockpitRequest = MutableStateFlow(false)
+
+    /**
+     * Bitte, das Fahr-Cockpit zu oeffnen — vom Fahren-Knopf waehrend einer
+     * laufenden Aufzeichnung. Der Karten-Screen, in dem das Cockpit wohnt,
+     * loest sie nach dem Tab-Wechsel ein (dasselbe Muster wie
+     * [pendingRecordStart]).
+     */
+    val cockpitRequest: StateFlow<Boolean> = _cockpitRequest.asStateFlow()
+
+    fun requestRideCockpit() {
+        _cockpitRequest.value = true
+        requestTab(AppTab.MAP)
+    }
+
+    fun consumeCockpitRequest() {
+        _cockpitRequest.value = false
+    }
+
+    // ------------------------------------------------ Verlauf als Karte
+    // (Fuehrung „Klartext": „Alle Touren auf der Karte" im Verlauf)
+
+    private val _historyMapRequest = MutableStateFlow(false)
+
+    /**
+     * Bitte, den Verlauf als Karte zu zeigen — alle Spuren auf einmal plus die
+     * entdeckten Kacheln. Die Karte wohnt im Karten-Tab; der Verlauf schickt
+     * die Bitte und wechselt dorthin, ✕ fuehrt zurueck.
+     */
+    val historyMapRequest: StateFlow<Boolean> = _historyMapRequest.asStateFlow()
+
+    fun requestHistoryMap() {
+        _historyMapRequest.value = true
+        requestTab(AppTab.MAP)
+    }
+
+    fun consumeHistoryMapRequest() {
+        _historyMapRequest.value = false
+    }
+
+    /** Vereinfachte Spuren je Tour, gemerkt mit ihrem Stand ([RideSummary.updatedAt]). */
+    private val historyTrackCache = HashMap<String, Pair<Long, List<TrackPoint>>>()
+
+    /**
+     * Alle gefahrenen Spuren, je Tour auf hoechstens [HISTORY_TRACK_MAX_POINTS]
+     * Punkte ausgeduennt (jeder n-te Punkt, Start und Ziel bleiben) — genug
+     * fuer die Uebersicht, klein genug fuer eine einzige GeoJSON-Quelle mit
+     * hunderten Touren. Geplante Routen zaehlen nicht, nur Gefahrenes; ebenso
+     * wenig Indoor-Fahrten (`docs/indoor.md` 10.2) — ihre Spur ist virtuell. Beim
+     * ersten Aufruf wird jede Tour einmal von der Platte gelesen, danach
+     * kommen unveraenderte Touren aus dem Speicher.
+     */
+    suspend fun historyTracks(): List<List<TrackPoint>> = withContext(io) {
+        val summaries = allSummaries.filterNot { it.planned || it.indoor || it.id in pendingDeletionIds }
+        historyTrackCache.keys.retainAll(summaries.map { it.id }.toSet())
+        summaries.mapNotNull { summary ->
+            val cached = historyTrackCache[summary.id]
+            if (cached != null && cached.first == summary.updatedAt) return@mapNotNull cached.second
+            val points = runCatching { rideStorage.loadRide(summary.id)?.points }.getOrNull()
+                ?: return@mapNotNull null
+            val thinned = thinTrack(points, HISTORY_TRACK_MAX_POINTS)
+            historyTrackCache[summary.id] = summary.updatedAt to thinned
+            thinned
+        }
+    }
+
+    // ---------------------------------------------- Kacheln fuer die Routenwahl
+    // (Fuehrung „Klartext": „Neue Gegenden bevorzugen" im Blatt „Runde ab hier")
+
+    /**
+     * Die entdeckten Kacheln fuer die Rundkurs-Suche — auch dann, wenn der
+     * Kachel-Layer auf der Karte aus ist. Ist der Bestand noch nicht
+     * gerechnet, wird er es jetzt (der Cache in [explorerTilesStore] macht
+     * das ab dem zweiten Mal billig).
+     *
+     * Der Aufrufer ist meist der Routen-Controller auf `Dispatchers.IO`;
+     * [refreshExplorerTiles] liest aber [allSummaries], das dem Main-Thread
+     * gehoert. Deshalb wechselt der Aufruf dafuer auf Main (vom Main-Thread
+     * aus ohne Umweg), die eigentliche Rechnung laeuft dort wie immer auf [io].
+     * Touren in der Gnadenfrist einer Loeschung zaehlen hier noch mit — der
+     * Kachelbestand ist derselbe wie der des Layers.
+     */
+    suspend fun exploredTilesForPlanning(): Set<ExplorerTile> {
+        if (_explorerTiles.value.isEmpty()) {
+            withContext(Dispatchers.Main.immediate) { refreshExplorerTiles() }
+        }
+        return _explorerTiles.value
+    }
+
+    // ------------------------------------------------ Wege fuer die Routenwahl
+    // („Neue Wege" im Blatt „Runde ab hier", `core/…/RiddenWays.kt`)
+
+    /**
+     * Der Routen-Controller ist ein Singleton und merkt sich fuer „Andere
+     * Vorschläge" Methodenreferenzen auf dieses ViewModel — samt
+     * [riddenWaysSnapshot] (bei grossem Bestand rund 5 MB). Mit dem Ende des
+     * ViewModels laesst er sie los.
+     */
+    override fun onCleared() {
+        de.trailscape.app.ui.map.RouteGenerationController.releasePlanningSources()
+        super.onCleared()
+    }
+
+    /** Serialisiert [riddenWaysForPlanning] — „Andere Vorschläge" kurz nacheinander rechnet nicht doppelt. */
+    private val riddenWaysMutex = Mutex()
+
+    /**
+     * Zuletzt gerechneter Wege-Index samt Fingerabdruecken. Bleibt am
+     * ViewModel haengen (bei 10 000 km Bestand knapp 5 MB), damit jede
+     * weitere Suche nur noch vergleicht oder neue Touren dazumischt.
+     * Gefuellt wird er erst, wenn jemand „Neue Wege" waehlt.
+     */
+    @Volatile
+    private var riddenWaysSnapshot: RiddenWaysSnapshot? = null
+
+    /**
+     * Der Index der gefahrenen Wege fuer die Rundkurs-Suche
+     * (`:core`/[de.trailscape.core.updateRiddenWays]): beim ersten Mal aus
+     * dem Cache aufgebaut (Touren ohne Eintrag werden einmal geladen), danach
+     * inkrementell. `null` bei einem Fehler — die Suche laeuft dann ohne
+     * „Neue Wege" weiter, statt zu scheitern (und sagt das in ihren Hinweisen).
+     *
+     * ## Welche Touren
+     * Die sichtbare Liste [rides], nicht [allSummaries]: Eine Tour in der
+     * Gnadenfrist einer Loeschung ([pendingDeletionIds]) ist fuer die
+     * Nutzerin schon weg und soll ihre Wege nicht mehr als „bekannt" melden.
+     * Wird die Loeschung rueckgaengig gemacht, rechnet der naechste Aufruf
+     * nur diese eine Tour nach.
+     *
+     * ## Thread
+     * Der Aufrufer ist der [de.trailscape.app.ui.map.RouteGenerationController]
+     * auf `Dispatchers.IO`, nicht der Main-Thread. Deshalb wird nicht
+     * [allSummaries] (gehoert dem Main-Thread, siehe [publishRides]) gelesen,
+     * sondern der `StateFlow` [_rides], der von jedem Thread aus sicher ist.
+     *
+     * ## Abbruch
+     * [isCancelled] wird vor jeder Tour gefragt (der Controller reicht sein
+     * Abbruch-Flag hinein). Ein Abbruch wirft eine `CancellationException`
+     * weiter; der bisherige [riddenWaysSnapshot] bleibt, und der Store gibt
+     * seine Eintraege frei, ohne abzuraeumen — ein halber Index landet nirgends.
+     */
+    suspend fun riddenWaysForPlanning(isCancelled: () -> Boolean = { false }): RiddenWaysIndex? {
+        val summaries = _rides.value
+        return riddenWaysMutex.withLock {
+            withContext(io) {
+                try {
+                    de.trailscape.core.updateRiddenWays(
+                        previous = riddenWaysSnapshot,
+                        summaries = summaries,
+                        store = riddenWaysStore,
+                        loadRide = { rideStorage.loadRide(it) },
+                        isCancelled = isCancelled,
+                    ).also { riddenWaysSnapshot = it }.index
+                } catch (e: CancellationException) {
+                    // Nichts abraeumen, aber die Eintraege nicht am Singleton
+                    // haengen lassen (die schon gerechneten sind je Tour
+                    // vollstaendig und duerfen in die Datei).
+                    runCatching { riddenWaysStore.flush() }
+                    throw e
+                } catch (e: Exception) {
+                    // Auch nach einem Fehler nichts im Store festhalten.
+                    runCatching { riddenWaysStore.flush() }
+                    null
+                }
+            }
+        }
+    }
+
+    /**
+     * Wie viele Kacheln die Tour [rideId] zum ersten Mal befahren hat — fuer
+     * „Was die Tour gebracht hat" in der Detailansicht
+     * (`:core`/[explorerTilesNewInRide]).
+     *
+     * Nachgeschlagen wird immer, auch bei ausgeschaltetem Kachel-Layer: der
+     * Blick in den Cache ist billig und liefert `null`, wenn er unvollstaendig
+     * oder veraltet ist.
+     *
+     * ## Wann nachgerechnet wird
+     * Bei eingeschaltetem Layer ohne Bestand: voll ([refreshExplorerTiles]).
+     * Bei ausgeschaltetem Layer nur, wenn der Cache hoechstens
+     * [EXPLORER_TILES_CHEAP_REFRESH_MAX] Luecken hat
+     * ([explorerTilesCacheGaps]) — typisch direkt nach einer Aufzeichnung,
+     * wenn allein die neue Tour fehlt, oder bei der allerersten Tour.
+     * `collectExplorerTiles` laedt dann nur diese paar Touren. Sonst bliebe
+     * die Zeile „N neue Kacheln" gerade nach der Fahrt leer, obwohl sie dort
+     * am meisten sagt. Einen nie gecachten Bestand rechnet diese Ansicht
+     * dagegen nicht durch — wer den Layer nie einschaltet, bezahlt dafuer
+     * nichts.
+     */
+    suspend fun explorerTilesGainedBy(rideId: String): Int? {
+        if (_explorerTilesEnabled.value && _explorerTiles.value.isEmpty()) refreshExplorerTiles()
+        // Wie in [refreshExplorerTiles] vor dem Dispatcher-Wechsel gelesen.
+        val summaries = allSummaries
+        val lookup = suspend {
+            withContext(io) {
+                runCatching { explorerTilesNewInRide(rideId, summaries, explorerTilesStore) }.getOrNull()
+            }
+        }
+        lookup()?.let { return it }
+        val gaps = withContext(io) {
+            runCatching { explorerTilesCacheGaps(summaries, explorerTilesStore) }.getOrNull()
+        } ?: return null
+        if (gaps == 0 || gaps > EXPLORER_TILES_CHEAP_REFRESH_MAX) return null
+        refreshExplorerTiles()
+        return lookup()
+    }
+
+    // ------------------------------------------------- Rundenvergleich
+    // („Diese Runde bist du 5× gefahren — heute die 2. schnellste Zeit")
+
+    /**
+     * Serialisiert die Laeufe von [routeComparisonFor] — es scannt immer
+     * hoechstens einer den Bestand. Zwei Detailansichten kurz nacheinander
+     * (Tippen auf eine fruehere Fahrt in der Rundenkarte) laden so keine Tour
+     * doppelt: Der zweite Lauf findet den Cache vom ersten schon gefuellt.
+     */
+    private val routeComparisonMutex = Mutex()
+
+    /**
+     * Vergleich der Tour [rideId] mit allen anderen gefahrenen Touren auf
+     * derselben Strecke (`:core`/[compareOnRoute]) — fuer die Karte
+     * „Diese Runde" in der Detailansicht. `null`, wenn die Tour keine
+     * Wiederholung hat (oder zu kurz, geplant, ohne Zeit ist) und bei jedem
+     * Fehler: Ein kaputter Cache darf die Detailansicht nie stoeren.
+     *
+     * ## Kosten
+     * Die Signaturen kommen aus dem persistenten Cache
+     * ([routeSignatureStore], `route-cache/route-signatures.json`);
+     * `collectRouteSignatures` laedt nur Touren, deren Eintrag fehlt oder
+     * veraltet ist. **Der allererste Aufruf auf einem grossen Bestand laedt
+     * daher jede gefahrene Tour einmal von der Platte** (nacheinander, nie
+     * alle zugleich im Speicher) — bewusst in Kauf genommen; danach genuegt
+     * die Datei, und nach einer neuen Aufzeichnung fehlt nur diese eine Tour.
+     *
+     * ## Nebenlaeufigkeit
+     * Die Zusammenfassungen werden wie in [refreshExplorerTiles] vor dem
+     * Dispatcher-Wechsel gelesen ([allSummaries] gehoert dem Main-Thread).
+     * Der Lauf selbst steht unter [routeComparisonMutex] auf [io]; der Store
+     * ist zusaetzlich `@Synchronized`. Wird die Ansicht verlassen, laeuft ein
+     * begonnener Scan im Hintergrund zu Ende — sein Ergebnis landet im Cache,
+     * nicht verloren.
+     *
+     * ## Speicher
+     * Weder der Store noch dieser Aufruf halten die Signaturen dauerhaft:
+     * `flush` gibt die Eintraege des Stores frei (und schreibt nur, wenn sich
+     * etwas geaendert hat), und die Map der Signaturen ist eine lokale Variable
+     * — zurueck geht nur der [RouteComparison], der keine Zellen enthaelt. Das
+     * `flush` steht im `finally`, damit auch ein fehlgeschlagener Lauf nichts
+     * festhaelt.
+     *
+     * ## Aufraeumen
+     * Wie beim Kachel-Cache (`collectExplorerTiles` raeumt am Ende jedes
+     * Laufs per `retainAll` ab) wirft jeder Lauf die Eintraege geloeschter und
+     * geplanter Touren weg und schreibt den Stand fest. Gefiltert wird gegen
+     * [allSummaries], nicht gegen die sichtbare Liste: Eine schwebende,
+     * noch rueckgaengig machbare Loeschung behaelt ihren Eintrag. Verglichen
+     * wird dagegen nur mit der sichtbaren Liste ([rides]) — eine gerade
+     * geloeschte Tour taucht in der Karte nicht mehr auf.
+     */
+    suspend fun routeComparisonFor(rideId: String): RouteComparison? {
+        // Wie in [refreshExplorerTiles] vor dem Dispatcher-Wechsel gelesen.
+        val summaries = allSummaries
+        val visible = _rides.value
+        return routeComparisonMutex.withLock {
+            withContext(io) {
+                try {
+                    val signatures = collectRouteSignatures(
+                        rides = summaries,
+                        store = routeSignatureStore,
+                        loadRide = { rideStorage.loadRide(it) },
+                    )
+                    // Wie `collectRouteSignatures`: nur draussen gefahrene
+                    // Touren — Planungen und Indoor-Fahrten behalten keinen Eintrag.
+                    routeSignatureStore.retainAll(outdoorRides(summaries).mapTo(HashSet()) { it.id })
+                    compareOnRoute(rideId, visible, signatures)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } finally {
+                    routeSignatureStore.flush()
+                }
+            }
+        }
+    }
+
+    /**
+     * Fuer die Erfolge („Rundenkenner", `docs/erfolge.md`): wie oft die am
+     * haeufigsten gefahrene Runde gefahren wurde — aus denselben Signaturen
+     * und demselben Cache wie [routeComparisonFor]. `null` bei einem Fehler.
+     */
+    suspend fun achievementRounds(): de.trailscape.core.RoundAchievementFacts? {
+        val summaries = allSummaries
+        return routeComparisonMutex.withLock {
+            withContext(io) {
+                try {
+                    val signatures = collectRouteSignatures(
+                        rides = summaries,
+                        store = routeSignatureStore,
+                        loadRide = { rideStorage.loadRide(it) },
+                    )
+                    de.trailscape.core.roundAchievementFacts(summaries, signatures) {
+                        localOfEpochMs(it).toLocalDate()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } finally {
+                    routeSignatureStore.flush()
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Hausrunden (gewohnte Strecken Indoor & Outdoor)
+    // -------------------------------------------------------------------------
+
+    private val favoriteRoutesStore = FavoriteRoutesStore(keyValueStore)
+    private val planOverridesStore = PlanOverridesStore(keyValueStore)
+
+    /** Flexible Tagesverschiebungen/-tausche fuer den aktuellen Trainingsplan. */
+    val planOverrides: StateFlow<List<de.trailscape.core.PlanDayOverride>> = planOverridesStore.overrides
+
+    fun movePlanSessionDay(weekIndex: Int, fromDay: String, toDay: String) {
+        planOverridesStore.moveDay(weekIndex = weekIndex, fromDay = fromDay, toDay = toDay)
+    }
+
+    fun clearPlanOverrides() {
+        planOverridesStore.clear()
+    }
+
+    /** Angeheftete Touren/Planungen („Hausrunden“). */
+    val favoriteRouteIds: StateFlow<Set<String>> = favoriteRoutesStore.pinnedIds
+
+    private val _familiarRoutes = MutableStateFlow<List<FamiliarRouteGroup>>(emptyList())
+
+    /** Gruppierte Hausrunden (wiederholt gefahren oder angeheftet). */
+    val familiarRoutes: StateFlow<List<FamiliarRouteGroup>> = _familiarRoutes.asStateFlow()
+
+    private val extraRouteSignatures = HashMap<String, Pair<Pair<Long, Int>, RouteSignature?>>()
+
+    fun toggleFavoriteRoute(rideId: String): Boolean {
+        val pinned = favoriteRoutesStore.toggle(rideId)
+        refreshFamiliarRoutes()
+        return pinned
+    }
+
+    fun refreshFamiliarRoutes() {
+        val summaries = allSummaries
+        val visible = _rides.value
+        val pinned = favoriteRoutesStore.pinnedIds.value
+        viewModelScope.launch {
+            val groups = routeComparisonMutex.withLock {
+                withContext(io) {
+                    try {
+                        val combined = LinkedHashMap<String, RouteSignature>()
+                        combined += collectRouteSignatures(
+                            rides = summaries,
+                            store = routeSignatureStore,
+                            loadRide = { rideStorage.loadRide(it) },
+                        )
+                        val extraTargets = summaries.filter {
+                            (it.indoor && !it.planned) || (it.id in pinned && it.id !in combined)
+                        }
+                        for (info in extraTargets) {
+                            val fp = info.updatedAt to info.pointCount
+                            val cached = extraRouteSignatures[info.id]
+                            val sig = if (cached != null && cached.first == fp) {
+                                cached.second
+                            } else {
+                                val loaded = rideStorage.loadRide(info.id)
+                                val computed = loaded?.let { routeSignature(it.points) }
+                                extraRouteSignatures[info.id] = fp to computed
+                                computed
+                            }
+                            if (sig != null) combined[info.id] = sig
+                        }
+                        groupFamiliarRoutes(visible, combined, pinnedIds = pinned)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    } finally {
+                        routeSignatureStore.flush()
+                    }
+                }
+            }
+            _familiarRoutes.value = groups
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1732,19 +3136,18 @@ class AppViewModel(
                 )
             }
             showMessage(
-                when {
-                    // Kein Entwicklerdeutsch („nicht eingereiht") und kein
-                    // Rueckschluss, den nur wir ziehen koennen: WorkManager
-                    // lehnt praktisch nur bei fehlendem Speicher oder
-                    // eingeschraeteter App ab — beides loest ein neuer Versuch
-                    // nach dem Nachsehen.
-                    !started ->
-                        "Der Download der Kartendaten ließ sich nicht starten. " +
-                            "Prüfe, ob genug Speicher frei ist, und versuche es erneut."
-                    _segmentUnmeteredOnly.value ->
-                        "Kartendaten werden geladen, sobald WLAN da ist."
-                    else -> "Kartendaten werden geladen."
-                },
+                UiText.Res(
+                    when {
+                        // Kein Entwicklerdeutsch („nicht eingereiht") und kein
+                        // Rueckschluss, den nur wir ziehen koennen: WorkManager
+                        // lehnt praktisch nur bei fehlendem Speicher oder
+                        // eingeschraeteter App ab — beides loest ein neuer
+                        // Versuch nach dem Nachsehen.
+                        !started -> R.string.map_segments_download_start_error
+                        _segmentUnmeteredOnly.value -> R.string.map_segments_download_wifi_status
+                        else -> R.string.map_segments_download_status
+                    },
+                ),
             )
         }
     }
@@ -1825,6 +3228,7 @@ class AppViewModel(
                 deleteLocal = { rideStorage.deleteRide(it) },
                 listTombstones = { tombstoneStore.list() },
                 replaceTombstones = { tombstoneStore.replaceAll(it) },
+                texts = AppServices.coreTexts(),
             )
         }
         reloadRides()
@@ -1895,7 +3299,7 @@ class AppViewModel(
             } ?: return@launch
             startup.noticeVersion?.let { _updateAvailable.value = it }
             startup.announceVersion?.let {
-                showMessage("Version $it ist verfügbar — im Mehr-Tab herunterladen.")
+                showMessage(UiText.Res(R.string.more_update_available_status, listOf(it)))
             }
         }
     }
@@ -1916,7 +3320,7 @@ class AppViewModel(
                 reloadRides()
                 select(rideId)
                 RecordingRepository.clearFinishedRide()
-                showMessage("Tour gespeichert.")
+                showMessage(UiText.Res(R.string.rides_record_saved_status))
                 // Nach der Fahrt: die Entdeckt-Kacheln nachziehen und melden,
                 // wie viele davon neu sind — der eigentliche Reiz des Layers
                 // ist ja, dass eine Fahrt ihn veraendert. Der Vergleich
@@ -1928,7 +3332,7 @@ class AppViewModel(
                     refreshExplorerTiles()
                     val neue = (_explorerTiles.value - vorher).size
                     if (neue > 0) {
-                        showMessage("⊞ +$neue neue Kacheln entdeckt.")
+                        showMessage(UiText.Plural(R.plurals.map_explorer_new_tiles_count, neue))
                     }
                 }
                 // Nach der Fahrt: Segmente einrechnen und eine etwaige
@@ -1962,6 +3366,7 @@ class AppViewModel(
                     vitalsHistory = readVitalsHistory(keyValueStore),
                     shortSleeperHintShownAt = readShortSleeperHintShownAt(),
                     planFeasibilityAckKey = readPlanFeasibilityAckKey(),
+                    yearGoal = readYearGoal(),
                     placeSearchHistory = readPlaceSearchHistory(),
                 )
             }
@@ -1969,6 +3374,7 @@ class AppViewModel(
             _profileConfirmed.value = restored.profileConfirmed
             _plan.value = restored.plan
             _planFeasibilityAckKey.value = restored.planFeasibilityAckKey
+            _yearGoal.value = restored.yearGoal
             _mapStyle.value = restored.mapStyle
             _explorerTilesEnabled.value = restored.explorerTilesEnabled
             _placeSearchHistory.value = restored.placeSearchHistory
@@ -2024,23 +3430,47 @@ class AppViewModel(
         val vitalsHistory: VitalsHistory,
         val shortSleeperHintShownAt: LocalDateTime?,
         val planFeasibilityAckKey: String?,
+        val yearGoal: YearGoal?,
         val placeSearchHistory: List<PlaceSearchHistoryEntry>,
     )
 }
 
 /**
  * Schluessel, der einen Trainingsplan fuer [AppViewModel.acknowledgePlanFeasibility]
- * identifiziert: Zieldistanz, Zieldatum und Wochenzahl. Genau die drei Groessen,
- * die [de.trailscape.core.assessPlanFeasibility] bewerten — aendert sich eine
- * davon, ist der Plan fuer diese Pruefung ein anderer, und eine alte
- * Quittierung darf ihn nicht mehr betreffen.
+ * identifiziert: Zieldistanz, Zieldatum und Wochenzahl — und, sobald es sie
+ * gibt, Zieltyp, Zielzeit und Praeferenzen (Trainingstage, Tag der langen
+ * Tour, Zeitbudget). Das sind die Groessen, aus denen der Plan entsteht und die
+ * [de.trailscape.core.assessPlanFeasibility] bewertet: Ein anderes Zeitbudget
+ * kann denselben Plan zum Tragen oder Nichttragen bringen, und eine alte
+ * Quittierung darf dann nicht mehr gelten.
  *
- * Bewusst keine kryptografische Pruefsumme: Die drei Werte sind schon
- * eindeutig genug fuer einen lokalen Vergleich, und ein simpler String bleibt
- * beim Nachlesen in `SharedPreferences` verstaendlich.
+ * **Rueckwaertsvertraeglich:** Die Zusaetze haengen nur an, was vom
+ * Auslieferungszustand abweicht. Ein Eventplan ohne Zielzeit und ohne
+ * Praeferenzen behaelt genau den frueheren Schluessel
+ * `distanz|datum|wochen` — eine vor dem Update gesetzte Quittierung gilt fuer
+ * ihn weiter. Nur Plaene mit Zielzeit (oder neuen Praeferenzen) zeigen die
+ * Karte einmal erneut, wenn sie schon quittiert war.
+ *
+ * Bewusst keine kryptografische Pruefsumme: Ein simpler String bleibt beim
+ * Nachlesen in `SharedPreferences` verstaendlich.
  */
-fun planFeasibilityIdentityKey(plan: TrainingPlan): String =
-    "${plan.goal.distanceKm}|${plan.goal.date}|${plan.weeks.size}"
+fun planFeasibilityIdentityKey(plan: TrainingPlan): String = buildString {
+    append(plan.goal.distanceKm).append('|').append(plan.goal.date).append('|').append(plan.weeks.size)
+    if (plan.goal.type != GoalType.EVENT) append("|type=").append(plan.goal.type.name)
+    plan.goal.targetDurationMin?.let { append("|target=").append(it) }
+    plan.preferences?.let { prefs ->
+        // Sieben Tage sind keine Einschraenkung — wie in `normalizedForCompare`.
+        val days = prefs.normalizedDays()?.takeIf { it.size < 7 }
+        val longDay = prefs.validLongRideDay()
+        val hours = prefs.validWeeklyHours()
+        if (days != null || longDay != null || hours != null) {
+            append("|prefs=")
+            append(days?.joinToString(",") ?: "-")
+            append(';').append(longDay ?: "-")
+            append(';').append(hours ?: "-")
+        }
+    }
+}
 
 /**
  * Schluessel im [KeyValueStore], unter dem steht, dass die Erststart-Einfuehrung
@@ -2087,6 +3517,9 @@ const val SHORT_SLEEPER_HINT_STORAGE_KEY: String = "trailscape.hint.shortsleeper
  * [AppViewModel.planFeasibilityAckKey] und [planFeasibilityIdentityKey]).
  */
 const val PLAN_FEASIBILITY_ACK_STORAGE_KEY: String = "trailscape.today.planfeasibility.ack.v1"
+
+/** Schluessel im [KeyValueStore] fuer das Jahresziel ([AppViewModel.yearGoal], Format [YearGoal.encode]). */
+const val YEAR_GOAL_STORAGE_KEY: String = "trailscape.progress.yeargoal.v1"
 
 /**
  * Ein zuletzt gewaehlter Ort der Kartensuche (siehe [AppViewModel.placeSearchHistory]).
@@ -2151,10 +3584,23 @@ private fun decodePlaceSearchHistory(raw: String?): List<PlaceSearchHistoryEntry
 
 /**
  * Meldung, wenn die aus Health Connect geholten Touren nicht gespeichert
- * werden konnten. Der Import-Zeitstempel ist dann bereits zurueckgerollt
- * (siehe `AppViewModel.applyReport`), der naechste Sync holt dieselben
- * Workouts also erneut.
+ * werden konnten. `:core` bestaetigt Zeitstempel und Lang-Import-Fortschritt
+ * erst nach dem Speichern (siehe `AppViewModel.runHealthImport`), der naechste
+ * Sync holt dieselben Workouts also erneut.
+ *
+ * Eine Funktion statt Konstante: Die Meldung steht in der App-Sprache. Sie
+ * dient zugleich als Erkennungsmerkmal der Ausnahme; beide Seiten loesen sie
+ * in derselben Sprache auf.
  */
-private const val HEALTH_SAVE_FAILED_MESSAGE: String =
-    "Die importierten Touren konnten nicht gespeichert werden. " +
-        "Beim nächsten Sync wird es erneut versucht."
+private fun healthSaveFailedMessage(): String =
+    AppServices.localizedContext().getString(R.string.rides_health_import_save_error)
+
+/** Hoechstzahl Punkte je Spur in der Verlaufs-Karte. */
+private const val HISTORY_TRACK_MAX_POINTS = 200
+
+/** Jeder n-te Punkt, so dass hoechstens [maxPoints] bleiben; Start und Ziel bleiben immer. */
+internal fun thinTrack(points: List<TrackPoint>, maxPoints: Int): List<TrackPoint> {
+    if (points.size <= maxPoints || maxPoints < 2) return points
+    val step = (points.size - 1).toDouble() / (maxPoints - 1)
+    return List(maxPoints) { index -> points[(index * step).toInt().coerceAtMost(points.lastIndex)] }
+}

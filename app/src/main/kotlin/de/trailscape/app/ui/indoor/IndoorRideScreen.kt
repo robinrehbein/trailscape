@@ -1058,17 +1058,28 @@ private fun ShiftRow(
         }
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             middle {
-                if (ergMode) {
-                    HudErgPill(
-                        title = ui.ergTitle,
-                        targetW = erg.targetW,
-                        remainingS = erg.stepRemainingS,
-                        done = erg.done,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        targetCadenceRpm = ui.ergTargetCadenceRpm,
-                    )
-                } else {
-                    HudGearPill(index = gear.index, count = gear.count)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (ergMode) {
+                        HudErgPill(
+                            title = ui.ergTitle,
+                            targetW = erg.targetW,
+                            remainingS = erg.stepRemainingS,
+                            done = erg.done,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            targetCadenceRpm = ui.ergTargetCadenceRpm,
+                        )
+                    } else {
+                        HudGearPill(index = gear.index, count = gear.count)
+                    }
+                    if (ui.isPowerMeterSource) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.indoor_app_hud_power_meter_no_control),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }
@@ -1551,6 +1562,13 @@ private fun DevicesDialog(ui: IndoorRideUi, onDismiss: () -> Unit) {
                     text = stringResource(R.string.indoor_app_hud_trainer_status, ui.trainerName, trainerStatusLabel(ui.trainer)),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (ui.isPowerMeterSource) {
+                    Text(
+                        text = stringResource(R.string.indoor_app_hud_power_meter_no_control),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 ui.shifter?.let { shifter ->
                     val battery = ui.shifterBatteryPct
                     Text(

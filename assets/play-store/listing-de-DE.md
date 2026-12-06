@@ -4,24 +4,35 @@
 Trailscape
 
 ## Kurzbeschreibung
-Radtraining, Routenplanung und Tourenaufzeichnung in einer App.
+Radtraining, Offline-Routen, Outdoor-Cockpit & 3D-Indoor-Welt – ohne Abo.
 
 ## Vollständige Beschreibung
-Trailscape begleitet dich vom Trainingsplan bis zur gefahrenen Tour. Die App empfiehlt dir eine passende Einheit für heute, plant dazu eine Route und zeichnet deine Fahrt auf – ohne Konto, Werbung oder Abo.
+Trailscape verbindet Trainingsplan, smarte Routenplanung, GPS-Aufzeichnung, Auswertung und 3D-Indoor-Training in einer einzigen App – komplett lokal auf deinem Gerät, ohne Konto, Werbung oder Abo.
 
-TRAINING, DAS ZU DIR PASST
-Sieh deine heutige Empfehlung, plane deine Woche und verfolge deine Entwicklung. Wenn du Health Connect freigibst, berücksichtigt Trailscape auch Ruhepuls, HRV und Schlaf. Die Auswertung erfolgt auf deinem Gerät. Bei aktiviertem Sync können gesundheitsbezogene Werte in deinen Touren an deinen eigenen Server übertragen werden.
+DEINE HAUSRUNDEN – DRAUSSEN UND DRINNEN
+Wiederholte Strecken erkennt Trailscape automatisch als Hausrunden; Lieblingsrouten heftest du dauerhaft an. Starte deine gewohnten Touren mit einem Tipp draußen mit Navigation und Live-Bestzeit-Vergleich oder fahre sie zu Hause in der 3D-Welt als Indoor-Einheit gegen deinen eigenen Ghost.
 
-ROUTEN FÜR DEINE FAHRT
-Plane Touren für Gravel- oder Rennrad, wähle passende Wege und sieh dir das Höhenprofil an. Mit Kartenansichten und Offline-Karten für unterstützte Regionen findest du auch unterwegs deinen Weg.
+ROUTEN ENTDECKEN & PROFI-PLANUNG
+- Rundkurs-Generator ab Standort oder Karte: Distanz, Belag (Asphalt, Schotter, Gemischt), Höhenprofil-Wunsch (Flach, Wellig, Bergig), Himmelsrichtung, Gegenwind-/Rückenwind-Optimierung sowie „Neue Wege“ und „Neue Gegenden“.
+- Interaktives Höhenprofil mit farbiger Belagsleiste, Steigungs-Scrubbing und Anstiegsvorschau (Cat 4 bis HC).
+- Offline-Routing direkt auf dem Gerät (BRouter) und Offline-Vektorkarten entlang deiner Route.
+- Wegpunkte per Tipp ergänzen, neu sortieren, Route umkehren und als GPX oder FIT-Strecke für Garmin, Wahoo und Hammerhead teilen.
 
-TOUREN SICHER AUFZEICHNEN
-Zeichne Distanz, Zeit, Tempo und Höhenmeter per GPS auf. Pausiere und beende die Fahrt direkt aus der Benachrichtigung. Deine Touren kannst du ansehen, als GPX teilen oder per GPX und FIT importieren.
+SICHER NAVIGIEREN & STRUKTURIERT DRAUSSEN TRAINIEREN
+- Live-Fahrmodus mit automatischem Off-Route-Rerouting und Sprachansagen.
+- Live-PR-Ghost-Delta und Live-Anstiegssegment-Tracker während der Fahrt.
+- Geführte Outdoor-Intervall-Workouts im Cockpit inkl. Zielwatt-Bereich und Sprachansagen.
+- BLE-Unterstützung für Pulsgurt, Leistungsmesser und Trittfrequenzsensor sowie optionale Wear-OS-Begleit-App.
+
+3D-INDOOR-WELTEN & WORKOUTS OHNE ABO
+- Fahre deine echten Außenstrecken, 20 bekannte Pässe und Klassiker oder generierte Welten in 3D mit realistischer Rad-Physik (Garage-Studio), Pacer-Gruppen, virtuellen Gängen (inkl. Zwift Click) und ERG-Steuerung.
+- Unterstützt FTMS-Smart-Trainer und klassische Rollen über BLE-Leistungsmesser.
+- Integrierte Workout-Bibliothek, Intervall-Builder, FTP-Stufentest sowie Export & Import als FIT-Workout und `.zwo`.
+
+FLEXIBLER TRAININGSPLAN & ANALYSE
+- Adaptive Trainingsplanung mit Zielzeitprognose, Performance Management Chart (Fitness, Ermüdung, Form), Leistungskurve, Zeit-in-Zonen, Kalender, Jahresrückblick, Rädern & Verschleiß.
+- Tagesbereitschaft aus Health Connect (Ruhepuls, HRV, Schlaf) – vollständig lokal ausgewertet.
+- Einheiten lassen sich flexibel auf andere Wochentage verschieben; optionale Strava-Uploads kürzen auf Wunsch Start- und Zielbereich automatisch ein.
 
 DEINE DATEN BLEIBEN BEI DIR
-Touren und Einstellungen liegen lokal auf deinem Gerät. Trailscape hat kein Nutzerkonto, keine Werbung und keine Analyse- oder Crash-Telemetrie. Für Karten, Routensuche und optionale Online-Funktionen sind Netzwerkzugriffe nötig.
-
-Trailscape ist ein privates Open-Source-Projekt. Mehr Informationen und den Quellcode findest du auf GitHub.
-
-## Versionshinweise für den ersten internen Test
-Erster interner Test von Trailscape mit Trainingsplanung, Routen, GPS-Aufzeichnung und Tourenverwaltung. Bitte prüfe besonders den Einstieg, die Standortberechtigung und eine kurze Testfahrt.
+Alle Touren, Karten und Einstellungen bleiben auf deinem Gerät. Kein Nutzerkonto, keine Werbung, keine Telemetrie. Trailscape ist ein offenes Projekt ohne Bezahlschranke.

@@ -21,7 +21,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.PedalBike
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
@@ -29,6 +33,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
@@ -65,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.R
+import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.i18n.asString
 import de.trailscape.app.ui.AppViewModel
@@ -83,9 +89,11 @@ import de.trailscape.app.ui.theme.ContentMaxWidth
 import de.trailscape.app.ui.theme.LocalAtlasColors
 import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.tabular
+import de.trailscape.core.FamiliarRouteGroup
 import de.trailscape.core.Ride
 import de.trailscape.core.RideSummary
 import de.trailscape.core.SessionIntensity
+import de.trailscape.core.formatDuration
 import de.trailscape.core.planningSpeedKmh
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
@@ -159,22 +167,29 @@ internal fun TourListContent(
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val loading by appViewModel.ridesLoading.collectAsStateWithLifecycle()
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
+    val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
+    val familiarRoutes by appViewModel.familiarRoutes.collectAsStateWithLifecycle()
+    LaunchedEffect(rides, favoriteIds) { appViewModel.refreshFamiliarRoutes() }
 
     // Das heutige Datum nur fuer die Jahresfrage der Monatsueberschrift —
     // einmal gemerkt genuegt, ein Jahreswechsel bei offener App ist egal.
     val today = remember { LocalDate.now() }
     val language = LocalAppLanguage.current
-    // Art-Filter (Alle / Draussen / Indoor); die Auswahl erscheint erst, wenn
-    // es eine Indoor-Fahrt gibt. Verschwindet die letzte, gilt wieder „Alle".
+    // Art-Filter (Alle / Draussen / Indoor / Hausrunden); erscheint, sobald es
+    // Indoor-Fahrten, erkannte Hausrunden oder angeheftete Strecken gibt.
     val hasIndoor = remember(rides) { rides.any { it.indoor && !it.planned } }
+    val showFilter = hasIndoor || familiarRoutes.isNotEmpty() || favoriteIds.isNotEmpty()
     var localKindName by rememberSaveable { mutableStateOf(RideKindFilter.ALL.name) }
     val kind = when {
-        !hasIndoor -> RideKindFilter.ALL
+        !showFilter -> RideKindFilter.ALL
         kindFilter != null -> kindFilter
         else -> RideKindFilter.valueOf(localKindName)
     }
     val onSelectKind: (RideKindFilter) -> Unit = { chosen ->
         if (onKindFilterChange != null) onKindFilterChange(chosen) else localKindName = chosen.name
+    }
+    val visibleFamiliar = remember(familiarRoutes, query, kind) {
+        if (kind == RideKindFilter.FAMILIAR) filterFamiliarGroupsByName(familiarRoutes, query) else emptyList()
     }
     val sections = remember(rides, query, today, language, kind) {
         splitHistory(rides, query, today, ::localOfEpochMs, language, kind)
@@ -191,7 +206,7 @@ internal fun TourListContent(
     ) {
         header()
 
-        if (hasIndoor) {
+        if (showFilter) {
             item(key = "art-filter") {
                 RideKindFilterRow(selected = kind, onSelect = onSelectKind)
             }
@@ -214,6 +229,38 @@ internal fun TourListContent(
                     onImportFile = onImportFile,
                     onImportArchive = onImportArchive,
                 )
+            }
+
+            kind == RideKindFilter.FAMILIAR -> {
+                if (visibleFamiliar.isEmpty()) {
+                    item(key = "hausrunden-leer") {
+                        if (query.isNotBlank()) {
+                            NoMatchText(stringResource(R.string.rides_list_no_match, query.trim()))
+                        } else {
+                            FamiliarEmptyCard()
+                        }
+                    }
+                } else {
+                    itemsIndexed(visibleFamiliar, key = { _, g -> "fam-${g.id}" }) { _, group ->
+                        val repSummary = rides.firstOrNull { it.id == group.representativeRideId }
+                        FamiliarRouteCard(
+                            group = group,
+                            repSummary = repSummary,
+                            loadRide = appViewModel::loadRide,
+                            onOpenDetail = { onOpenDetail(group.representativeRideId) },
+                            onTogglePin = { appViewModel.toggleFavoriteRoute(group.representativeRideId) },
+                            onRideOutdoor = {
+                                appViewModel.requestRideAsRoute(
+                                    rideId = group.representativeRideId,
+                                    ghostReferenceRideId = group.bestRideId,
+                                )
+                            },
+                            onRideIndoor = {
+                                appViewModel.requestIndoorRide(group.bestRideId ?: group.representativeRideId)
+                            },
+                        )
+                    }
+                }
             }
 
             sections.noMatch -> item(key = "keine-treffer") {
@@ -319,6 +366,7 @@ private fun RideKindFilterRow(selected: RideKindFilter, onSelect: (RideKindFilte
                                 RideKindFilter.ALL -> R.string.idee03_filter_all
                                 RideKindFilter.OUTDOOR -> R.string.idee03_filter_outdoor
                                 RideKindFilter.INDOOR -> R.string.idee03_filter_indoor
+                                RideKindFilter.FAMILIAR -> R.string.idee03_filter_familiar
                             },
                         ),
                     )
@@ -329,6 +377,126 @@ private fun RideKindFilterRow(selected: RideKindFilter, onSelect: (RideKindFilte
 }
 
 /** Abschnittsueberschrift („Geplant", „September") — dieselbe Einrueckung wie der Text in der Karte darunter. */
+@Composable
+private fun FamiliarEmptyCard() {
+    AtlasCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CardPadding, vertical = CardGap),
+    ) {
+        Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(text = stringResource(R.string.rides_familiar_empty_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(R.string.rides_familiar_empty_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FamiliarRouteCard(
+    group: FamiliarRouteGroup,
+    repSummary: RideSummary?,
+    loadRide: suspend (String) -> Ride?,
+    onOpenDetail: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRideOutdoor: () -> Unit,
+    onRideIndoor: () -> Unit,
+) {
+    val language = LocalAppLanguage.current
+    val formats = LocalAppFormats.current
+    val pinCd = stringResource(R.string.rides_familiar_pin_cd)
+    AtlasCard(
+        onClick = onOpenDetail,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CardPadding, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(CardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (repSummary != null) {
+                    RideThumbnail(ride = repSummary, loadRide = loadRide)
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = buildList {
+                        add(rideRowDistanceText(group.distanceKm, language).asString())
+                        add(rideRowAscentText(group.ascentM).asString())
+                        group.bestMovingTimeS?.let { add(stringResource(R.string.rides_familiar_best_time, formatDuration(it))) }
+                    }.joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val countLine = buildList {
+                        if (group.totalCount > 0) add(stringResource(R.string.rides_familiar_count, group.totalCount))
+                        if (group.outdoorCount > 0 && group.indoorCount > 0) {
+                            add(stringResource(R.string.rides_familiar_split, group.outdoorCount, group.indoorCount))
+                        }
+                    }.joinToString(" · ")
+                    if (countLine.isNotBlank()) {
+                        Text(
+                            text = countLine,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onTogglePin) {
+                    Icon(
+                        imageVector = if (group.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = pinCd,
+                        tint = if (group.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TrailscapePrimaryButton(onClick = onRideOutdoor) {
+                    Icon(Icons.Filled.Navigation, contentDescription = null)
+                    Spacer(Modifier.widthIn(min = 6.dp))
+                    Text(
+                        text = stringResource(R.string.rides_familiar_ride_outdoor_action),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TrailscapeSecondaryButton(onClick = onRideIndoor) {
+                    Icon(Icons.Filled.PedalBike, contentDescription = null)
+                    Spacer(Modifier.widthIn(min = 6.dp))
+                    Text(
+                        text = stringResource(R.string.rides_familiar_ride_indoor_action),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SectionEyebrow(text: String) {
     Eyebrow(

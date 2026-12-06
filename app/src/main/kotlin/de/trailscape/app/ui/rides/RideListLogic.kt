@@ -2,6 +2,7 @@ package de.trailscape.app.ui.rides
 
 import de.trailscape.app.R
 import de.trailscape.app.i18n.UiText
+import de.trailscape.core.FamiliarRouteGroup
 import de.trailscape.core.RideInfo
 import de.trailscape.core.RideStats
 import de.trailscape.core.i18n.AppLanguage
@@ -85,17 +86,28 @@ internal fun <T : RideInfo> filterRidesByName(rides: List<T>, query: String): Li
 }
 
 /**
- * Welche gefahrenen Touren die Liste zeigt: alle, nur draussen gefahrene oder
- * nur Fahrten auf dem Rollentrainer ([RideInfo.indoor]). Planungen gehoeren zu
- * keiner der beiden Arten und stehen nur unter [ALL] im Abschnitt „Geplant".
+ * Welche gefahrenen Touren die Liste zeigt: alle, nur draussen gefahrene,
+ * nur Fahrten auf dem Rollentrainer ([RideInfo.indoor]) oder gruppierte
+ * Hausrunden ([FAMILIAR]). Planungen gehoeren zu keiner der Fahrarten und
+ * stehen nur unter [ALL] im Abschnitt „Geplant".
  */
-internal enum class RideKindFilter { ALL, OUTDOOR, INDOOR }
+internal enum class RideKindFilter { ALL, OUTDOOR, INDOOR, FAMILIAR }
 
 /** Siehe [RideKindFilter]. */
 internal fun <T : RideInfo> filterRidesByKind(rides: List<T>, kind: RideKindFilter): List<T> = when (kind) {
-    RideKindFilter.ALL -> rides
+    RideKindFilter.ALL, RideKindFilter.FAMILIAR -> rides
     RideKindFilter.OUTDOOR -> rides.filter { !it.indoor }
     RideKindFilter.INDOOR -> rides.filter { it.indoor }
+}
+
+/** Filtert gruppierte Hausrunden nach Namen. */
+internal fun filterFamiliarGroupsByName(
+    groups: List<FamiliarRouteGroup>,
+    query: String,
+): List<FamiliarRouteGroup> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return groups
+    return groups.filter { it.name.contains(needle, ignoreCase = true) }
 }
 
 /** Deutsche zweibuchstabige Wochentagskuerzel ohne Punkt — „Di", nicht „Di.". */

@@ -73,19 +73,16 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
   neu entdeckte Kacheln und neue Bestzeiten, jeweils nur, wo es Daten gibt.
   Nach dem Beenden einer Aufzeichnung öffnet die Kachel „Auswertung“ auf dem
   Tourblatt der Karte genau diese Ansicht
-- „Diese Runde“: Wer eine Strecke wiederholt, sieht im Tour-Detail den Vergleich
-  mit den früheren Fahrten (Rang, Abstand zum letzten Mal und zur Bestzeit,
-  nach Bewegungszeit). Hin- und Rückweg einer Strecke von A nach B zählen
-  getrennt, Runden unabhängig von der Richtung
-- Umbenennen, Löschen, als GPX (mit Puls, Trittfrequenz und Leistung) oder als
+- „Hausrunden“ & „Diese Runde“: Wiederholte Strecken werden als Hausrunden gruppiert, angeheftet und lassen sich per 1-Tipp draußen (mit Live-Bestzeit-Delta) oder drinnen (3D-Ghost) starten. Im Tour-Detail bleibt der Vergleich nach Bewegungszeit erhalten
+- Umbenennen, Löschen, als GPX, **FIT** (Aktivität, Strecke und Workout), **`.zwo`** oder als
   Bild teilen (Story 9:16 oder Quadrat, mit Spur, Höhenprofil und Kennzahlen;
-  Start und Ziel ab Werk ausgeblendet; auch direkt vom Tourblatt der Karte),
-  GPX importieren (z. B. aus Komoot oder
+  Start und Ziel ab Werk auch beim GPX-/FIT-/Strava-Export ausgeblendet; auch direkt vom Tourblatt der Karte),
+  GPX, FIT und `.tcx` importieren (z. B. aus Komoot oder
   Strava). Dateien ohne echte Zeitstempel (nur Strecke: `<rte>` oder `<trk>`
   ohne `<time>`, auch mit nur wenigen oder lauter gleichen Stempeln) gelten als
   **Planung**: Sie öffnen auf der Karte, zählen nicht in Statistik,
   Wochenfortschritt, Fitness und Entdeckt-Kacheln und lassen sich abfahren
-  (Abbiegehinweise aus der Geometrie, ohne Straßennamen). Beim Teilen/Öffnen
+  (Abbiegehinweise aus der Geometrie sowie automatisches Off-Route-Rerouting über lokales BRouter-Routing). Beim Teilen/Öffnen
   sagt ein Dialog, als was die Datei erkannt wurde, und dreht es einmalig um;
   in der Tourdetailansicht wandelt „In Planung umwandeln“ bzw. „Als gefahrene
   Tour übernehmen“ in beide Richtungen um (Regeln: `TrackOrigin.kt` in `:core`)
@@ -106,7 +103,8 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
   Wegpräferenz (Gemischt, Asphalt, Radwege, kürzester Weg) — daraus wählt die
   App das passende BRouter-Profil
 - Rundkurs-Generator ab Standort oder angetipptem Ort: Länge, Untergrund,
-  optional „Neue Gegenden bevorzugen“ und „Wind berücksichtigen“ — dann
+  Höhenprofil-Wunsch (Flach / Wellig / Bergig), gewünschte Himmelsrichtung (Auto / N / O / S / W),
+  optional „Neue Wege“, „Neue Gegenden“ und „Wind berücksichtigen“ — dann
   bevorzugt die Suche als empfohlene Runde eine, die gegen den Wind hinaus und
   mit Rückenwind nach Hause führt
   (aktueller Wind von Open-Meteo, nur mit Schalter, Startpunkt auf etwa 1 km
@@ -118,14 +116,15 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
 - Der Untergrund zählt bei der Reihenfolge der Vorschläge mit: Im Gravel-Profil
   gewinnt bei ähnlicher Länge die Runde mit mehr unbefestigten Wegen, im
   Asphalt-Profil die mit weniger
-- Höhenprofil der geplanten Route
-- Navigation auf einer gespeicherten oder geplanten Route mit Restdistanz und
-  Vibrationswarnung beim Verlassen des Wegs
-- Offline-Karten: Regionen über MapLibres Offline-Manager herunterladen
-  (nur mit der Vektorkarte von OpenFreeMap — die übrigen Kachelserver
-  verbieten Vorab-Downloads; max. 250 Kacheln pro Vorgang, der sichtbare
-  Ausschnitt darf höchstens 150 km Kantenlänge haben) und im Mehr-Tab
-  verwalten
+- Interaktives Höhenprofil mit farbiger Belagsleiste (Befestigt / Schotter),
+  Steigungs- und Belags-Scrubbing sowie Anstiegsvorschau (Cat 4–HC); Wegpunkte
+  lassen sich umsortieren und die Route umkehren; Export als GPX oder FIT-Strecke
+- Navigation auf einer gespeicherten oder geplanten Route mit Restdistanz,
+  automatischem Off-Route-Rerouting, Live-PR-Ghost-Delta, Live-Anstiegssegment-Banner
+  und geführter Outdoor-Intervallsteuerung mit Sprachansagen
+- Offline-Karten: Regionen oder Korridore („Offline-Karte entlang Route laden“)
+  über MapLibres Offline-Manager herunterladen (Vektorkarte OpenFreeMap) und im
+  Mehr-Tab verwalten
 
 **Training**
 - Zwei Sichten: **Fortschritt** und **Plan**
@@ -137,48 +136,35 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
 - Monats-Challenges aus der eigenen Historie (Kilometer, Höhenmeter, Tage auf
   dem Rad, eine lange Tour), jeden Monat neu und etwa 10 % über dem Schnitt der
   letzten drei Monate
-- Automatische Fitnesseinschätzung aus den aufgezeichneten Touren
-- Trainingsplan mit progressiver Steigerung, Erholungswochen und
-  Fortschrittsverfolgung
+- Adaptive Fitnesseinschätzung, Leistungskurve, Zeit-in-Zonen, Kalender,
+  Jahresrückblick, Räder- & Verschleißverwaltung sowie RPE-/Tournotizen
+- Trainingsplan mit progressiver Steigerung, Erholungswochen, flexibler
+  Tagesverschiebung per Dialog, Fortschrittsverfolgung und direktem Start von
+  Einheiten drinnen (ERG) oder draußen (Cockpit + TTS) + FIT-/ZWO-Export
 - Ziel mit optionaler Zielzeit und Prognose der Zielzeit aus den eigenen
   Touren der letzten sechs Wochen, heute und mit dem Plan am Renntag
 - Performance-Management-Chart (Fitness, Ermüdung, Form) über die Trainingslast
 - Tagesempfehlung („Readiness") aus Ruhepuls, HRV (rMSSD) und Schlaf
 
-**Indoor (Prototyp)**
-- Training auf dem Smart-Trainer zu Hause: Du fährst mit einem Avatar durch
-  die nachgebaute 3D-Welt deiner eigenen Strecke — einer gespeicherten
-  Planung, einer gefahrenen Tour (auf Wunsch mit dem Geist deiner früheren
-  Fahrt) oder einer Testwelt. Einstieg über die Karte auf *Heute*, den Dialog
-  vor dem Aufzeichnen oder *Mehr*
-- Zwei Modi: freie Fahrt (der Trainer folgt der Steigung der Strecke samt
-  Belag) oder die Einheit des Tages mit festen Wattvorgaben (ERG). Virtuelle
-  Gänge (einstellbares Kettenblatt, Vorgabe 48/14), Gang schalten im HUD,
-  Höhenprofil mit deiner Position
-- Geräte: Rollentrainer mit Bluetooth-FTMS (z. B. Wahoo KICKR CORE), als
-  Schalttaster best effort der Zwift Click, dazu ein Pulsgurt. Ohne Trainer
-  geht es mit dem **Demo-Trainer** (Regler für Leistung und Trittfrequenz)
-- Die Welt entsteht erst nach „Welt laden“ auf dem Gerät: Höhen aus
-  Terrarium-Kacheln, Gebäude und Landnutzung aus OpenFreeMap, Luftbild nur in
-  Ländern aus dem Register (derzeit NRW). Vorher zeigt ein Voranschlag Hosts,
-  Datenmenge und Platzbedarf; fertige Welten fahren offline und lassen sich
-  unter *Mehr* verwalten. „Ohne Welt fahren“ geht immer
-- **Bekannte Strecken** (zusätzlich zu den eigenen): zehn bekannte Abschnitte
-  mit fertig gebauter Welt, z. B. Alpe d'Huez, Oude Kwaremont/Koppenberg,
-  Wald von Arenberg, Schotter bei Siena, Sa Calobra, Flint Hills, Großer
-  Feldberg, Schauinsland, Kahler Asten, Rennsteig. Die Liste ist ohne Netz
-  sichtbar; eine Welt (rund 50–115 MB) wird erst nach „Laden“ aus dem
-  GitHub-Release geladen — mit Fortschritt, Abbruch, Fortsetzen und
-  Prüfsumme — und fährt dann wie eine eigene Welt. Details:
-  `docs/indoor/catalog.md`
-- Die Fahrt wird als Indoor-Tour gespeichert (mit Leistung und
-  Trittfrequenz, als GPX/FIT exportierbar, auf Wunsch zu Strava mit
-  Trainer-Kennzeichen). Sie zählt für Belastung, Wochenziel und Serie, nicht
-  für Neue Wege oder Entdeckt-Kacheln
-- Grenzen: Prototyp. Die 3D-Darstellung ist auf einem echten Gerät noch
-  ungeprüft; es gibt keinen Hintergrundbetrieb — verlässt du die App,
-  pausiert die Fahrt; Luftbild nur in den Registerländern. Details und
-  Prüfliste: `docs/indoor.md`, `docs/indoor/app.md`
+**Indoor (Godot 4.4 3D & Studio)**
+- Training auf dem Smart-Trainer oder mit klassischem Rollentrainer + BLE-Leistungsmesser:
+  Du fährst mit einem Avatar durch die nachgebaute 3D-Welt deiner eigenen Strecke —
+  einer Hausrunde, gespeicherten Planung, gefahrenen Tour (inkl. Ghost deiner
+  früheren Fahrt) oder der 20 bekannten Katalog-Strecken
+- Zwei Modi: freie Fahrt (Steigung und Belag, realistische Rad-Physik aus der
+  3D-Garage) oder strukturierte Workouts im ERG-Modus (integrierte Bibliothek,
+  Intervall-Builder, FTP-Stufentest, `.fit`/`.zwo`/`.mrc` Import & Export).
+  Virtuelle Gänge, Pacer-Gruppen, Power-Ups, Gruppenfahrt-Raum-UI und Minimap
+- Geräte: Rollentrainer mit Bluetooth-FTMS (z. B. Wahoo KICKR CORE), klassische
+  Rollen mit BLE-Leistungsmesser (`PowerMeterTrainer`), Schalttaster (Zwift Click)
+  sowie BLE-Pulsgurt. Ohne Trainer geht es mit dem **Demo-Trainer**
+- Bekannte Strecken (20 Katalogwelten) & eigene Welten werden bei Bedarf
+  nachgeladen bzw. on-device gebaut (`docs/indoor/catalog.md`); fertige Welten
+  fahren komplett offline
+- Die Fahrt wird als Indoor-Tour gespeichert (als GPX/FIT exportierbar, optional
+  zu Strava mit Trainer-Kennzeichen). Sie zählt für Belastung, Wochenziel und Serie
+- Offene externe Punkte vor Store-Release: echte Hardware-Dauertests auf Zielgeräten,
+  Play-Console-Freigaben, OpenFreeMap-Bestätigung sowie eigene Strava-API-Zugangsdaten
 
 **Erinnerungen** (optional, standardmäßig alle aus)
 - **Tageseinheit** morgens zur eingestellten Uhrzeit (Vorgabe 7:00): was heute

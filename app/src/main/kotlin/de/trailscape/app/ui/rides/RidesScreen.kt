@@ -201,21 +201,37 @@ fun RidesScreen(appViewModel: AppViewModel) {
     // Liste kennt und bei Trefferwechsel direkt rechts nachfuehrt.
     val today = remember { LocalDate.now() }
     val language = LocalAppLanguage.current
+    val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
+    val familiarRoutes by appViewModel.familiarRoutes.collectAsStateWithLifecycle()
+    LaunchedEffect(rides, favoriteIds) { appViewModel.refreshFamiliarRoutes() }
     val hasIndoor = remember(rides) { rides.any { it.indoor && !it.planned } }
+    val showKindFilter = hasIndoor || familiarRoutes.isNotEmpty() || favoriteIds.isNotEmpty()
     var kindName by rememberSaveable { mutableStateOf(RideKindFilter.ALL.name) }
-    val kind = if (hasIndoor) RideKindFilter.valueOf(kindName) else RideKindFilter.ALL
+    val kind = if (showKindFilter) RideKindFilter.valueOf(kindName) else RideKindFilter.ALL
     val activeQuery = if (searchOpen) query else ""
     val sections = remember(rides, activeQuery, today, language, kind) {
         splitHistory(rides, activeQuery, today, ::localOfEpochMs, language, kind)
     }
-    val visibleIds = remember(sections) {
-        buildSet {
-            sections.planned.forEach { add(it.id) }
-            sections.months.forEach { group -> group.rides.forEach { add(it.id) } }
+    val visibleFamiliarIds = remember(familiarRoutes, activeQuery, kind) {
+        if (kind == RideKindFilter.FAMILIAR) {
+            filterFamiliarGroupsByName(familiarRoutes, activeQuery).map { it.representativeRideId }
+        } else {
+            emptyList()
+        }
+    }
+    val visibleIds = remember(sections, visibleFamiliarIds, kind) {
+        if (kind == RideKindFilter.FAMILIAR) {
+            visibleFamiliarIds.toSet()
+        } else {
+            buildSet {
+                sections.planned.forEach { add(it.id) }
+                sections.months.forEach { group -> group.rides.forEach { add(it.id) } }
+            }
         }
     }
     val activeDetailId = if (isTwoPane) {
-        detailRideId?.takeIf { it in visibleIds } ?: firstDisplayRideId(sections)
+        detailRideId?.takeIf { it in visibleIds }
+            ?: if (kind == RideKindFilter.FAMILIAR) visibleFamiliarIds.firstOrNull() else firstDisplayRideId(sections)
     } else {
         detailRideId
     }

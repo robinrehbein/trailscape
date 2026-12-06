@@ -298,4 +298,21 @@
     <string name="rides_meta_bike_label">Bike</string>
     <string name="rides_meta_notes_label">Ride notes</string>
     <string name="rides_meta_notes_placeholder">How did the legs feel?</string>
+
+    <!-- Familiar routes (Indoor & Outdoor) -->
+    <string name="rides_familiar_pin_action">Pin as familiar route</string>
+    <string name="rides_familiar_unpin_action">Unpin familiar route</string>
+    <string name="rides_familiar_pinned_status">Pinned as familiar route.</string>
+    <string name="rides_familiar_unpinned_status">Unpinned from familiar routes.</string>
+    <string name="rides_familiar_empty_title">No familiar routes yet</string>
+    <string name="rides_familiar_empty_body">Ride a route at least twice or pin any ride in its menu to find it here.</string>
+    <!-- %1$d = ride count -->
+    <string name="rides_familiar_count">ridden %1$d×</string>
+    <!-- %1$d = outdoor, %2$d = indoor -->
+    <string name="rides_familiar_split">%1$d outdoor · %2$d indoor</string>
+    <!-- %1$s = best time (H:MM:SS) -->
+    <string name="rides_familiar_best_time">PR %1$s</string>
+    <string name="rides_familiar_ride_outdoor_action">Outdoors</string>
+    <string name="rides_familiar_ride_indoor_action">Indoors (Ghost)</string>
+    <string name="rides_familiar_pin_cd">Pin or unpin familiar route</string>
 </resources>

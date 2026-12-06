@@ -284,6 +284,19 @@ class OutdoorVoiceNavigator(
         speak(text, language)
     }
 
+    /** Speaks a single localized sentence directly (e.g. rerouting or outdoor workout cues) when not muted. */
+    fun announceDirect(muted: Boolean, textProvider: (de.trailscape.core.i18n.CoreTexts) -> String) {
+        if (muted) return
+        val language = AppLocale.current(appContext)
+        val text = textProvider(de.trailscape.core.i18n.coreTexts(language))
+        if (text.isNotBlank()) speak(text, language)
+    }
+
+    /** Announces route recalculation when not muted. */
+    fun announceRerouted(muted: Boolean) {
+        announceDirect(muted) { it.speech.routeRecalculated() }
+    }
+
     /** Resets planner state for a new route and stops any ongoing speech. */
     fun reset() {
         planner.reset()

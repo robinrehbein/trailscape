@@ -26,23 +26,39 @@ import de.trailscape.app.indoor.IndoorRematchRouter
 import de.trailscape.app.indoor.IndoorRideRuntime
 import de.trailscape.app.indoor.IndoorRouteSourcing
 import de.trailscape.app.indoor.IndoorRuntimeState
+import de.trailscape.app.indoor.IndoorSegmentTracker
 import de.trailscape.app.indoor.MIN_INDOOR_RIDE_S
 import de.trailscape.app.indoor.OfflineFirstRematchRouter
+import de.trailscape.app.indoor.estimateDraftSavingsW
 import de.trailscape.app.indoor.indoorCatching
 import de.trailscape.app.indoor.indoorProfileOf
 import de.trailscape.app.indoor.indoorRideToRide
 import de.trailscape.app.indoor.problemOf
 import de.trailscape.app.indoor.technicalDetailOf
+import de.trailscape.app.indoor.godot.GodotWorldRenderer
+import de.trailscape.app.indoor.sound.*
 import de.trailscape.app.indoor.world.WorldLibrary
 import de.trailscape.app.indoor.worldRouteOf
+import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.sensors.indoor.IndoorDeviceRef
 import de.trailscape.app.sensors.indoor.IndoorDevices
+import de.trailscape.core.BleSensorTyp
 import de.trailscape.core.KeyValueStore
 import de.trailscape.core.Ride
 import de.trailscape.core.RouteTarget
 import de.trailscape.core.TodayRoute
 import de.trailscape.core.TrainingPlan
 import de.trailscape.core.TrainingProfile
+import de.trailscape.app.challenge.ChallengeDraftStore
+import de.trailscape.app.challenge.ChallengeStore
+import de.trailscape.app.challenge.challengeRouteInfo
+import de.trailscape.core.challenge.ChallengeRoute
+import de.trailscape.core.challenge.routeOfKey
+import de.trailscape.core.garage.BikePhysicsMapper
+import de.trailscape.core.garage.BikePhysicsPrefs
+import de.trailscape.core.garage.GarageCatalog
+import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.RiderAvatarStore
 import de.trailscape.core.i18n.CoreTexts
 import de.trailscape.core.i18n.sessionTitle
 import de.trailscape.core.indoor.BleLink
@@ -54,6 +70,7 @@ import de.trailscape.core.indoor.GhostOutcome
 import de.trailscape.core.indoor.ghostResultOf
 import de.trailscape.core.indoor.ErgWorkout
 import de.trailscape.core.indoor.GhostSpec
+import de.trailscape.core.room.RoomRoute
 import de.trailscape.core.indoor.IndoorDeviceRole
 import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.IndoorPhase
@@ -69,6 +86,7 @@ import de.trailscape.core.indoor.RideFeel
 import de.trailscape.core.indoor.RideProtocolRecorder
 import de.trailscape.core.indoor.RiderSetup
 import de.trailscape.core.indoor.calibrationGearShift
+import de.trailscape.core.indoor.catalog.estimateCatalogRideSeconds
 import de.trailscape.core.indoor.flatCalibrationRoute
 import de.trailscape.core.indoor.ShifterEvent
 import de.trailscape.core.indoor.TrainerCapabilities
@@ -82,6 +100,7 @@ import de.trailscape.core.indoor.world.CameraMode
 import de.trailscape.core.indoor.world.GeoOrigin
 import de.trailscape.core.indoor.world.IndoorQuality
 import de.trailscape.core.indoor.world.RenderFailure
+import de.trailscape.core.indoor.world.SkySetting
 import de.trailscape.core.indoor.world.WorldBuildCancelled
 import de.trailscape.core.indoor.world.WorldBuildDeps
 import de.trailscape.core.indoor.world.WorldBuildFailed
@@ -93,6 +112,7 @@ import de.trailscape.core.indoor.world.WorldRenderer
 import de.trailscape.core.indoor.dayRideEnd
 import de.trailscape.core.indoor.ergRemainingS
 import de.trailscape.core.indoor.moveStartTo
+import de.trailscape.core.indoor.sampleAt
 import de.trailscape.core.sessionsForDay
 import java.io.File
 import kotlin.math.roundToInt
@@ -189,9 +209,15 @@ class IndoorViewModel(
     catalogDownloader: CatalogDownloader? = null,
     catalogOnline: () -> Boolean = { false },
     serverDeps: IndoorServerDeps? = null,
+    challengeStore: ChallengeStore? = null,
+    private val avatarJson: () -> String? = { null },
+    challengeDrafts: ChallengeDraftStore? = null,
     var onRideSaved: (String) -> Unit = {},
     var onPlanRoute: (RouteTarget) -> Unit = {},
     protocolStore: IndoorProtocolStore? = null,
+    roomDeps: IndoorRoomDeps? = null,
+    private val appContext: Context? = null,
+    private val powerMeterName: () -> String? = { null },
 ) : ViewModel() {
 
     private val scope: CoroutineScope = scope ?: viewModelScope
@@ -221,6 +247,65 @@ class IndoorViewModel(
 
     /** Fahrerangaben und eigene Indoor-Fahrten fuer die Streckenkarten (Fahrzeit, „Gefahren"). */
     val catalogExtras: StateFlow<IndoorCatalogExtras> = _catalogExtras.asStateFlow()
+    /** Geteilte Herausforderungen (docs/herausforderung.md): Liste, Import, Teilen. */
+    private val challengeController = IndoorChallengeController(
+        store = challengeStore,
+        routeInfo = { ref ->
+            challengeRouteInfo(
+                ref,
+                entry = { catalogController.entry(it) },
+                installedVersion = { catalogController.installedWorld(it)?.version },
+            )
+        },
+        scope = this.scope,
+        io = io,
+        kv = store,
+        nowMs = wallClock,
+        avatarJson = avatarJson,
+        drafts = challengeDrafts,
+    )
+
+    /** Gespeicherte Herausforderungen. */
+    val challenges: StateFlow<List<IndoorChallengeUi>> = challengeController.items
+
+    /** Vorschau und Rückmeldung beim Import einer Datei; `null` = keine. */
+    val challengeImport: StateFlow<ChallengeImportUi?> = challengeController.importState
+
+    /** Vorschau beim Teilen der eigenen Fahrt; `null` = keine. */
+    val challengeShare: StateFlow<ChallengeShareUi?> = challengeController.share
+
+    /**
+     * Raum für Gruppenfahrten (docs/raum-protokoll.md, docs/ux/umbau.md); `null`
+     * ohne [IndoorRoomDeps] (Tests, alte Einbindung) — dann bleibt der Abschnitt
+     * „Raum" geschlossen und nichts verbindet sich.
+     */
+    private val roomController: IndoorRoomController? = roomDeps?.let { deps ->
+        IndoorRoomController(
+            newClient = { deps.newClient(clock) },
+            createRoom = deps.createRoom,
+            syncConfig = deps.syncConfig,
+            routeInfo = { ref ->
+                challengeRouteInfo(
+                    ref,
+                    entry = { catalogController.entry(it) },
+                    installedVersion = { catalogController.installedWorld(it)?.version },
+                )
+            },
+            scope = this.scope,
+            io = io,
+            kv = store,
+            clientClock = clock,
+            self = ::roomSelfState,
+            onStart = { activeRuntime?.releaseStart() },
+            autoTick = deps.autoTick,
+        )
+    }
+
+    /** Der Abschnitt „Raum" in Indoor → Gemeinsam. */
+    val room: StateFlow<IndoorRoomUi> = roomController?.ui ?: MutableStateFlow(IndoorRoomUi.Closed())
+
+    /** Der eigene Server aus Einstellungen → Sync mit eigenem Server (nur der Rechnername). */
+    val roomServer: StateFlow<RoomServerUi> = roomController?.server ?: MutableStateFlow(RoomServerUi(null))
 
     /** Bau auf dem eigenen Server (docs/indoor/serverbau.md). */
     private val serverController = IndoorServerBuildController(serverDeps, this.scope, io) { rideId, dir, manifest, laser, replaced ->
@@ -243,6 +328,10 @@ class IndoorViewModel(
     private val _stage = MutableStateFlow(IndoorStage.ROUTE)
     val stage: StateFlow<IndoorStage> = _stage.asStateFlow()
 
+    private val avatarStore = RiderAvatarStore(store)
+    private val _avatar = MutableStateFlow(loadActiveAvatar())
+    val avatar: StateFlow<RiderAvatar> = _avatar.asStateFlow()
+
     private var remembered: Map<IndoorDeviceRole, IndoorDeviceRef> = emptyMap()
     private val _pair = MutableStateFlow(
         IndoorPairUi(
@@ -254,6 +343,10 @@ class IndoorViewModel(
             timeOfDay = readTimeOfDay(),
             otherRiders = readOtherRiders(),
             trailOverlays = IndoorTrailController.readOverlays(store),
+            graphics = readGraphics(),
+            realisticBikePhysics = readRealisticBikePhysics(),
+            usePowerMeterAsTrainer = readUsePowerMeterFlag(),
+            pairedPowerMeterName = powerMeterName(),
         ),
     )
     val pair: StateFlow<IndoorPairUi> = _pair.asStateFlow()
@@ -327,6 +420,17 @@ class IndoorViewModel(
     /** Von „Heute" gewaehlter Vorschlag, der beim Anzeigen vorausgewaehlt wird. */
     private var preferredDayKey: String? = null
 
+    /** Von „Heute" gewaehlter Vorschlag zum direkten Starten, sobald Einheit und Strecken geladen sind. */
+    private var pendingDayStartKey: String? = null
+
+    private enum class PendingAfterPair { DAY_SUGGESTION, DAY_GENERATED, START_ERG }
+
+    private var pendingAfterPair: PendingAfterPair? = null
+    private val _pairFromRideFlow = MutableStateFlow(false)
+    val pairFromRideFlow: StateFlow<Boolean> = _pairFromRideFlow.asStateFlow()
+
+    private val previewPointsCache = java.util.concurrent.ConcurrentHashMap<String, List<Float>>()
+
     /** „Indoor fahren" aus der Tourdetailansicht: diese Tour waehlen, sobald die Strecken gelesen sind. */
     private var preferredRideId: String? = null
 
@@ -356,6 +460,7 @@ class IndoorViewModel(
      */
     @Volatile private var worldToken: WorldJobToken? = null
     private var worldJob: Job? = null
+    private var worldAutoStartPending = false
 
     private class WorldJobToken {
         /** Abbruch fuer den Weltbau ([WorldBuildListener.isCancelled]). */
@@ -380,8 +485,122 @@ class IndoorViewModel(
     private var finishing = false
     private var pendingRide: Ride? = null
 
+    // Herausforderung teilen (docs/herausforderung.md): was die Auswertung zum Teilen braucht
+    private var shareRoute: IndoorRoute? = null
+    private var shareRef: ChallengeRoute? = null
+    private var challengeOpponent: String? = null
+    private var rideDateIso: String? = null
+
     /** Stelle in der Runde, an der die Fahrt mit dem ersten Tritt begann; `null` vorher. */
     private var rideStartRouteM: Double? = null
+
+    private val _selectedPacer = MutableStateFlow<de.trailscape.core.indoor.PacerTier?>(null)
+    val selectedPacer: StateFlow<de.trailscape.core.indoor.PacerTier?> = _selectedPacer.asStateFlow()
+
+    private val _selectedLibraryWorkout = MutableStateFlow<de.trailscape.core.indoor.LibraryWorkout?>(null)
+    val selectedLibraryWorkout: StateFlow<de.trailscape.core.indoor.LibraryWorkout?> = _selectedLibraryWorkout.asStateFlow()
+
+    private var pacerSim: de.trailscape.core.indoor.PacerSimulation? = null
+    private var lastPacerStepMs: Long = 0L
+    private var latestPacerState: de.trailscape.core.indoor.PacerState? = null
+    private var progressionTracker: de.trailscape.core.indoor.RideProgressionTracker? = null
+    private var powerUpController: de.trailscape.core.indoor.PowerUpController? = null
+    private var lastHistorySec: Int = -1
+    private val powerHistoryRing = ArrayDeque<Int>()
+    private val hrHistoryRing = ArrayDeque<Int?>()
+    private var lastArchMilestoneIdx: Int = 0
+    private var rideOnUntilMs: Long = 0L
+    private var lastProgressionState: de.trailscape.core.indoor.RideProgressionState? = null
+    private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
+    private val workoutCueTracker = WorkoutCueTracker()
+    private var segmentTracker: IndoorSegmentTracker? = null
+    private var lastKnownLevel: Int = 1
+    private val soundEngineLazy = lazy { appContext?.let(::IndoorSoundEngine) }
+    private val soundEngine: IndoorSoundEngine? get() = soundEngineLazy.value
+    private var lastChimeSector: Int = 0
+
+    private val _riderProgression = MutableStateFlow(de.trailscape.core.indoor.RiderProgression())
+    val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
+
+    fun setInitialProgression(prog: de.trailscape.core.indoor.RiderProgression) {
+        _riderProgression.value = prog
+    }
+
+    fun activatePowerUp() {
+        val ctrl = powerUpController ?: return
+        if (ctrl.activate()) {
+            activeRuntime?.setPowerUpModifiers(ctrl.currentModifiers())
+            de.trailscape.app.indoor.IndoorGameAudio.playPowerUpSound()
+            republishRide()
+        }
+    }
+
+    fun sendRideOn() {
+        rideOnUntilMs = clock() + 2500L
+        de.trailscape.app.indoor.IndoorGameAudio.playRideOnPop()
+        de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueRideOn()
+        republishRide()
+    }
+
+    fun selectPacer(tier: de.trailscape.core.indoor.PacerTier?) {
+        _selectedPacer.value = tier
+    }
+
+    fun selectLibraryWorkout(workout: de.trailscape.core.indoor.LibraryWorkout, german: Boolean) {
+        _selectedLibraryWorkout.value = workout
+        val erg = workout.toErgWorkout(german)
+        ergWorkout = erg
+        _route.update { cur ->
+            cur.copy(
+                mode = IndoorMode.ERG,
+                ergTitle = erg.title,
+                ergMinutes = (erg.totalS + 30) / 60,
+            )
+        }
+    }
+
+    /**
+     * Waehlt [workout] fuer den ERG-Modus und startet die Indoor-Fahrt direkt
+     * (oder leitet zuerst in „Trainer koppeln“, falls noch kein Trainer bereit ist).
+     */
+    fun startErgWorkout(workout: de.trailscape.core.indoor.LibraryWorkout, german: Boolean) {
+        when (_stage.value) {
+            IndoorStage.RIDE -> return
+            IndoorStage.WORLD -> {
+                cancelRunningWorldJob()
+                serverController.close()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PREVIEW -> {
+                closePreview()
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.SUMMARY -> {
+                _summary.value = null
+                pendingRide = null
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.PAIR, IndoorStage.SETTINGS -> {
+                pendingAfterPair = null
+                _pairFromRideFlow.value = false
+                _stage.value = IndoorStage.ROUTE
+            }
+            IndoorStage.ROUTE -> Unit
+        }
+        selectLibraryWorkout(workout, german)
+        val cur = _route.value
+        if (cur.selected == null) {
+            val fallback = cur.options.firstOrNull { it is IndoorRouteOption.Catalog }
+                ?: cur.options.firstOrNull()
+                ?: IndoorRouteOption.TestWorld
+            selectRoute(fallback)
+        }
+        if (trainerIssue() != null) {
+            openPairFromRideFlow(PendingAfterPair.START_ERG)
+        } else {
+            continueFromRoute()
+        }
+    }
 
     /** Was sich waehrend der Fahrt nicht aus der Laufzeit ergibt. */
     private data class RideStatic(
@@ -406,6 +625,16 @@ class IndoorViewModel(
         val routeIsLoop: Boolean = false,
         /** Der Mitfahrer ist die eigene Aussenfahrt ([IndoorGhostOption.PastRide]). */
         val ghostOutdoor: Boolean = false,
+        /** Die Fahrt gehoert zum offenen Raum: Start bei 0, gehalten bis zum gemeinsamen Start. */
+        val roomRide: Boolean = false,
+        /** Normierte 2D-Minimap-Punkte `(x, y)` in `[0..1]`. */
+        val minimapPoints: List<Pair<Float, Float>> = emptyList(),
+        /** Aktive Atmosphaere-/Wetter-Voreinstellung in der 3D-Ansicht. */
+        val atmosphere: IndoorAtmosphere = IndoorAtmosphere.DAY,
+        /** Prozedurale Fahrgeraeusch-Synthese aktiv (`IndoorSoundEngine`). */
+        val soundEnabled: Boolean = true,
+        /** Fahrt laeuft ueber einen reinen BLE-Leistungsmesser. */
+        val isPowerMeterSource: Boolean = false,
     )
 
     init {
@@ -416,19 +645,59 @@ class IndoorViewModel(
             }
         }
         // Einheit des Tages: Ist die fuer sie geladene Katalogstrecke bereit,
-        // geht es ohne weitere Auswahl weiter.
+        // geht es ohne weitere Auswahl weiter; neue Metadaten (Groesse/Vorschau)
+        // uebernimmt die Karte auch nachtraeglich.
         this.scope.launch {
             catalog.collect { c ->
+                val offer = _day.value as? IndoorDayUi.Offer
+                if (offer != null && c.items.isNotEmpty()) {
+                    val byId = c.items.associateBy { it.id }
+                    var changed = false
+                    val updated = offer.suggestions.map { s ->
+                        if (!s.key.startsWith("catalog:")) {
+                            s
+                        } else {
+                            val item = byId[s.key.removePrefix("catalog:")]
+                            if (item == null) {
+                                s
+                            } else {
+                                val newPreview = item.previewPath
+                                if (item.ready && s.availability == DayRouteAvailability.DOWNLOAD) {
+                                    changed = true
+                                    s.copy(
+                                        availability = DayRouteAvailability.READY,
+                                        downloadBytes = null,
+                                        previewPath = newPreview,
+                                    )
+                                } else {
+                                    val newBytes = if (s.availability == DayRouteAvailability.DOWNLOAD) item.packageBytes else s.downloadBytes
+                                    if (newBytes != s.downloadBytes || newPreview != s.previewPath) {
+                                        changed = true
+                                        s.copy(downloadBytes = newBytes, previewPath = newPreview)
+                                    } else {
+                                        s
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (changed) _day.value = offer.copy(suggestions = updated)
+                }
                 val id = dayAwaitingCatalog ?: return@collect
                 val item = c.items.firstOrNull { it.id == id } ?: return@collect
                 when {
                     item.ready -> {
                         dayAwaitingCatalog = null
                         if (_stage.value == IndoorStage.ROUTE) {
-                            rideDayOn(
-                                IndoorRouteOption.Catalog(id, item.name.pick(texts.languageTag()), item.distanceKm, item.ascentM),
-                                "catalog:$id",
-                            )
+                            val p = _pair.value
+                            if (indoorTrainerIssue(p, p.bluetoothOn, p.permissionGranted) != null) {
+                                openPairFromRideFlow(PendingAfterPair.DAY_SUGGESTION)
+                            } else {
+                                rideDayOn(
+                                    IndoorRouteOption.Catalog(id, item.name.pick(texts.languageTag()), item.distanceKm, item.ascentM),
+                                    "catalog:$id",
+                                )
+                            }
                         }
                     }
                     item.state is IndoorCatalogState.Failed -> dayAwaitingCatalog = null
@@ -446,6 +715,12 @@ class IndoorViewModel(
     fun setDemoTrainer(enabled: Boolean) {
         runCatching { store.setString(KEY_DEMO_TRAINER, enabled.toString()) }
         _pair.update { it.copy(demoTrainer = enabled) }
+    }
+
+    /** Schalter „Leistungsmesser als Trainer nutzen“ — gemerkt in den Einstellungen. */
+    fun setUsePowerMeterAsTrainer(enabled: Boolean) {
+        runCatching { store.setString(KEY_USE_POWER_METER_AS_TRAINER, enabled.toString()) }
+        _pair.update { it.copy(usePowerMeterAsTrainer = enabled, pairedPowerMeterName = powerMeterName()) }
     }
 
     /**
@@ -488,6 +763,7 @@ class IndoorViewModel(
         feelController.endCalibration()
         calibrationRequested = false
         if (runtime == null) {
+            segmentTracker = null
             _ride.value = null
             rideStatic = null
             _stage.value = IndoorStage.SETTINGS
@@ -501,6 +777,7 @@ class IndoorViewModel(
             rideCollectJob?.cancel()
             rideCollectJob = null
             activeRuntime = null
+            segmentTracker = null
             _ride.value = null
             rideStatic = null
             pendingRide = null
@@ -532,6 +809,12 @@ class IndoorViewModel(
     fun setTimeOfDay(choice: IndoorTimeOfDay) {
         runCatching { store.setString(KEY_TIME_OF_DAY, choice.name) }
         _pair.update { it.copy(timeOfDay = choice) }
+        atmosphereManualOverride = false
+        rideStatic = rideStatic?.copy(atmosphere = IndoorAtmosphere.DAY)
+        (_renderer.value as? GodotWorldRenderer)?.let { r ->
+            indoorCatching(IndoorPart.RENDER) { r.setSkyMode("STATIC") }
+            indoorCatching(IndoorPart.RENDER) { r.setWeather(rain = false, gravel = false, snow = false) }
+        }
         applySky(force = true)
     }
 
@@ -552,21 +835,142 @@ class IndoorViewModel(
         republishRide()
     }
 
+    /** Schalter „Realistische Rad-Physik" — wirkt ab der naechsten Fahrt und auf Zeit-Schaetzungen. */
+    fun setRealisticBikePhysics(enabled: Boolean) {
+        BikePhysicsPrefs.write(store, enabled)
+        _pair.update { it.copy(realisticBikePhysics = enabled) }
+        refreshCatalogExtrasAsync()
+    }
+
+    /** Ruestet ein empfohlenes Rad aus der 1-Tipp-Karte sofort in der Garage aus. */
+    fun equipRecommendedBike(bike: GarageCatalog.BikeSpec) {
+        val updated = GarageCatalog.applyBike(loadActiveAvatar(), bike)
+        avatarStore.save(updated)
+        _avatar.value = updated
+        refreshCatalogExtrasAsync()
+    }
+
+    /** Laedt Avatar und Physik-Einstellung nach (z. B. nach Rueckkehr aus der Garage). */
+    fun refreshGaragePreferences() {
+        val latestAvatar = loadActiveAvatar()
+        val realistic = readRealisticBikePhysics()
+        val changed = latestAvatar != _avatar.value || realistic != _pair.value.realisticBikePhysics
+        _avatar.value = latestAvatar
+        _pair.update { it.copy(realisticBikePhysics = realistic) }
+        if (changed && routeOptionsRequested) refreshCatalogExtrasAsync()
+    }
+
+    private fun refreshCatalogExtrasAsync() {
+        scope.launch {
+            _catalogExtras.value = withContext(io) { readCatalogExtras() }
+        }
+    }
+
+    private fun loadActiveAvatar(): RiderAvatar = when {
+        avatarStore.hasSaved() -> avatarStore.load()
+        else -> runCatching { avatarJson()?.let(RiderAvatar::parse) }.getOrNull() ?: RiderAvatar.DEFAULT
+    }
+
+    private fun readRealisticBikePhysics(): Boolean = BikePhysicsPrefs.read(store)
+
     private fun readOtherRiders(): Boolean = runCatching { store.getString(KEY_OTHER_RIDERS) != "false" }.getOrDefault(true)
 
     /**
+     * Grafikstufe der 3D-Ansicht — gemerkt in den Einstellungen; waehrend einer Fahrt sofort.
+     * Standard laesst die Darstellung wie bisher bei der Voreinstellung der Weltqualitaet.
+     */
+    fun setGraphics(graphics: de.trailscape.core.indoor.world.IndoorGraphics) {
+        runCatching { store.setString(KEY_GRAPHICS, graphics.name) }
+        _pair.update { it.copy(graphics = graphics) }
+        _renderer.value?.let { r -> indoorCatching(IndoorPart.RENDER) { applyGraphics(r) } }
+    }
+
+    private fun readGraphics(): de.trailscape.core.indoor.world.IndoorGraphics =
+        runCatching { de.trailscape.core.indoor.world.IndoorGraphics.fromNameOrNull(store.getString(KEY_GRAPHICS)) }.getOrNull()
+            ?: de.trailscape.core.indoor.world.IndoorGraphics.STANDARD
+
+    /**
+     * Zuletzt an die Darstellung gegebene Stufe (`null` = neue Fahrt). Standard ergibt genau
+     * die Voreinstellung, die `loadWorld` ohnehin setzt (`RenderSettings.forQuality`).
+     */
+    private var graphicsApplied: de.trailscape.core.indoor.world.IndoorGraphics? = null
+
+    private fun applyGraphics(r: de.trailscape.core.indoor.world.WorldRenderer) {
+        val g = _pair.value.graphics
+        if (g == de.trailscape.core.indoor.world.IndoorGraphics.STANDARD && graphicsApplied == g) return
+        val q = rendererWorldQuality ?: de.trailscape.core.indoor.world.IndoorQuality.MEDIUM
+        r.setSettings(de.trailscape.core.indoor.world.RenderTiers.settingsFor(g, q))
+        graphicsApplied = g
+    }
+
+    private var rendererWorldQuality: de.trailscape.core.indoor.world.IndoorQuality? = null
+
+    /**
+     * Uebernimmt den aktuellen Bluetooth-/Berechtigungsstand der Oberflaeche,
+     * damit `BLUETOOTH_OFF` / `NO_PERMISSION` bei gemerktem Trainer den Fluss
+     * in „Trainer koppeln" statt in die Fahrt leiten.
+     */
+    fun updateBluetoothState(bluetoothOn: Boolean, permissionGranted: Boolean) {
+        _pair.update {
+            if (it.bluetoothOn == bluetoothOn && it.permissionGranted == permissionGranted) {
+                it
+            } else {
+                it.copy(bluetoothOn = bluetoothOn, permissionGranted = permissionGranted)
+            }
+        }
+    }
+
+    private fun trainerIssue(): IndoorTrainerIssue? {
+        val p = _pair.value
+        return indoorTrainerIssue(p, p.bluetoothOn, p.permissionGranted)
+    }
+
+    /**
      * Zurueck von „Trainer koppeln" zur Startseite und die Strecken neu lesen
-     * (nur wenn [IndoorPairUi.canContinue]; sonst bleibt die Seite offen).
+     * (nur wenn der Trainer fahrbereit ist; sonst bleibt die Seite offen).
+     * Kam der Nutzer aus dem Fahrt-Ablauf (z. B. Tageskarte), wird dieser
+     * nahtlos fortgesetzt.
      */
     fun continueFromPair() {
-        if (!_pair.value.canContinue) return
+        if (trainerIssue() != null) return
+        val after = pendingAfterPair
+        pendingAfterPair = null
+        _pairFromRideFlow.value = false
         _stage.value = IndoorStage.ROUTE
-        loadRouteOptions()
+        when (after) {
+            null -> loadRouteOptions()
+            PendingAfterPair.DAY_SUGGESTION ->
+                if (routeOptionsRequested && !_route.value.loadingOptions && _day.value is IndoorDayUi.Offer) {
+                    rideDaySuggestion()
+                } else {
+                    pendingDayStartKey = (_day.value as? IndoorDayUi.Offer)?.current?.key ?: preferredDayKey
+                    loadRouteOptions()
+                }
+            PendingAfterPair.DAY_GENERATED ->
+                if (routeOptionsRequested && !_route.value.loadingOptions && _day.value is IndoorDayUi.Offer) {
+                    rideDayGenerated()
+                } else {
+                    pendingDayStartKey = INDOOR_DAY_GENERATED_KEY
+                    loadRouteOptions()
+                }
+            PendingAfterPair.START_ERG -> continueFromRoute()
+        }
     }
 
     /** Nebenseite „Trainer koppeln" (von der Startseite). */
     fun openPair() {
-        if (_stage.value == IndoorStage.ROUTE) _stage.value = IndoorStage.PAIR
+        if (_stage.value == IndoorStage.ROUTE) {
+            pendingAfterPair = null
+            _pairFromRideFlow.value = false
+            _stage.value = IndoorStage.PAIR
+        }
+    }
+
+    private fun openPairFromRideFlow(kind: PendingAfterPair) {
+        if (_stage.value != IndoorStage.ROUTE) return
+        pendingAfterPair = kind
+        _pairFromRideFlow.value = true
+        _stage.value = IndoorStage.PAIR
     }
 
     /** Nebenseite „Einstellungen" (von der Startseite). */
@@ -576,10 +980,18 @@ class IndoorViewModel(
 
     /** Nebenseite schliessen — zurueck zur Startseite, die Auswahl bleibt. */
     fun closeSubPage() {
-        if (_stage.value == IndoorStage.PAIR || _stage.value == IndoorStage.SETTINGS) _stage.value = IndoorStage.ROUTE
+        if (_stage.value == IndoorStage.PAIR || _stage.value == IndoorStage.SETTINGS) {
+            if (_stage.value == IndoorStage.PAIR) {
+                pendingAfterPair = null
+                _pairFromRideFlow.value = false
+            }
+            _stage.value = IndoorStage.ROUTE
+        }
     }
 
     private fun readDemoFlag(): Boolean = runCatching { store.getString(KEY_DEMO_TRAINER) == "true" }.getOrDefault(false)
+
+    private fun readUsePowerMeterFlag(): Boolean = runCatching { store.getString(KEY_USE_POWER_METER_AS_TRAINER) == "true" }.getOrDefault(false)
 
     private fun readChainringTeeth(): Int =
         runCatching { store.getString(KEY_CHAINRING_TEETH)?.trim()?.toIntOrNull() }.getOrNull()
@@ -592,6 +1004,7 @@ class IndoorViewModel(
     /** Wann der Himmel zuletzt gesetzt wurde (Wanduhr), fuer das Nachfuehren bei „Automatisch“. */
     private var skySetAtMs = Long.MIN_VALUE
     private var skyOrigin: GeoOrigin? = null
+    private var atmosphereManualOverride = false
 
     /**
      * Setzt den Himmel der laufenden Darstellung aus der gewaehlten Tageszeit
@@ -604,7 +1017,7 @@ class IndoorViewModel(
         val origin = skyOrigin ?: return
         val choice = _pair.value.timeOfDay
         val now = wallClock()
-        if (!force && (choice != IndoorTimeOfDay.AUTO || now - skySetAtMs < SKY_REFRESH_MS)) return
+        if (!force && (atmosphereManualOverride || choice != IndoorTimeOfDay.AUTO || now - skySetAtMs < SKY_REFRESH_MS)) return
         skySetAtMs = now
         indoorCatching(IndoorPart.RENDER) {
             r.setSky(IndoorDaylight.skySetting(choice, now, origin.lat, origin.lon))
@@ -619,10 +1032,12 @@ class IndoorViewModel(
     private fun publishPair() {
         val trainer = remembered[IndoorDeviceRole.TRAINER]
         val shifter = remembered[IndoorDeviceRole.SHIFTER]
+        val pm = powerMeterName()
         _pair.update {
             it.copy(
                 trainerName = trainer?.let { d -> d.name ?: d.address },
                 shifterName = shifter?.let { d -> d.name ?: d.address },
+                pairedPowerMeterName = pm,
             )
         }
     }
@@ -642,6 +1057,39 @@ class IndoorViewModel(
     }
 
     /**
+     * Der Indoor-Tab kommt (wieder) nach vorn. Sein ViewModel lebt ueber
+     * Tab-Wechsel hinweg — anders als der gepushte Ablauf, der bei jedem
+     * Oeffnen neu entsteht. Deshalb hier neu lesen, was sich inzwischen
+     * geaendert haben kann: die Indoor-Einstellungen (sie werden unter
+     * „Einstellungen → Indoor" von einem eigenen ViewModel geschrieben), das
+     * Fahrgefuehl, die Strecken (neue Tour, neuer Plan) und die Einheit des
+     * Tages. Nur auf der Startseite und nie waehrend einer Fahrt.
+     */
+    fun refreshHome() {
+        if (_stage.value != IndoorStage.ROUTE || activeRuntime != null) {
+            ensureRouteOptions()
+            return
+        }
+        _avatar.value = loadActiveAvatar()
+        _pair.update {
+            it.copy(
+                demoTrainer = readDemoFlag(),
+                chainringTeeth = readChainringTeeth(),
+                gearTable = readGearTable(),
+                timeOfDay = readTimeOfDay(),
+                otherRiders = readOtherRiders(),
+                trailOverlays = IndoorTrailController.readOverlays(store),
+                graphics = readGraphics(),
+                realisticBikePhysics = readRealisticBikePhysics(),
+                usePowerMeterAsTrainer = readUsePowerMeterFlag(),
+                pairedPowerMeterName = powerMeterName(),
+            )
+        }
+        feelController.reload()
+        loadRouteOptions()
+    }
+
+    /**
      * Liest die waehlbaren Strecken: Testwelt, gespeicherte Planungen und
      * gefahrene Touren. **Indoor-Fahrten sind keine Strecke** — ihre Punkte
      * sind die virtuelle Spur einer anderen Strecke, niemand war dort.
@@ -650,9 +1098,12 @@ class IndoorViewModel(
         routeOptionsRequested = true
         _route.update { it.copy(loadingOptions = true) }
         catalogController.load()
+        challengeController.refresh()
         scope.launch {
             val (saved, erg) = withContext(io) { savedOptions() to computeErg() }
-            ergWorkout = erg
+            catalogController.awaitDiskLoad()
+            val activeErg = if (_selectedLibraryWorkout.value != null && ergWorkout != null) ergWorkout else erg
+            ergWorkout = activeErg
             _catalogExtras.value = withContext(io) { readCatalogExtras() }
             launchDaySearch()
             val ghostWatts = defaultGhostWatts()
@@ -661,13 +1112,17 @@ class IndoorViewModel(
                 val selected = current.selected?.let { sel -> options.firstOrNull { it.key == sel.key } }
                     ?: current.selected as? IndoorRouteOption.Catalog
                     ?: current.selected as? IndoorRouteOption.Generated
-                val mode = if (erg == null) IndoorMode.SIM else current.mode
+                val mode = when {
+                    activeErg == null -> IndoorMode.SIM
+                    _selectedLibraryWorkout.value != null -> IndoorMode.ERG
+                    else -> current.mode
+                }
                 current.copy(
                     options = options,
                     selected = selected,
                     mode = mode,
-                    ergTitle = erg?.title,
-                    ergMinutes = erg?.let { (it.totalS + 30) / 60 },
+                    ergTitle = activeErg?.title,
+                    ergMinutes = activeErg?.let { (it.totalS + 30) / 60 },
                     ghostPastRideAvailable = isPastRideAvailable(selected),
                     ghost = sanitizeGhost(current.ghost, selected),
                     defaultGhostWatts = ghostWatts,
@@ -675,12 +1130,13 @@ class IndoorViewModel(
                 )
             }
             applyPreferredRide()
+            tryConsumePendingDayStart()
         }
     }
 
     private fun readCatalogExtras(): IndoorCatalogExtras = runCatching {
         IndoorCatalogExtras(
-            rider = catalogRiderOf(profile()),
+            rider = catalogRiderOf(profile(), loadActiveAvatar(), readRealisticBikePhysics()),
             rides = catalogRideRecordsOf(rideStorage.listSummaries().summaries),
         )
     }.getOrDefault(IndoorCatalogExtras())
@@ -711,13 +1167,26 @@ class IndoorViewModel(
 
     private fun savedOptions(): List<IndoorRouteOption.Saved> {
         val summaries = runCatching { rideStorage.listSummaries().summaries }.getOrDefault(emptyList())
-        val withWorld = runCatching {
-            worlds.listWorlds().filter { it.complete }.mapNotNull { it.source?.rideId }.toSet()
-        }.getOrDefault(emptySet())
+        val worldByRideId = runCatching {
+            worlds.listWorlds()
+                .filter { it.complete }
+                .mapNotNull { info -> info.source?.rideId?.let { it to info } }
+                .toMap()
+        }.getOrDefault(emptyMap())
+        val rider = runCatching {
+            catalogRiderOf(profile(), loadActiveAvatar(), readRealisticBikePhysics())
+        }.getOrDefault(de.trailscape.core.indoor.catalog.CatalogRider.NEUTRAL)
         return summaries
             .filter { !it.indoor && it.pointCount >= 2 }
             .sortedByDescending { it.createdAt }
             .map { s ->
+                val durationS = s.stats.movingTimeS
+                    ?: s.stats.durationS
+                    ?: estimateCatalogRideSeconds(s.stats.distanceKm * 1000.0, s.stats.ascentM, null, emptyMap(), rider)
+                val worldInfo = worldByRideId[s.id]
+                val gravelRatio = worldInfo?.manifest?.track?.let { track ->
+                    BikePhysicsMapper.gravelRatioOf(track.surfaces, track.lengthM)
+                } ?: 0.0
                 IndoorRouteOption.Saved(
                     rideId = s.id,
                     name = s.name,
@@ -725,9 +1194,23 @@ class IndoorViewModel(
                     ascentM = s.stats.ascentM,
                     createdAt = s.createdAt,
                     planned = s.planned,
-                    hasWorld = s.id in withWorld,
+                    hasWorld = worldInfo != null,
+                    durationS = durationS,
+                    gravelRatio = gravelRatio,
                 )
             }
+    }
+
+    suspend fun routePreviewPoints(rideId: String): List<Float> {
+        previewPointsCache[rideId]?.let { return it }
+        val points = withContext(io) {
+            runCatching {
+                val ride = rideStorage.loadRide(rideId) ?: return@runCatching emptyList()
+                indoorRoutePolyline(ride.points)
+            }.getOrDefault(emptyList())
+        }
+        if (points.isNotEmpty()) previewPointsCache[rideId] = points
+        return points
     }
 
     /**
@@ -766,11 +1249,13 @@ class IndoorViewModel(
         val finder = dayFinder
         if (plan == null || finder == null) {
             _day.value = null
+            pendingDayStartKey = null
             return
         }
         val first = indoorDayUiOf(plan, emptyList())
         if (first !is IndoorDayUi.Offer) {
             _day.value = first
+            pendingDayStartKey = null
             return
         }
         if (_day.value !is IndoorDayUi.Offer) _day.value = IndoorDayUi.Loading
@@ -781,8 +1266,15 @@ class IndoorViewModel(
             }
             if (dayPlan !== plan) return@launch
             dayMatches = matches
-            val bytes = catalog.value.items.associate { it.id to it.packageBytes }
-            val ui = indoorDayUiOf(plan, matches, generatedReady = genReady) { id -> bytes[id] }
+            val items = catalog.value.items
+            val bytes = items.associate { it.id to it.packageBytes }
+            val previews = items.associate { it.id to it.previewPath }
+            val ui = indoorDayUiOf(
+                plan,
+                matches,
+                generatedReady = genReady,
+                previewPathFor = { id -> previews[id] },
+            ) { id -> bytes[id] }
             val previous = (_day.value as? IndoorDayUi.Offer)?.current?.key
             val prev = _day.value as? IndoorDayUi.Offer
             val shown = (ui as? IndoorDayUi.Offer)?.let { offer ->
@@ -794,6 +1286,7 @@ class IndoorViewModel(
             }
             preferredDayKey = null
             _day.value = shown ?: ui
+            tryConsumePendingDayStart()
         }
     }
 
@@ -801,6 +1294,36 @@ class IndoorViewModel(
     fun preferDaySuggestion(key: String?) {
         val offer = _day.value as? IndoorDayUi.Offer
         if (offer != null) _day.value = offer.showing(key) else preferredDayKey = key
+    }
+
+    /** Von „Heute": diesen Vorschlag direkt starten, sobald Einheit und Strecken bereit sind. */
+    fun startDaySuggestion(key: String) {
+        preferredDayKey = key
+        pendingDayStartKey = key
+        tryConsumePendingDayStart()
+    }
+
+    private fun tryConsumePendingDayStart() {
+        val key = pendingDayStartKey ?: return
+        if (_stage.value != IndoorStage.ROUTE || _route.value.loadingOptions) return
+        val dayUi = _day.value
+        if (dayUi == null || dayUi is IndoorDayUi.Rest || dayUi is IndoorDayUi.Event) {
+            pendingDayStartKey = null
+            return
+        }
+        val offer = dayUi as? IndoorDayUi.Offer ?: return
+        pendingDayStartKey = null
+        val shown = offer.showing(key)
+        when {
+            key == INDOOR_DAY_GENERATED_KEY && shown.generated != null -> {
+                _day.value = shown
+                rideDayGenerated()
+            }
+            shown.current?.key == key -> {
+                _day.value = shown
+                rideDaySuggestion()
+            }
+        }
     }
 
     /** Ob die generierte Welt zur Einheit [plan] schon gebaut auf dem Geraet liegt (blockierend). */
@@ -820,8 +1343,8 @@ class IndoorViewModel(
      * Einheit, ERG-Modus, weiter zu „Welt laden" (bereit → direkt in die Fahrt).
      */
     fun rideDayGenerated() {
-        if (!_pair.value.canContinue) {
-            openPair()
+        if (trainerIssue() != null) {
+            openPairFromRideFlow(PendingAfterPair.DAY_GENERATED)
             return
         }
         val goal = dayPlan?.goal ?: return
@@ -849,15 +1372,19 @@ class IndoorViewModel(
             val len = match.candidate.profile?.lengthM ?: 0.0
             if (st.startM > 0 && len > 0) s.key to st.startM / len else null
         }
-        // Ohne Trainer fuehrt „Fahren" erst zum Koppeln (die Strecke laedt
-        // sich auch ohne Trainer).
-        if (!_pair.value.canContinue &&
-            (s.availability == DayRouteAvailability.READY || s.availability == DayRouteAvailability.BUILD)
+        val catalogReady = s.availability == DayRouteAvailability.DOWNLOAD &&
+            s.key.startsWith("catalog:") &&
+            catalog.value.items.firstOrNull { it.id == s.key.removePrefix("catalog:") }?.ready == true
+        val effectiveAvailability = if (catalogReady) DayRouteAvailability.READY else s.availability
+        // Ohne fahrbereiten Trainer fuehrt „Fahren" erst zum Koppeln (die
+        // Katalogstrecke laedt sich auch ohne Trainer).
+        if (trainerIssue() != null &&
+            (effectiveAvailability == DayRouteAvailability.READY || effectiveAvailability == DayRouteAvailability.BUILD)
         ) {
-            openPair()
+            openPairFromRideFlow(PendingAfterPair.DAY_SUGGESTION)
             return
         }
-        when (s.availability) {
+        when (effectiveAvailability) {
             DayRouteAvailability.PLAN -> dayPlan?.planTarget?.let { onPlanRoute(it) }
             DayRouteAvailability.DOWNLOAD -> {
                 val id = s.key.removePrefix("catalog:")
@@ -908,6 +1435,8 @@ class IndoorViewModel(
             } else {
                 IndoorGhostOption.None
             }
+        is IndoorGhostOption.Challenge ->
+            if (challengeController.rideable(ghost.challengeId)?.route?.key == selected?.key) ghost else IndoorGhostOption.None
         else -> ghost
     }
 
@@ -936,9 +1465,187 @@ class IndoorViewModel(
                     return
                 }
             is IndoorGhostOption.ConstantPower -> IndoorGhostOption.ConstantPower(ghost.watts.coerceIn(30, 1000))
+            is IndoorGhostOption.Challenge -> {
+                val c = challengeController.rideable(ghost.challengeId) ?: return
+                if (c.route.key != selected?.key) return
+                IndoorGhostOption.Challenge(c.id, c.name.ifBlank { texts.challengeFallbackName() })
+            }
             IndoorGhostOption.None -> ghost
         }
         _route.update { it.copy(ghost = accepted) }
+    }
+
+    // -----------------------------------------------------------------------
+    // Herausforderungen (docs/herausforderung.md)
+    // -----------------------------------------------------------------------
+
+    /** Die Strecke zur Herausforderung als Kennung des Teilens; `null` = nicht teilbar (nur bekannte Strecken und die Teststrecke). */
+    private fun challengeRefOf(option: IndoorRouteOption): ChallengeRoute? = when (option) {
+        IndoorRouteOption.TestWorld -> ChallengeRoute.TestWorld
+        is IndoorRouteOption.Catalog -> catalogController.installedWorld(option.catalogId)?.version?.let { routeOfKey(option.key, it) }
+        else -> null
+    }
+
+    /** Liest die gespeicherten Herausforderungen neu (beim Öffnen der Startseite). */
+    fun refreshChallenges() = challengeController.refresh()
+
+    fun deleteChallenge(id: String) {
+        challengeController.delete(id)
+        _route.update { if ((it.ghost as? IndoorGhostOption.Challenge)?.challengeId == id) it.copy(ghost = IndoorGhostOption.None) else it }
+    }
+
+    /** Eine Datei wurde gewählt: prüft sie und zeigt die Vorschau (`null` = nicht lesbar oder zu groß). */
+    fun importChallengeFile(bytes: ByteArray?) = challengeController.importBytes(bytes)
+
+    fun confirmChallengeImport() = challengeController.confirmImport()
+
+    fun dismissChallengeImport() = challengeController.dismissImport()
+
+    /**
+     * „Gegen <Name> fahren": wählt die Strecke der Herausforderung und sie als
+     * Mitfahrer. Nur, wenn die Strecke in der passenden Version bereitliegt.
+     *
+     * @param routeName Anzeigename der Strecke in der Sprache der Oberfläche.
+     */
+    fun useChallenge(id: String, routeName: String) {
+        val c = challengeController.rideable(id) ?: return
+        val option: IndoorRouteOption = _route.value.options.firstOrNull { it.key == c.route.key } ?: when (val r = c.route) {
+            ChallengeRoute.TestWorld -> IndoorRouteOption.TestWorld
+            is ChallengeRoute.Catalog -> {
+                val e = catalogController.entry(r.id) ?: return
+                IndoorRouteOption.Catalog(r.id, routeName.ifBlank { e.name.de }, e.lengthM / 1000.0, e.ascentM)
+            }
+        }
+        selectRoute(option)
+        setGhost(IndoorGhostOption.Challenge(id, ""))
+    }
+
+    /** Öffnet die Vorschau zum Teilen der eben beendeten Fahrt. */
+    fun openChallengeShare() = challengeController.openShare(
+        route = shareRoute,
+        points = pendingRide?.points.orEmpty(),
+        ref = shareRef,
+        dateIso = rideDateIso,
+        reply = challengeOpponent != null,
+    )
+
+    fun setChallengeShareName(name: String) = challengeController.setShareName(name)
+
+    fun setChallengeShareDate(include: Boolean) = challengeController.setShareIncludeDate(include)
+
+    fun closeChallengeShare() = challengeController.closeShare()
+
+    // -----------------------------------------------------------------------
+    // Raum für Gruppenfahrten (docs/raum-protokoll.md)
+    // -----------------------------------------------------------------------
+
+    /** Liest die Sync-Einstellung neu (beim Öffnen der Sicht „Gemeinsam"); ohne Netz. */
+    fun refreshRoomServer() {
+        roomController?.refreshServer()
+    }
+
+    /** Der zuletzt benutzte Anzeigename für den Raum. */
+    fun roomSavedName(): String = roomController?.savedName().orEmpty()
+
+    /** Die zuletzt gewählte Einstellung „Leistung zeigen". */
+    fun roomSavedSharePower(): Boolean = roomController?.savedSharePower() == true
+
+    /**
+     * Die unter „Strecken" gewählte Strecke als Strecke eines neuen Raums;
+     * `null` = keine gewählt oder nicht teilbar (nur bekannte Strecken, die auf
+     * dem Gerät liegen, und die Teststrecke — eigene Touren kennt nur dieses Gerät).
+     */
+    fun roomRouteOfSelection(): RoomRoute? {
+        val selected = _route.value.selected ?: return null
+        val ref = challengeRefOf(selected) ?: return null
+        return when (selected) {
+            IndoorRouteOption.TestWorld ->
+                IndoorRoomController.roomRouteOf(ref, ROOM_TEST_WORLD_LENGTH_M, texts.testWorldName())
+            is IndoorRouteOption.Catalog -> IndoorRoomController.roomRouteOf(
+                ref,
+                catalogController.entry(selected.catalogId)?.lengthM ?: (selected.distanceKm * 1000.0),
+                selected.name,
+            )
+            else -> null
+        }
+    }
+
+    /** „Raum anlegen" mit der unter „Strecken" gewählten Strecke. */
+    fun createRoom(name: String, sharePower: Boolean) {
+        val route = roomRouteOfSelection() ?: return
+        roomController?.create(route, name, sharePower)
+    }
+
+    /** „Raum beitreten"; `false` = kein gültiger Einladungslink. */
+    fun joinRoom(link: String, name: String, sharePower: Boolean): Boolean =
+        roomController?.join(link, name, sharePower) == true
+
+    fun leaveRoom() {
+        roomController?.leave()
+    }
+
+    fun endRoom() {
+        roomController?.endRoom()
+    }
+
+    fun startRoomCountdown() {
+        roomController?.startCountdown()
+    }
+
+    fun setRoomSharePower(enabled: Boolean) {
+        roomController?.setSharePower(enabled)
+    }
+
+    fun dismissRoomNotice() {
+        roomController?.dismissNotice()
+    }
+
+    /**
+     * „Zum Start": wählt die Strecke des Raums (ohne Mitfahrer, freie Fahrt)
+     * und geht weiter zur Fahrt. `false` = es ging nicht weiter (kein Trainer
+     * gekoppelt, Strecke nicht bereit) — die Sicht „Strecken" zeigt dann, was fehlt.
+     *
+     * @param routeName Anzeigename der Strecke in der Sprache der Oberfläche.
+     */
+    fun rideRoomRoute(routeName: String): Boolean {
+        val open = roomController?.ui?.value as? IndoorRoomUi.Open ?: return false
+        if (open.route.availability != de.trailscape.app.challenge.ChallengeAvailability.READY) return false
+        val key = open.route.key
+        val option: IndoorRouteOption = _route.value.options.firstOrNull { it.key == key } ?: when {
+            key == IndoorRouteOption.TestWorld.key -> IndoorRouteOption.TestWorld
+            else -> {
+                val id = open.route.catalogId ?: return false
+                val e = catalogController.entry(id) ?: return false
+                IndoorRouteOption.Catalog(id, routeName.ifBlank { e.name.de }, e.lengthM / 1000.0, e.ascentM)
+            }
+        }
+        selectRoute(option)
+        setGhost(IndoorGhostOption.None)
+        setMode(IndoorMode.SIM)
+        if (_stage.value != IndoorStage.ROUTE) return false
+        continueFromRoute()
+        return _stage.value != IndoorStage.ROUTE
+    }
+
+    /** Ein Takt des Raums — nur für Tests, die den Takt selbst treiben ([IndoorRoomDeps.autoTick] aus). */
+    internal fun tickRoom() {
+        roomController?.tick()
+        republishRide()
+    }
+
+    /** Die eigene Stelle für den Raum: nur während einer Fahrt, die zum Raum gehört. */
+    private fun roomSelfState(): RoomSelfState? {
+        if (rideStatic?.roomRide != true) return null
+        val rs = activeRuntime?.state?.value ?: return null
+        // Noch kein erster Takt: schon „am Start", damit ein Raumende die gehaltene Fahrt freigibt.
+        val s = rs.session ?: return RoomSelfState(0.0, 0.0, null, held = rs.startHeld)
+        if (rs.finished || s.phase == IndoorPhase.FINISHED) return null
+        return RoomSelfState(
+            distM = s.totals.distanceM,
+            speedMps = s.speedMps,
+            powerW = s.powerW,
+            held = rs.startHeld,
+        )
     }
 
     /** Nutzeraktion „Laden"/„Fortsetzen"/„Aktualisieren" einer bekannten Strecke. */
@@ -961,12 +1668,11 @@ class IndoorViewModel(
      */
     fun continueFromRoute() {
         calibrationRequested = false
-        // Ohne Trainer (oder Demo) geht es nicht in die Fahrt; die Startseite
-        // sagt das und bietet „Koppeln" an.
-        if (!_route.value.canContinue || !_pair.value.canContinue) return
+        // Ohne fahrbereiten Trainer (oder Demo) geht es nicht in die Fahrt; die
+        // Startseite sagt das und bietet „Koppeln"/„Beheben" an.
+        if (!_route.value.canContinue || trainerIssue() != null) return
         _stage.value = IndoorStage.WORLD
-        val sel = _route.value.selected
-        prepareWorld(autoStart = sel is IndoorRouteOption.Catalog || sel is IndoorRouteOption.Generated)
+        prepareWorld(autoStart = true)
     }
 
     // -----------------------------------------------------------------------
@@ -979,6 +1685,7 @@ class IndoorViewModel(
         val previous = cancelRunningWorldJob()
         resetWorld()
         serverController.close()
+        worldAutoStartPending = autoStart && !previewMode
         _world.value = IndoorWorldUi.Preparing
         val token = WorldJobToken().also {
             it.autoStart = autoStart
@@ -998,7 +1705,7 @@ class IndoorViewModel(
                 }
             }
             commitWorld(token, ui)
-            if (token === worldToken && !previewMode) openServerFor(option, ui)
+            if (token === worldToken && !previewMode && _stage.value == IndoorStage.WORLD) openServerFor(option, ui)
         }
     }
 
@@ -1237,10 +1944,14 @@ class IndoorViewModel(
         if (current !is IndoorWorldUi.Plan && current !is IndoorWorldUi.Failed) return
         // Nie zugleich auf dem Server und auf dem Geraet bauen.
         if (serverController.busy) return
+        val autoStart = worldAutoStartPending && !previewMode
         (_route.value.selected as? IndoorRouteOption.Generated)?.let { generated ->
             val previous = cancelRunningWorldJob()
             _world.value = IndoorWorldUi.Building(WorldBuildPhase.ELEVATION, 0, 0, 0f)
-            val token = WorldJobToken().also { worldToken = it }
+            val token = WorldJobToken().also {
+                it.autoStart = autoStart
+                worldToken = it
+            }
             worldJob = scope.launch {
                 previous?.join()
                 val ui = withContext(io) { worldGuard(canRetry = true) { buildGenerated(generated, token) } }
@@ -1251,7 +1962,10 @@ class IndoorViewModel(
         val ride = selectedRide ?: return
         val previous = cancelRunningWorldJob()
         _world.value = IndoorWorldUi.Building(WorldBuildPhase.ELEVATION, 0, 0, 0f)
-        val token = WorldJobToken().also { worldToken = it }
+        val token = WorldJobToken().also {
+            it.autoStart = autoStart
+            worldToken = it
+        }
         val name = routeName
         worldJob = scope.launch {
             // Nie zwei Bauten gleichzeitig: der abgeloeste laeuft bis zur
@@ -1395,16 +2109,24 @@ class IndoorViewModel(
             return
         }
         val routeUi = _route.value
+        // Fahrt im offenen Raum (docs/raum-protokoll.md): dieselbe Strecke wie der Raum.
+        // Alle starten bei 0 und gemeinsam; Mitfahrer sind die anderen im Raum.
+        val selectedKey = routeUi.selected?.key
+        val roomRide = !calibrationRequested && selectedKey != null && roomController?.rideableRouteKey() == selectedKey
+        shareRoute = route
+        shareRef = routeUi.selected?.let { challengeRefOf(it) }
+        challengeOpponent = (routeUi.ghost as? IndoorGhostOption.Challenge)?.label?.takeIf { !roomRide }
         val demo = _pair.value.demoTrainer
-        val mode = if (routeUi.mode == IndoorMode.ERG && ergWorkout != null && !calibrationRequested) IndoorMode.ERG else IndoorMode.SIM
+        val mode = if (!roomRide && routeUi.mode == IndoorMode.ERG && ergWorkout != null && !calibrationRequested) IndoorMode.ERG else IndoorMode.SIM
 
         finishing = false
         pendingRide = null
         rideStartRouteM = null
         _summary.value = null
-        val ghostLabel = ghostLabelOf(routeUi.ghost)
+        val ghostLabel = if (roomRide) null else ghostLabelOf(routeUi.ghost)
         // Fortsetzen: die gemerkte Stelle dieser Strecke ist die Vorauswahl.
-        val resumeKey = if (calibrationRequested) null else routeUi.selected?.let { resumeKeyOf(it) }
+        // Im Raum nicht: Dort starten alle am Anfang, und die Stelle wird nicht gemerkt.
+        val resumeKey = if (calibrationRequested || roomRide) null else routeUi.selected?.let { resumeKeyOf(it) }
         val resumeM = resumeKey?.let { key ->
             runCatching { IndoorStartPoints.offer(readResume(key), route.lengthM, route.isLoop) }.getOrNull()
         }
@@ -1417,15 +2139,45 @@ class IndoorViewModel(
         val initialM = dayStartM ?: resumeM
         dismissedDayEnd = null
         trail.start(route, routeUi.selected?.key ?: "route:${route.id}")
+        segmentTracker = IndoorSegmentTracker(route)
+        val chosenPacer = if (roomRide) null else _selectedPacer.value
+        pacerSim = chosenPacer?.let { tier ->
+            de.trailscape.core.indoor.PacerSimulation(tier = tier, route = route, startDistM = initialM ?: 0.0)
+        }
+        lastPacerStepMs = 0L
+        latestPacerState = null
+        progressionTracker = de.trailscape.core.indoor.RideProgressionTracker(_riderProgression.value)
+        powerUpController = de.trailscape.core.indoor.PowerUpController()
+        lastHistorySec = -1
+        powerHistoryRing.clear()
+        hrHistoryRing.clear()
+        lastArchMilestoneIdx = 0
+        rideOnUntilMs = 0L
+        lastProgressionState = null
+        ergStarTracker.reset()
+        workoutCueTracker.reset()
+        lastKnownLevel = _riderProgression.value.level
+        lastChimeSector = 0
+        atmosphereManualOverride = false
+        val pmName = _pair.value.pairedPowerMeterName
+        val usingPowerMeter = !demo &&
+            remembered[IndoorDeviceRole.TRAINER] == null &&
+            _pair.value.usePowerMeterAsTrainer &&
+            pmName != null
         rideStatic = RideStatic(
             routeName = routeName,
-            trainerName = if (demo) texts.demoTrainerName() else (_pair.value.trainerName ?: ""),
+            trainerName = when {
+                demo -> texts.demoTrainerName()
+                usingPowerMeter -> pmName
+                else -> _pair.value.trainerName ?: ""
+            },
             profile = runCatching { indoorProfileOf(route) }.getOrNull(),
             camera = CameraMode.CHASE,
             demoPowerW = if (demo) DEMO_DEFAULT_POWER_W else null,
             demoCadenceRpm = if (demo) DEMO_DEFAULT_CADENCE_RPM else null,
             ghostLabel = ghostLabel,
-            ghostOutdoor = routeUi.ghost is IndoorGhostOption.PastRide,
+            ghostOutdoor = !roomRide && routeUi.ghost is IndoorGhostOption.PastRide,
+            roomRide = roomRide,
             ergTitle = if (mode == IndoorMode.ERG) ergWorkout?.title else null,
             attribution = if (useWorld) manifest.attribution else emptyList(),
             mode = mode,
@@ -1435,6 +2187,9 @@ class IndoorViewModel(
             startMaxM = IndoorStartPoints.maxStartM(route.lengthM, route.isLoop),
             routeLengthM = route.lengthM,
             routeIsLoop = route.isLoop,
+            minimapPoints = minimapPointsOf(route),
+            soundEnabled = soundEngine?.isEnabled() ?: true,
+            isPowerMeterSource = usingPowerMeter,
         )
         _stage.value = IndoorStage.RIDE
 
@@ -1442,10 +2197,13 @@ class IndoorViewModel(
         // schliesst der Start selbst wieder (ein uebernommenes schliesst
         // dessen `stop()`, bzw. die Laufzeit am Ende der Fahrt).
         var trainerLink: BleLink? = null
-        val trainerResult: Result<IndoorTrainer> = if (demo) {
-            indoorCatching(IndoorPart.CORE) { parts.createDemoTrainer() }
-        } else {
-            indoorCatching(IndoorPart.BLE) { parts.openLink(IndoorDeviceRole.TRAINER) }.mapCatching { link ->
+        val trainerResult: Result<IndoorTrainer> = when {
+            demo -> indoorCatching(IndoorPart.CORE) { parts.createDemoTrainer() }
+            usingPowerMeter -> indoorCatching(IndoorPart.CORE) {
+                parts.createPowerMeterTrainer(pmName)
+                    ?: throw IllegalStateException("kein Leistungsmesser")
+            }
+            else -> indoorCatching(IndoorPart.BLE) { parts.openLink(IndoorDeviceRole.TRAINER) }.mapCatching { link ->
                 link ?: throw IllegalStateException("kein Trainer gemerkt")
             }.mapCatching { link ->
                 trainerLink = link
@@ -1486,6 +2244,9 @@ class IndoorViewModel(
         // Sitzung
         // Echte Uebersetzung am Trainer (gewaehltes Kettenblatt auf dem Zwift
         // Cog) und Gangtabelle aus den Einstellungen.
+        val startSurface = route.sampleAt(initialM ?: 0.0).surface.kind
+        val activeAvatar = loadActiveAvatar()
+        val realisticPhysics = _pair.value.realisticBikePhysics
         val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }
             .getOrElse { fallbackRiderSetup(profile()) }
             .copy(
@@ -1493,12 +2254,13 @@ class IndoorViewModel(
                 gearTable = _pair.value.gearTable,
             )
             .let { feelController.feel.value.applyTo(it) }
+            .let { BikePhysicsMapper.applyTo(it, activeAvatar, startSurface, realisticPhysics) }
         val config = IndoorSessionConfig(
             route = route,
             mode = mode,
             rider = rider,
             workout = if (mode == IndoorMode.ERG) ergWorkout else null,
-            ghost = ghostSpecOf(routeUi.ghost),
+            ghost = if (roomRide) GhostSpec.None else ghostSpecOf(routeUi.ghost),
             // Die Faehigkeiten eines Trainers kennt erst die Verbindung; bis
             // dahin gilt die Annahme „SIM und ERG" (Abschnitt 5.2). Meldet der
             // Trainer sie vor dem ersten Tritt, tauscht die Laufzeit die
@@ -1562,8 +2324,10 @@ class IndoorViewModel(
             // echtem Trainer gilt auch der erste Tritt, solange der Startpunkt
             // nicht angefasst wurde (wer einfach lostritt, will an der Vorauswahl
             // starten); der Demo-Trainer „tritt" sofort und wartet deshalb immer.
+            // Im Raum loest nur der gemeinsame Start (oder das Ende des Raums) die Fahrt
+            // ([IndoorRoomController.tick]); der erste Tritt zaehlt dort nicht.
             holdStart = true,
-            releaseOnFirstStroke = !demo,
+            releaseOnFirstStroke = !demo && !roomRide,
             onStep = feelController::onStep,
         )
         activeRuntime = runtime
@@ -1579,11 +2343,18 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(segmentTracker?.segments.orEmpty())
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
+            rendererWorldQuality = manifest?.quality
+            graphicsApplied = null
+            indoorCatching(IndoorPart.RENDER) { applyGraphics(r) }
         }
         publishRide(runtime.state.value)
         rideCollectJob = scope.launch { runtime.state.collect { publishRide(it) } }
         runtime.start()
+        soundEngine?.resume()
         if (calibrationRequested) {
             // Abgleich: gleich los (keine Startpunkt-Karte) und in den Gang, der bei ~85 U/min moderate Leistung ergibt.
             val shift = indoorCatching(IndoorPart.CORE) { calibrationGearShift(rider) }.getOrDefault(0)
@@ -1593,6 +2364,7 @@ class IndoorViewModel(
     }
 
     private fun showStartProblem(problem: IndoorProblem) {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         val st = rideStatic ?: return
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
@@ -1611,6 +2383,9 @@ class IndoorViewModel(
             ergTitle = st.ergTitle,
             attribution = st.attribution,
             startProblem = problem,
+            atmosphere = st.atmosphere,
+            soundEnabled = st.soundEnabled,
+            isPowerMeterSource = st.isPowerMeterSource,
         )
     }
 
@@ -1620,12 +2395,172 @@ class IndoorViewModel(
             if (rideStartRouteM == null && s.phase != IndoorPhase.READY && !(s.phase == IndoorPhase.PAUSED && s.elapsedS == 0)) {
                 // Beim ersten Tritt: Stelle minus das schon Gefahrene (hier fast 0).
                 var d = s.routeDistM - s.totals.distanceM
-                if (d < 0 && st.routeIsLoop) d += st.routeLengthM
+                if (d < -1.0 && st.routeIsLoop) d += st.routeLengthM
                 rideStartRouteM = d.coerceAtLeast(0.0)
             }
         }
         applySky(force = false)
         val trailLive = trail.update(rs.session)?.takeIf { _pair.value.trailOverlays }
+        val pSim = pacerSim
+        val sess = rs.session
+        var pState = latestPacerState
+        val dtS = if (sess != null && sess.phase == IndoorPhase.RUNNING) {
+            val d = if (lastPacerStepMs == 0L) 0.0 else ((sess.nowMs - lastPacerStepMs) / 1000.0).coerceIn(0.0, 2.0)
+            lastPacerStepMs = sess.nowMs
+            d
+        } else {
+            0.0
+        }
+        val prof = profile()
+        if (pSim != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
+            pState = pSim.step(dtS, sess.distM, sess.speedMps)
+            latestPacerState = pState
+            activeRuntime?.setDraftFactor(pState.draftFactor)
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = pState.draftSavingsPct)
+            activeRuntime?.setPacerActors(
+                pacer = de.trailscape.core.indoor.world.PacerWorldActor(
+                    distM = pState.pacerDistM,
+                    speedMps = pState.pacerSpeedMps,
+                    cadenceRpm = pState.pacerCadenceRpm,
+                    badgeColorHex = pState.tier.badgeColorHex,
+                ),
+                pack = pState.packRiders.map { bot ->
+                    de.trailscape.core.indoor.world.PacerWorldActor(
+                        distM = bot.distM,
+                        speedMps = bot.speedMps,
+                        cadenceRpm = pState.pacerCadenceRpm,
+                        badgeColorHex = pState.tier.badgeColorHex,
+                    )
+                },
+            )
+        } else {
+            if (pSim == null) activeRuntime?.setPacerActors(null, emptyList())
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = pState?.draftSavingsPct ?: 0)
+        }
+        // Power-Up ticken + an jedem 2-km-Bogen ein neues Power-Up + +30 XP vergeben
+        val puCtrl = powerUpController
+        if (puCtrl != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
+            val mods = puCtrl.tick(dtS)
+            activeRuntime?.setPowerUpModifiers(mods)
+            val archIdx = (sess.totals.distanceM / 2000.0).toInt()
+            if (archIdx > lastArchMilestoneIdx) {
+                lastArchMilestoneIdx = archIdx
+                puCtrl.awardNext(sess.gradePct)
+                progressionTracker?.awardArchBonus(sess.nowMs, "+30 XP · Power-Up!")
+            }
+        }
+        // XP, Level, Drops & Pacer-Multiplikator fortschreiben
+        val progState = if (sess != null && progressionTracker != null) {
+            progressionTracker!!.step(
+                nowMs = sess.nowMs,
+                dtS = if (sess.phase == IndoorPhase.RUNNING) dtS else 0.0,
+                riddenM = sess.totals.distanceM,
+                powerW = sess.powerW,
+                gradePct = sess.gradePct,
+                ergStepIndex = sess.erg?.stepIndex,
+                pacerGapM = pState?.gapM,
+            ).also { lastProgressionState = it }
+        } else {
+            lastProgressionState
+        }
+        // 1-Hz Live-Leistungs- & Puls-Verlauf (letzte 120 Sekunden) fuer das Zwift-Zonenband
+        if (sess != null && sess.phase == IndoorPhase.RUNNING && sess.totals.movingS != lastHistorySec) {
+            lastHistorySec = sess.totals.movingS
+            powerHistoryRing.addLast(sess.powerW ?: 0)
+            hrHistoryRing.addLast(sess.hrBpm)
+            while (powerHistoryRing.size > 120) powerHistoryRing.removeFirst()
+            while (hrHistoryRing.size > 120) hrHistoryRing.removeFirst()
+        }
+        val rideOnNow = sess != null && sess.nowMs <= rideOnUntilMs
+        val ergStarState = ergStarTracker.step(sess?.erg, sess?.powerW)
+        if (ergStarState.justEarnedStar) {
+            de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
+        }
+        if (progState != null && progState.level > lastKnownLevel) {
+            lastKnownLevel = progState.level
+            de.trailscape.app.indoor.IndoorGameAudio.playLevelUpFanfare()
+            de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
+        }
+        val nearby = if (pSim != null && pState != null && sess != null) {
+            pSim.nearbyList(
+                state = pState,
+                riderDistM = sess.distM,
+                riderSpeedMps = sess.speedMps,
+                riderPowerW = sess.powerW,
+                riderMassKg = prof.weightKg,
+                selfLabel = "Du",
+                german = true,
+                ghostDistM = sess.ghost?.distM,
+                ghostLabel = st.ghostLabel,
+                ghostPowerW = sess.ghost?.powerW,
+            )
+        } else {
+            emptyList()
+        }
+        val startUi = startUiOf(rs, st)
+        if (sess != null) {
+            soundEngine?.update(
+                SoundTelemetry(
+                    speedMps = sess.speedMps,
+                    cadenceRpm = (sess.cadenceRpm ?: 0).toDouble(),
+                    surface = roadSurfaceSoundOf(sess.surface.name),
+                    paused = finishing || sess.phase == IndoorPhase.PAUSED || sess.phase == IndoorPhase.FINISHED || startUi != null,
+                ),
+            )
+            if (st.dayWorkout != null) {
+                when (workoutCueTracker.step(sess.phase, sess.mode, sess.erg, active = !finishing && startUi == null)) {
+                    WorkoutCueKind.COUNTDOWN_TICK -> soundEngine?.triggerWorkoutCue(isCountdown = true)
+                    WorkoutCueKind.INTERVAL_CHANGE -> soundEngine?.triggerWorkoutCue(isCountdown = false)
+                    null -> Unit
+                }
+            }
+            val sector = (sess.routeDistM / 2500.0).toInt()
+            if (startUi != null || sess.phase == IndoorPhase.READY) {
+                lastChimeSector = sector
+            } else if (sess.phase == IndoorPhase.RUNNING) {
+                if (sector > lastChimeSector) {
+                    lastChimeSector = sector
+                    soundEngine?.triggerArchChime()
+                } else if (sector < lastChimeSector) {
+                    lastChimeSector = sector
+                }
+            }
+        }
+        val activeSegment = sess?.let { s ->
+            segmentTracker?.update(
+                nowMs = s.nowMs,
+                running = s.phase == IndoorPhase.RUNNING,
+                routeDistM = s.routeDistM,
+            )
+        }
+        val completedSegment = segmentTracker?.pollCompletedSegment()
+        if (completedSegment != null && sess != null && !finishing && startUi == null) {
+            (_renderer.value as? GodotWorldRenderer)?.let { r ->
+                indoorCatching(IndoorPart.RENDER) { r.triggerSegmentComplete(completedSegment) }
+            }
+            soundEngine?.triggerArchChime()
+            if (sess.phase == IndoorPhase.FINISHED && st.soundEnabled) {
+                de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
+            }
+        }
+        val baseDraftFactor = pState?.draftFactor ?: 1.0
+        val draftBoost = puCtrl?.currentModifiers()?.draftBoostMultiplier ?: 1.0
+        val effectiveDraftFactor = if (draftBoost > 1.0 && baseDraftFactor < 1.0) {
+            (1.0 - (1.0 - baseDraftFactor) * draftBoost).coerceIn(0.60, 1.0)
+        } else {
+            baseDraftFactor
+        }
+        val draftSavingsW = if (sess != null && sess.phase == IndoorPhase.RUNNING && effectiveDraftFactor < 1.0) {
+            estimateDraftSavingsW(
+                speedMps = sess.speedMps,
+                draftFactor = effectiveDraftFactor,
+                headwindMps = sess.headwindMps,
+                cdaM2 = prof.cda,
+                driveEfficiency = prof.driveEfficiency,
+            )
+        } else {
+            0
+        }
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
             session = rs.session,
@@ -1644,10 +2579,46 @@ class IndoorViewModel(
             attribution = st.attribution,
             runtimeProblem = rs.problem,
             ghostOutdoor = st.ghostOutdoor,
-            start = startUiOf(rs, st),
+            start = startUi,
             dayEnd = dayEndOf(rs, st),
             trail = trailLive,
+            room = if (st.roomRide) roomController?.ride?.value else null,
+            ergWorkout = st.dayWorkout,
+            draftSavingsPct = pState?.draftSavingsPct ?: 0,
+            draftSavingsW = draftSavingsW,
+            activeSegment = activeSegment,
+            nearbyRiders = nearby,
+            minimapPoints = st.minimapPoints,
+            pacerDistM = pState?.pacerDistM,
+            pacerColorHex = pState?.tier?.badgeColorHex,
+            progression = progState,
+            powerUp = puCtrl?.state ?: de.trailscape.core.indoor.PowerUpState(),
+            powerHistoryW = powerHistoryRing.toList(),
+            hrHistoryBpm = hrHistoryRing.toList(),
+            ftpW = prof.eftpW,
+            rideOnActive = rideOnNow,
+            ergStar = ergStarState,
+            atmosphere = st.atmosphere,
+            soundEnabled = st.soundEnabled,
+            isPowerMeterSource = st.isPowerMeterSource,
+            ergTargetCadenceRpm = run {
+                val activeErg = sess?.erg
+                if (st.mode == IndoorMode.ERG && activeErg != null && !activeErg.done) {
+                    _selectedLibraryWorkout.value?.cadenceTargetForStep(activeErg.stepIndex)
+                } else {
+                    null
+                }
+            },
         )
+    }
+
+    private fun roadSurfaceSoundOf(surfaceName: String): RoadSurfaceSound {
+        val upper = surfaceName.uppercase()
+        return when {
+            "GRAVEL" in upper || "DIRT" in upper || "UNPAVED" in upper || "COMPACTED" in upper -> RoadSurfaceSound.GRAVEL
+            "COBBLE" in upper || "PAVING" in upper || "SETT" in upper -> RoadSurfaceSound.COBBLE
+            else -> RoadSurfaceSound.ASPHALT
+        }
     }
 
     /** Einheit und Strecke enden nicht gleichzeitig ([dayRideEnd]); `null` = nichts anzubieten. */
@@ -1669,6 +2640,8 @@ class IndoorViewModel(
     /** Startpunkt-Wahl fuer das HUD, solange sich der Fahrer versetzen laesst. */
     private fun startUiOf(rs: IndoorRuntimeState, st: RideStatic): IndoorStartUi? {
         val s = rs.session ?: return null
+        // Im Raum gibt es keine Startpunkt-Wahl: Alle stehen am Anfang.
+        if (st.roomRide) return null
         if (!rs.canMoveStart || rs.finished || st.profile == null) return null
         if (s.phase != IndoorPhase.READY && s.phase != IndoorPhase.PAUSED) return null
         return IndoorStartUi(
@@ -1689,6 +2662,7 @@ class IndoorViewModel(
         IndoorGhostOption.None -> null
         is IndoorGhostOption.PastRide -> ghost.label
         is IndoorGhostOption.ConstantPower -> texts.ghostConstantPowerLabel(ghost.watts)
+        is IndoorGhostOption.Challenge -> ghost.label
     }
 
     private fun ghostSpecOf(ghost: IndoorGhostOption): GhostSpec = when (ghost) {
@@ -1699,6 +2673,8 @@ class IndoorViewModel(
             val timed = ride?.points?.count { it.time != null } ?: 0
             if (ride != null && timed >= 2) GhostSpec.PastRide(ghost.label, ride.points) else GhostSpec.None
         }
+        is IndoorGhostOption.Challenge ->
+            challengeController.rideable(ghost.challengeId)?.let { GhostSpec.Shared(ghost.label, it.curve) } ?: GhostSpec.None
     }
 
     private fun fallbackRiderSetup(p: TrainingProfile): RiderSetup = RiderSetup(
@@ -1718,12 +2694,55 @@ class IndoorViewModel(
         activeRuntime?.adjustErg(deltaPct)
     }
 
+    fun skipErgStep() {
+        activeRuntime?.skipErgStep()
+    }
+
+    private fun minimapPointsOf(route: IndoorRoute): List<Pair<Float, Float>> {
+        val pts = route.points
+        if (pts.size < 2) return emptyList()
+        val step = maxOf(1, pts.size / 100)
+        val sampled = buildList {
+            var i = 0
+            while (i < pts.size) {
+                add(pts[i])
+                i += step
+            }
+            if (last() !== pts.last()) add(pts.last())
+        }
+        val minLat = sampled.minOf { it.lat }
+        val maxLat = sampled.maxOf { it.lat }
+        val minLon = sampled.minOf { it.lon }
+        val maxLon = sampled.maxOf { it.lon }
+        val spanLat = (maxLat - minLat).coerceAtLeast(1e-5)
+        val spanLon = (maxLon - minLon).coerceAtLeast(1e-5)
+        val span = maxOf(spanLat, spanLon)
+        val padLon = (span - spanLon) / 2.0
+        val padLat = (span - spanLat) / 2.0
+        return sampled.map { p ->
+            val nx = ((p.lon - minLon + padLon) / span).toFloat().coerceIn(0f, 1f)
+            val ny = (1.0 - (p.lat - minLat + padLat) / span).toFloat().coerceIn(0f, 1f)
+            nx to ny
+        }
+    }
+
     fun pauseRide() {
         activeRuntime?.pause()
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
     }
 
     fun resumeRide() {
         activeRuntime?.resume()
+        if (soundEngineLazy.isInitialized()) soundEngine?.resume()
+    }
+
+    /** Schaltet die prozedurale Fahrgeraeusch-Synthese um. */
+    fun toggleSound() {
+        val st = rideStatic ?: return
+        val next = !(soundEngine?.isEnabled() ?: st.soundEnabled)
+        soundEngine?.setEnabled(next)
+        rideStatic = st.copy(soundEnabled = next)
+        republishRide()
     }
 
     fun dismissNotice() {
@@ -1750,6 +2769,8 @@ class IndoorViewModel(
 
     /** „Losfahren": Die Fahrt beginnt mit dem ersten Tritt an der gewaehlten Stelle. */
     fun releaseStart() {
+        // Im offenen Raum loest nur der gemeinsame Start die Fahrt (IndoorRoomController.tick).
+        if (rideStatic?.roomRide == true && roomController?.openRouteKey() != null) return
         activeRuntime?.releaseStart()
     }
 
@@ -1799,14 +2820,47 @@ class IndoorViewModel(
         republishRide()
     }
 
+    /** Schaltet die Atmosphaere der 3D-Welt zyklisch um (Tag -> Abendlicht -> Nacht -> Regen -> Winter -> Dynamisch). */
+    fun cycleAtmosphere() {
+        val st = rideStatic ?: return
+        val next = when (st.atmosphere) {
+            IndoorAtmosphere.DAY -> IndoorAtmosphere.GOLDEN
+            IndoorAtmosphere.GOLDEN -> IndoorAtmosphere.NIGHT
+            IndoorAtmosphere.NIGHT -> IndoorAtmosphere.RAIN
+            IndoorAtmosphere.RAIN -> IndoorAtmosphere.WINTER
+            IndoorAtmosphere.WINTER -> IndoorAtmosphere.DYNAMIC
+            IndoorAtmosphere.DYNAMIC -> IndoorAtmosphere.DAY
+        }
+        atmosphereManualOverride = true
+        rideStatic = st.copy(atmosphere = next)
+        republishRide()
+        val (sky, rain, snow) = when (next) {
+            IndoorAtmosphere.DAY -> Triple(SkySetting(hourOfDay = 15.5, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.22), false, false)
+            IndoorAtmosphere.GOLDEN -> Triple(SkySetting(hourOfDay = 19.15, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.35), false, false)
+            IndoorAtmosphere.NIGHT -> Triple(SkySetting(hourOfDay = 22.3, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.20), false, false)
+            IndoorAtmosphere.RAIN -> Triple(SkySetting(hourOfDay = 14.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.78), true, false)
+            IndoorAtmosphere.WINTER -> Triple(SkySetting(hourOfDay = 11.2, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.68), false, true)
+            IndoorAtmosphere.DYNAMIC -> Triple(SkySetting(hourOfDay = 18.0, dayOfYear = IndoorDaylight.PRESET_DAY_OF_YEAR, haze = 0.28), false, false)
+        }
+        _renderer.value?.let { r ->
+            indoorCatching(IndoorPart.RENDER) {
+                r.setSky(sky)
+                (r as? GodotWorldRenderer)?.setSkyMode(next.name)
+                (r as? GodotWorldRenderer)?.setWeather(rain = rain, gravel = false, snow = snow)
+            }
+        }
+    }
+
     /** Die App verlaesst den Vordergrund — die Fahrt pausiert. */
     fun onAppBackground() {
         activeRuntime?.onAppBackground()
         activePreview?.onAppBackground()
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
     }
 
     fun onAppForeground() {
         activeRuntime?.onAppForeground()
+        if (activeRuntime != null && soundEngineLazy.isInitialized()) soundEngine?.resume()
     }
 
     /**
@@ -1814,6 +2868,7 @@ class IndoorViewModel(
      * Auswertung. Ohne laufende Fahrt (Start scheiterte) zurueck zu „Welt laden".
      */
     fun finishRide() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         val runtime = activeRuntime
         if (runtime == null) {
             calibrationRequested = false
@@ -1832,9 +2887,12 @@ class IndoorViewModel(
             rideCollectJob?.cancel()
             rideCollectJob = null
             publishRide(runtime.state.value)
+            if (soundEngineLazy.isInitialized()) soundEngine?.pause()
             destroyRenderer()
+            segmentTracker = null
             _summary.value = summaryOf(record, runtime.state.value)
             activeRuntime = null
+            roomController?.onRideEnded()
             _stage.value = IndoorStage.SUMMARY
         }
     }
@@ -1851,15 +2909,37 @@ class IndoorViewModel(
             val rideName = if (startKm != null) texts.rideNameFrom(name, startKm) else texts.rideName(name)
             runCatching { indoorRideToRide(r, rideName) }.getOrNull()
         }
+        rideDateIso = record?.let {
+            java.time.Instant.ofEpochMilli(it.startedAtEpochMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+        }
         val totals = record?.totals ?: rs.session?.totals
+        val progBefore = _riderProgression.value
+        progressionTracker?.let { tracker ->
+            _riderProgression.value = tracker.snapshot(
+                completedRouteId = record?.routeId,
+                previousCompleted = _riderProgression.value.completedRoutes,
+            )
+        }
         val movingS = totals?.movingS ?: 0
         val distanceM = totals?.distanceM ?: 0.0
+        val finalDistKm = record?.stats?.distanceKm ?: (distanceM / 1000.0)
+        val finalAscM = totals?.ascentM ?: 0.0
+        val computedLoot = if (movingS >= MIN_INDOOR_RIDE_S) {
+            de.trailscape.core.GameQuestsAndShop.computeRideLoot(
+                distanceKm = finalDistKm,
+                ascentM = finalAscM,
+                newTilesCount = 0,
+                before = progBefore,
+            )
+        } else {
+            null
+        }
         return IndoorSummaryUi(
             routeName = name,
             mode = record?.mode ?: st?.mode ?: IndoorMode.SIM,
-            distanceKm = record?.stats?.distanceKm ?: (distanceM / 1000.0),
+            distanceKm = finalDistKm,
             movingS = movingS,
-            ascentM = totals?.ascentM ?: 0.0,
+            ascentM = finalAscM,
             avgPowerW = totals?.avgPowerW?.roundToInt(),
             normalizedPowerW = totals?.normalizedPowerW?.roundToInt(),
             avgCadenceRpm = totals?.avgCadenceRpm?.roundToInt(),
@@ -1881,6 +2961,19 @@ class IndoorViewModel(
             recordProblem = if (record == null) rs.problem else null,
             startKm = startKm,
             climbs = trail.efforts(),
+            challengeOpponent = challengeOpponent,
+            // Teilbar: bekannte Strecke oder Teststrecke, ab dem Start, lang genug, mit Aufzeichnung.
+            canShareChallenge = pendingRide != null && shareRef != null && startKm == null &&
+                record != null && record.totals.movingS >= MIN_INDOOR_RIDE_S,
+            ftpTestResult = if (_selectedLibraryWorkout.value?.isRampTest == true && record != null) {
+                de.trailscape.core.indoor.FtpRampTest.evaluateRampTest(
+                    record.points,
+                    previousFtpW = profile().eftpW.roundToInt(),
+                )
+            } else {
+                null
+            },
+            lootSummary = computedLoot,
         )
     }
 
@@ -1894,6 +2987,10 @@ class IndoorViewModel(
             val ok = withContext(io) { runCatching { rideStorage.saveRide(ride) }.isSuccess }
             if (ok) {
                 _summary.update { it?.copy(saving = false, savedRideId = ride.id) }
+                // Teilbar? Dann fuer das Blatt „Teilen" der Tour festhalten (docs/ux/umbau.md).
+                if (current.canShareChallenge) {
+                    challengeController.keepDraft(ride.id, shareRoute, ride.points, shareRef, rideDateIso, challengeOpponent != null)
+                }
                 runCatching { onRideSaved(ride.id) }
             } else {
                 _summary.update { it?.copy(saving = false, saveFailed = true) }
@@ -1910,11 +3007,16 @@ class IndoorViewModel(
     fun startOver() {
         calibrationRequested = false
         trail.stop()
+        segmentTracker = null
         pendingRide = null
         dayStartPick = null
+        pendingDayStartKey = null
+        pendingAfterPair = null
+        _pairFromRideFlow.value = false
         _summary.value = null
         _ride.value = null
         rideStatic = null
+        roomController?.onRideEnded()
         _stage.value = IndoorStage.ROUTE
         loadRouteOptions()
     }
@@ -1928,6 +3030,10 @@ class IndoorViewModel(
         // Die Startseite ist der Anfang: Zurueck verlaesst den Ablauf.
         IndoorStage.ROUTE -> false
         IndoorStage.PAIR, IndoorStage.SETTINGS -> {
+            if (_stage.value == IndoorStage.PAIR) {
+                pendingAfterPair = null
+                _pairFromRideFlow.value = false
+            }
             _stage.value = IndoorStage.ROUTE
             true
         }
@@ -1968,6 +3074,7 @@ class IndoorViewModel(
 
     /** Gibt eine Fahrt frei, die nie einen Sitzungszustand lieferte, und kehrt zu „Welt laden" zurueck. */
     private fun abortRideStart() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
         feelController.endRide()
         feelController.endCalibration()
         calibrationRequested = false
@@ -1976,8 +3083,10 @@ class IndoorViewModel(
         activeRuntime?.close()
         activeRuntime = null
         destroyRenderer()
+        segmentTracker = null
         _ride.value = null
         rideStatic = null
+        roomController?.onRideEnded()
         _stage.value = IndoorStage.WORLD
     }
 
@@ -1985,6 +3094,7 @@ class IndoorViewModel(
         val r = _renderer.value ?: return
         _renderer.value = null
         skyOrigin = null
+        atmosphereManualOverride = false
         indoorCatching(IndoorPart.RENDER) {
             r.setListener(null)
             r.destroy()
@@ -1993,6 +3103,9 @@ class IndoorViewModel(
 
     /** Gibt alles frei; eine laufende Fahrt wird ohne Aufzeichnung verworfen. */
     fun release() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.release()
+        // Der Raum endet mit dem Ablauf: Platz freigeben, Verbindung schliessen.
+        roomController?.close()
         feelController.endRide()
         cancelRunningWorldJob()
         serverController.close()
@@ -2047,7 +3160,16 @@ class IndoorViewModel(
             _world.value = IndoorWorldUi.RouteUnavailable(problemOf(IndoorPart.APP, it))
             return
         }
-        val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }.getOrElse { fallbackRiderSetup(profile()) }
+        val rider = indoorCatching(IndoorPart.CORE) { parts.riderSetup(profile()) }
+            .getOrElse { fallbackRiderSetup(profile()) }
+            .let {
+                BikePhysicsMapper.applyTo(
+                    base = it,
+                    avatar = loadActiveAvatar(),
+                    surface = route.sampleAt(0.0).surface.kind,
+                    realisticBikePhysics = _pair.value.realisticBikePhysics,
+                )
+            }
         // Gefahrene Tour: 1× = ihr Schnitt (Strecke / Bewegungszeit); Planung: das Modell.
         val rideAvgMps = selectedRide?.takeIf { !it.planned && !it.indoor }?.stats?.let { s ->
             s.movingTimeS?.takeIf { it > 0 }?.let { t -> s.distanceKm * 1000.0 / t }
@@ -2095,6 +3217,9 @@ class IndoorViewModel(
             }
             _renderer.value = r
             applySky(force = true)
+            indoorCatching(IndoorPart.RENDER) {
+                (r as? GodotWorldRenderer)?.setSegments(IndoorSegmentTracker.deriveSegments(route))
+            }
             indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
         }
         _preview.value = controller.ui.value
@@ -2123,6 +3248,7 @@ class IndoorViewModel(
     }
 
     override fun onCleared() {
+        if (soundEngineLazy.isInitialized()) soundEngine?.release()
         release()
         super.onCleared()
     }
@@ -2130,6 +3256,9 @@ class IndoorViewModel(
     companion object {
         /** Schluessel des Demo-Schalters im [KeyValueStore]. */
         const val KEY_DEMO_TRAINER = "trailscape.indoor.demo_trainer"
+
+        /** Schluessel „Leistungsmesser als Trainer nutzen“ im [KeyValueStore]. */
+        const val KEY_USE_POWER_METER_AS_TRAINER = "trailscape.indoor.use_power_meter"
 
         /** Schluessel des Kettenblatts am Trainer (Zaehne) im [KeyValueStore]. */
         const val KEY_CHAINRING_TEETH = "trailscape.indoor.chainring_teeth"
@@ -2149,6 +3278,8 @@ class IndoorViewModel(
         /** Schluessel der Tageszeit der 3D-Welt (Enum-Name von [IndoorTimeOfDay]). */
         const val KEY_TIME_OF_DAY = "trailscape.indoor.time_of_day"
         const val KEY_OTHER_RIDERS = "trailscape.indoor.other_riders"
+        const val KEY_GRAPHICS = "trailscape.indoor.graphics"
+        const val KEY_REALISTIC_BIKE_PHYSICS = BikePhysicsPrefs.KEY
 
         /** „Automatisch“: Himmel waehrend der Fahrt alle 10 Minuten der Uhr nachfuehren. */
         const val SKY_REFRESH_MS = 10 * 60_000L
@@ -2173,6 +3304,12 @@ class IndoorViewModel(
         const val DEMO_MAX_CADENCE_RPM = 130
 
         private const val DEFAULT_GHOST_WATTS = 150
+
+        /**
+         * Laenge der eingebauten Teststrecke fuer einen Raum (Meter, etwa 3 km).
+         * Der Server prueft nur „groesser 0"; gefahren wird die Strecke des Geraets.
+         */
+        private const val ROOM_TEST_WORLD_LENGTH_M = 3000.0
 
         /** Vergleichsleistung des Geists als Anteil der FTP (lockere Grundlage). */
         private const val GHOST_FTP_FRACTION = 0.75
@@ -2229,8 +3366,20 @@ class IndoorViewModel(
                     catalogDownloader = AppServices.indoorCatalogDownloader,
                     catalogOnline = { AppServices.isNetworkAvailable() },
                     serverDeps = AppServices.indoorServerDeps,
+                    challengeStore = AppServices.challengeStore,
+                    challengeDrafts = AppServices.challengeDraftStore,
                     onRideSaved = onRideSaved,
                     protocolStore = IndoorProtocolStore(java.io.File(app.filesDir, "diag/fahrprotokolle")),
+                    roomDeps = IndoorRoomDeps.of(
+                        http = { AppServices.httpClient },
+                        syncConfig = { de.trailscape.core.getSyncConfig(AppServices.keyValueStore) },
+                    ),
+                    appContext = app,
+                    powerMeterName = {
+                        BleSensors.gemerkte(app)
+                            .firstOrNull { it.typ == BleSensorTyp.LEISTUNG }
+                            ?.let { it.name ?: it.adresse }
+                    },
                 ) as T
             }
         }

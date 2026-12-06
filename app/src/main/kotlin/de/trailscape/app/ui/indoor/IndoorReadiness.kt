@@ -30,7 +30,7 @@ enum class IndoorTrainerIssue {
  */
 fun indoorTrainerIssue(pair: IndoorPairUi, bluetoothOn: Boolean, permissionGranted: Boolean): IndoorTrainerIssue? = when {
     pair.demoTrainer -> null
-    pair.trainerName == null -> IndoorTrainerIssue.NOT_PAIRED
+    pair.trainerName == null && !(pair.usePowerMeterAsTrainer && pair.pairedPowerMeterName != null) -> IndoorTrainerIssue.NOT_PAIRED
     !permissionGranted -> IndoorTrainerIssue.NO_PERMISSION
     !bluetoothOn -> IndoorTrainerIssue.BLUETOOTH_OFF
     else -> null

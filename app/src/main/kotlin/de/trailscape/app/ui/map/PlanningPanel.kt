@@ -22,11 +22,15 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -36,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +77,7 @@ import de.trailscape.core.Waypoint
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.i18n.formatDistanceKm
 import de.trailscape.core.routeProfileLabel
+import de.trailscape.core.surfaceBandsFromWaySections
 import de.trailscape.core.unpavedLabel
 import kotlin.math.roundToInt
 
@@ -196,6 +202,7 @@ internal fun PlanningSheet(
     onClear: () -> Unit,
     onSave: () -> Unit,
     onShare: () -> Unit,
+    onShareFit: (() -> Unit)? = null,
     onNavigate: () -> Unit,
     onHoverPoint: (TrackPoint?) -> Unit,
     /**
@@ -207,6 +214,9 @@ internal fun PlanningSheet(
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     inSidePanel: Boolean = false,
+    onMoveWaypoint: ((Int, Int) -> Unit)? = null,
+    onReverseWaypoints: (() -> Unit)? = null,
+    onDownloadOfflineAlongRoute: (() -> Unit)? = null,
 ) {
     val hasRoute = route != null && route.points.size >= 2
 
@@ -258,6 +268,7 @@ internal fun PlanningSheet(
                 canUndo = canUndo,
                 onUndo = onUndo,
                 onShare = onShare,
+                onShareFit = onShareFit,
                 onClear = onClear,
                 onClose = onClose,
             )
@@ -278,11 +289,13 @@ internal fun PlanningSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (hasRoute) {
-                    Column {
+                    val bands = remember(route) { surfaceBandsFromWaySections(route.waySections) }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ElevationProfile(
                             points = route.points,
                             lineColor = MaterialTheme.colorScheme.primary,
                             onHover = onHoverPoint,
+                            surfaceBands = bands,
                         )
                         // Der Schotteranteil steht direkt unter dem Profil —
                         // die zweite Frage an eine Route („wie faehrt sie
@@ -293,6 +306,18 @@ internal fun PlanningSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        RouteClimbsSummary(points = route.points)
+                        if (onDownloadOfflineAlongRoute != null) {
+                            TextButton(onClick = onDownloadOfflineAlongRoute) {
+                                Icon(
+                                    Icons.Filled.DownloadForOffline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.map_planning_offline_route_action))
+                            }
                         }
                     }
                 }
@@ -312,6 +337,8 @@ internal fun PlanningSheet(
                         showUseMyPosition = showUseMyPosition(waypoints),
                         locating = locating,
                         onUseMyPosition = onUseMyPosition,
+                        onMove = onMoveWaypoint,
+                        onReverse = onReverseWaypoints,
                     )
 
                     SwitchRow(
@@ -416,6 +443,7 @@ private fun PlanningHeader(
     canUndo: Boolean,
     onUndo: () -> Unit,
     onShare: () -> Unit,
+    onShareFit: (() -> Unit)? = null,
     onClear: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -467,6 +495,7 @@ private fun PlanningHeader(
                 canShare = canShare,
                 canClear = canClear,
                 onShare = onShare,
+                onShareFit = onShareFit,
                 onClear = onClear,
             )
         }
@@ -486,6 +515,7 @@ private fun PlanningMenu(
     canShare: Boolean,
     canClear: Boolean,
     onShare: () -> Unit,
+    onShareFit: (() -> Unit)? = null,
     onClear: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -503,6 +533,17 @@ private fun PlanningMenu(
                     onShare()
                 },
             )
+            if (onShareFit != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.map_planning_share_fit_action)) },
+                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                    enabled = canShare,
+                    onClick = {
+                        open = false
+                        onShareFit()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.map_planning_clear_action)) },
                 leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
@@ -534,6 +575,8 @@ private fun WaypointList(
     showUseMyPosition: Boolean,
     locating: Boolean,
     onUseMyPosition: () -> Unit,
+    onMove: ((Int, Int) -> Unit)? = null,
+    onReverse: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         waypoints.forEachIndexed { index, waypoint ->
@@ -548,14 +591,50 @@ private fun WaypointList(
                 },
                 title = label,
                 trailing = {
-                    IconButton(onClick = { onRemove(index) }) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.map_planning_remove_point_cd, label),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onMove != null && waypoints.size >= 2) {
+                            if (index > 0) {
+                                IconButton(
+                                    onClick = { onMove(index, -1) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = stringResource(R.string.map_planning_move_up_cd, label),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (index < waypoints.lastIndex) {
+                                IconButton(
+                                    onClick = { onMove(index, 1) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = stringResource(R.string.map_planning_move_down_cd, label),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = { onRemove(index) }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.map_planning_remove_point_cd, label),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 },
+            )
+        }
+        if (onReverse != null && waypoints.size >= 2) {
+            ListRow(
+                badge = { IconBadge(Icons.Filled.SwapVert) },
+                title = stringResource(R.string.map_planning_reverse_action),
+                muted = true,
+                onClick = onReverse,
             )
         }
         ListRow(

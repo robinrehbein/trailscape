@@ -1,0 +1,95 @@
+package de.trailscape.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** Wochentagscodes des Trainingsplans in Montag-bis-Sonntag-Reihenfolge. */
+val PLAN_WEEK_DAYS: List<String> = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+/**
+ * Ueberlagerte Tageszuordnung innerhalb einer einzelnen Trainingswoche.
+ *
+ * So lassen sich Einheiten flexibel verschieben oder tauschen, ohne das
+ * gespeicherte v1-JSON des [TrainingPlan] zu mutieren oder bei `adaptPlan`
+ * inkonsistente Daten zu erzeugen.
+ */
+data class PlanDayOverride(
+    val weekIndex: Int,
+    val fromDay: String,
+    val toDay: String,
+)
+
+/**
+ * Wendet [overrides] rein funktional auf [plan] an.
+ *
+ * Findet sich in `weekIndex` am Zieltag [PlanDayOverride.toDay] bereits eine
+ * Einheit, werden beide Wochentage getauscht; andernfalls zieht die Einheit
+ * von [fromDay] auf [toDay] um. Danach bleiben die Einheiten der Woche sauber
+ * von Montag bis Sonntag sortiert.
+ */
+fun applyPlanScheduleOverrides(
+    plan: TrainingPlan,
+    overrides: List<PlanDayOverride>,
+): TrainingPlan {
+    if (overrides.isEmpty()) return plan
+    val byWeek = overrides.groupBy { it.weekIndex }
+    val updatedWeeks = plan.weeks.map { week ->
+        val weekOverrides = byWeek[week.index] ?: return@map week
+        val sessions = week.sessions.toMutableList()
+        for (ov in weekOverrides) {
+            if (ov.fromDay == ov.toDay) continue
+            val fromIdx = sessions.indexOfFirst { it.day == ov.fromDay }
+            if (fromIdx < 0) continue
+            val toIdx = sessions.indexOfFirst { it.day == ov.toDay }
+            if (toIdx >= 0) {
+                val a = sessions[fromIdx]
+                val b = sessions[toIdx]
+                sessions[fromIdx] = a.copy(day = ov.toDay)
+                sessions[toIdx] = b.copy(day = ov.fromDay)
+            } else {
+                sessions[fromIdx] = sessions[fromIdx].copy(day = ov.toDay)
+            }
+        }
+        val sorted = sessions.sortedBy { s ->
+            val pos = PLAN_WEEK_DAYS.indexOf(s.day)
+            if (pos >= 0) pos else Int.MAX_VALUE
+        }
+        week.copy(sessions = sorted)
+    }
+    return plan.copy(weeks = updatedWeeks)
+}
+
+/** Kodiert eine Liste von [PlanDayOverride] als kompaktes JSON-Array. */
+fun encodePlanDayOverrides(overrides: List<PlanDayOverride>): String =
+    buildJsonArray {
+        for (ov in overrides) {
+            add(
+                buildJsonObject {
+                    put("weekIndex", ov.weekIndex)
+                    put("fromDay", ov.fromDay)
+                    put("toDay", ov.toDay)
+                },
+            )
+        }
+    }.toString()
+
+/** Dekodiert JSON aus [encodePlanDayOverrides]; ungueltige Eintraege werden still ignoriert. */
+fun decodePlanDayOverrides(raw: String?): List<PlanDayOverride> {
+    if (raw.isNullOrBlank()) return emptyList()
+    val arr = runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonArray ?: return emptyList()
+    val out = ArrayList<PlanDayOverride>(arr.size)
+    for (el in arr) {
+        val obj = el as? JsonObject ?: continue
+        val weekIdx = (obj["weekIndex"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: continue
+        val from = (obj["fromDay"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+        val to = (obj["toDay"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+        if (from in PLAN_WEEK_DAYS && to in PLAN_WEEK_DAYS) {
+            out += PlanDayOverride(weekIndex = weekIdx, fromDay = from, toDay = to)
+        }
+    }
+    return out
+}

@@ -71,6 +71,9 @@ interface IndoorParts {
 
     fun createFtmsTrainer(link: BleLink): IndoorTrainer
 
+    /** Reiner BLE-Leistungsmesser als Indoor-Quelle ohne Widerstandssteuerung. */
+    fun createPowerMeterTrainer(name: String): IndoorTrainer? = null
+
     fun createShifter(link: BleLink): IndoorShifter
 
     /** Ein neues, ungeoeffnetes Rohr zum gemerkten Geraet der Rolle, oder `null`. */
@@ -120,6 +123,8 @@ class DefaultIndoorParts(
     override fun createDemoTrainer(): DemoTrainer = de.trailscape.core.indoor.createDemoTrainer()
 
     override fun createFtmsTrainer(link: BleLink): IndoorTrainer = de.trailscape.core.indoor.createFtmsTrainer(link)
+
+    override fun createPowerMeterTrainer(name: String): IndoorTrainer = BlePowerMeterSource(appContext, name)
 
     override fun createShifter(link: BleLink): IndoorShifter = createZwiftClickShifter(link)
 

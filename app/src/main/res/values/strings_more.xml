@@ -346,6 +346,8 @@
     <!-- RecordingCard.kt -->
     <string name="more_recording_auto_pause_title">Auto-Pause</string>
     <string name="more_recording_auto_pause_hint">Pausiert, wenn du stehst, und läuft bei Weiterfahrt weiter.</string>
+    <string name="more_recording_auto_reroute_title">Automatisch umplanen</string>
+    <string name="more_recording_auto_reroute_hint">Berechnet abseits der Route automatisch einen Weg zurück nach vorn.</string>
     <string name="more_recording_battery_title">Batterieoptimierung</string>
     <string name="more_recording_battery_exempt_hint">Ausgenommen — die Aufzeichnung läuft auch bei dunklem Bildschirm weiter.</string>
     <string name="more_recording_battery_hint">Manche Geräte beenden die Aufzeichnung bei dunklem Bildschirm. Eine Ausnahme verhindert das.</string>

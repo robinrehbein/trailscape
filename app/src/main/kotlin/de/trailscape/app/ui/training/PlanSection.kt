@@ -16,7 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -27,9 +31,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
@@ -39,8 +49,10 @@ import de.trailscape.app.ui.TrainingInsights
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Fact
 import de.trailscape.app.ui.components.TagPill
+import de.trailscape.app.ui.indoor.shareFitWorkout
 import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.app.ui.theme.LocalSignalColors
+import de.trailscape.core.PLAN_WEEK_DAYS
 import de.trailscape.core.PlanFeasibility
 import de.trailscape.core.PlanSessionProgress
 import de.trailscape.core.PlanSessionStatus
@@ -50,9 +62,12 @@ import de.trailscape.core.TrainingSession
 import de.trailscape.core.TrainingWeek
 import de.trailscape.core.canGenerateRouteFor
 import de.trailscape.core.currentWeekIndex
+import de.trailscape.core.indoor.ErgWorkout
+import de.trailscape.core.indoor.ergWorkoutFor
 import de.trailscape.core.planWeekPhases
 import de.trailscape.core.i18n.sessionDescription
 import de.trailscape.core.i18n.sessionTitle
+import kotlinx.coroutines.launch
 import de.trailscape.core.plainSessionHint
 import de.trailscape.core.plainSessionTitle
 import de.trailscape.core.planSessionStatusLabel
@@ -333,13 +348,19 @@ fun CurrentWeekCard(
     rideLoads: Map<String, Double> = emptyMap(),
     headline: String? = null,
     insights: TrainingInsights? = null,
+    ftpW: Double? = null,
+    onMoveSessionDay: ((fromDay: String, toDay: String) -> Unit)? = null,
+    onStartOutdoorWorkout: ((ErgWorkout) -> Unit)? = null,
 ) {
     val coreTexts = LocalCoreTexts.current
     val formats = LocalAppFormats.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val theme = MaterialTheme.colorScheme
     val progress = weekSessionProgress(week, rides, rideLoads = rideLoads).associateBy { it.session }
     val todays = sessionsForDay(plan).toSet()
     val ridesById = rides.associateBy { it.id }
+    var movingSession by remember { mutableStateOf<TrainingSession?>(null) }
 
     AtlasCard(modifier = Modifier.fillMaxWidth()) {
         Column {
@@ -437,9 +458,86 @@ fun CurrentWeekCard(
                             }
                         }
                     }
+                    if (!done && ftpW != null) {
+                        val title = plainSessionTitle(session, coreTexts)
+                        val fitWorkout = ergWorkoutFor(session, title)
+                        if (fitWorkout != null) {
+                            if (onStartOutdoorWorkout != null) {
+                                IconButton(
+                                    onClick = { onStartOutdoorWorkout(fitWorkout) },
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DirectionsBike,
+                                        contentDescription = stringResource(R.string.training_workouts_start_outdoor),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        shareFitWorkout(
+                                            context = context,
+                                            title = title,
+                                            workout = fitWorkout,
+                                            ftpW = ftpW,
+                                        )
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(R.string.indoor_app_workouts_export_fit),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (!done && onMoveSessionDay != null) {
+                        val title = plainSessionTitle(session, coreTexts)
+                        IconButton(onClick = { movingSession = session }) {
+                            Icon(
+                                Icons.Filled.EditCalendar,
+                                contentDescription = stringResource(R.string.training_plan_move_day_cd, title),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    val moving = movingSession
+    if (moving != null && onMoveSessionDay != null) {
+        AlertDialog(
+            onDismissRequest = { movingSession = null },
+            title = { Text(stringResource(R.string.training_plan_move_day_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (dayCode in PLAN_WEEK_DAYS) {
+                        TextButton(
+                            onClick = {
+                                onMoveSessionDay(moving.day, dayCode)
+                                movingSession = null
+                            },
+                            enabled = dayCode != moving.day,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = coreTexts.format.weekdayLong(dayCode),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { movingSession = null }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
+            },
+        )
     }
 }
 

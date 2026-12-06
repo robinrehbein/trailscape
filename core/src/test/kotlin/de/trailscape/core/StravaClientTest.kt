@@ -192,6 +192,28 @@ class StravaClientTest {
     }
 
     @Test
+    fun `privacyTrimMeters kuerzt Start und Ziel beim Upload nicht-Indoor-Fahrten`() {
+        val longRide = ride().copy(
+            points = (0..20).map { i ->
+                TrackPoint(
+                    lat = 48.0 + i * 0.001, // ~111 m je Schritt -> > 2 km gesamt
+                    lon = 11.0,
+                    ele = 500.0,
+                    time = 1_700_000_000_000L + i * 20_000L,
+                )
+            },
+        )
+        val http = ScriptedHttp(respond(201, """{"id":5,"activity_id":555}"""))
+        val strava = client(http, MemoryTokens(freshTokens()))
+        assertEquals(StravaUploadOutcome.Uploaded(555L), strava.upload(longRide, privacyTrimMeters = 300.0))
+
+        val body = http.requests[0].body.orEmpty()
+        assertFalse(body.contains("lat=\"48.0\""), "Startpunkt darf bei 300m-Privatzonentrim nicht im GPX sein")
+        assertFalse(body.contains("lat=\"48.02\""), "Zielpunkt darf bei 300m-Privatzonentrim nicht im GPX sein")
+        assertTrue(body.contains("lat=\"48.01\""), "Mittelpunkt muss erhalten bleiben")
+    }
+
+    @Test
     fun `Indoor-Fahrt geht mit trainer=1 hinaus, jede andere ohne`() {
         val http = ScriptedHttp(
             respond(201, """{"id":1,"activity_id":77}"""),
