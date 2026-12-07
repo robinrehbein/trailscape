@@ -23,5 +23,7 @@ local.properties
 *.jks
 *.keystore
 
-# Arbeitsverzeichnisse paralleler Claude-Agenten (git worktrees) — nie einchecken.
-.claude/worktrees/
+# Arbeitsverzeichnisse und Konfigurationsreste von KI-Agenten — nie einchecken.
+.claude/
+.kilo/
+.kilocode/
