@@ -1,5 +1,27 @@
 # 🚵 Trailscape
 
+**Tells you what to ride today — and builds the loop for it.**
+
+A local-first training and route companion for gravel and road cycling on Android (and Wear OS). Built with Kotlin, Jetpack Compose, and MapLibre — no account, no telemetry, no subscription.
+
+- **Daily Readiness & Training Plan:** Turns resting heart rate, HRV, and sleep (via Health Connect) into a daily readiness score, schedules today's session, and adapts weekly targets.
+- **On-Device Route Generation:** Generates round-trip gravel or road loops right from your front door using BRouter, with elevation, surface preference, wind direction, and offline MapLibre vector maps.
+- **Crash-Safe Recording & Sensors:** Foreground GPS recording with JSONL crash recovery, Bluetooth LE heart-rate/power/cadence sensors, live climb previews, and optional Wear OS heart-rate/GPS streaming.
+- **Indoor 3D Mode:** Ride your own outdoor loops or 20 catalog routes on a Bluetooth FTMS smart trainer with a Godot 4.4 3D world and ERG workouts.
+- **Local-First & Optional Self-Host Sync:** All rides and training data stay on your device; optional JSON backup, Strava upload, or lightweight self-hosted sync server.
+
+🌐 [robinrehbein.de/work/trailscape](https://robinrehbein.de/work/trailscape) · 📦 [Latest APK Release](https://github.com/robinrehbein/trailscape/releases/download/latest/trailscape.apk) · ⚖️ Licensed under **GPL-3.0**
+
+<p align="center">
+  <img src="assets/play-store/screenshots/01-heute.png" alt="Trailscape Today screen" width="260" />
+  &nbsp;&nbsp;
+  <img src="assets/play-store/screenshots/02-verlauf.png" alt="Trailscape History and training progress" width="260" />
+</p>
+
+---
+
+> **Note:** Detailed feature, architecture, and build documentation below is maintained in German.
+
 **Trailscape sagt dir, was du heute fahren solltest — und baut dir die Runde
 dazu.** Native Android-App für Gravel- und Rennrad mit GPS-Aufzeichnung,
 Routenplanung und Trainingssteuerung. Kotlin, Jetpack Compose, kein Abo, kein
