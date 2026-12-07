@@ -202,6 +202,7 @@ class CorePathsTapBudgetTest {
         RouteGenerationController.close()
         RecordingRepository.publishStopped(null)
         RecordingRepository.clearFinishedRide()
+        Shadows.shadowOf(app).clearStartedServices()
     }
 
     @After
@@ -210,6 +211,7 @@ class CorePathsTapBudgetTest {
         RouteGenerationController.close()
         RecordingRepository.publishStopped(null)
         RecordingRepository.clearFinishedRide()
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>()).clearStartedServices()
         mockServer?.shutdown()
         mockServer = null
 
@@ -237,6 +239,12 @@ class CorePathsTapBudgetTest {
     private fun settle(advanceMs: Long = 1_500L) {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(advanceMs)
+        compose.waitForIdle()
+    }
+
+    private fun waitForRidesLoaded() {
+        val vm = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        compose.waitUntil(timeoutMillis = 15_000) { !vm.ridesLoading.value }
         compose.waitForIdle()
     }
 
@@ -576,6 +584,7 @@ class CorePathsTapBudgetTest {
             }
         }
         settle()
+        waitForRidesLoaded()
 
         compose.onNode(hasScrollToNodeAction()).performScrollToKey("indoor")
         settle(500)
@@ -798,6 +807,7 @@ class CorePathsTapBudgetTest {
             }
         }
         settle()
+        waitForRidesLoaded()
 
         compose.onNode(hasScrollToNodeAction()).performScrollToKey("indoor")
         settle(500)
@@ -1001,6 +1011,7 @@ class CorePathsTapBudgetTest {
         settle()
         ViewModelProvider(compose.activity)[AppViewModel::class.java].requestTab(AppTab.MAP)
         settle()
+        waitForRidesLoaded()
 
         var actions = 0
         // Action 1: Genuine touch press-and-hold on HoldToEndButton in LiveRecordingCard
@@ -1018,7 +1029,7 @@ class CorePathsTapBudgetTest {
         settle()
 
         val detailsAction = string(R.string.map_ride_card_details_action)
-        compose.waitUntil(timeoutMillis = 20_000) {
+        compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodesWithText(detailsAction).fetchSemanticsNodes().isNotEmpty()
         }
         // Dismiss any active save Snackbar if overlapping, then Action 2: Click "Auswertung" -> RideDetailScreen
@@ -1220,7 +1231,7 @@ class CorePathsTapBudgetTest {
         settle()
 
         val detailsAction = string(R.string.map_ride_card_details_action)
-        compose.waitUntil(timeoutMillis = 20_000) {
+        compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodesWithText(detailsAction).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(detailsAction).assertIsDisplayed()
@@ -1453,6 +1464,7 @@ class CorePathsTapBudgetTest {
         settle()
         ViewModelProvider(compose.activity)[AppViewModel::class.java].requestTab(AppTab.MAP)
         settle()
+        waitForRidesLoaded()
 
         // Rail visible on MAP when NAVI_KARTE / LiveRecordingCard is shown
         val todayNav = string(R.string.shell_nav_today_label)

@@ -426,6 +426,7 @@ val syncRobolectricJars by tasks.registering(Sync::class) {
 // Gleiche Test-Engine wie in `:core` (siehe core/build.gradle.kts).
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    maxHeapSize = "1536m"
     dependsOn(syncRobolectricJars)
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)
