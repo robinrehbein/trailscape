@@ -28,4 +28,4 @@ val LiveActionButtonSize = 48.dp
  * gross und mittig, nicht auf 48 dp verkleinert nur weil es die
  * Untergrenze waere.
  */
-val StartButtonSize = 132.dp
+val StartButtonSize = 96.dp

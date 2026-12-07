@@ -36,6 +36,7 @@ object BleUuids {
     val DIENST_CSC = kurz("1816")
 
     val MESSUNG_HERZFREQUENZ = kurz("2a37")
+    val KOERPERPOSITION_SENSOR = kurz("2a38")
     val MESSUNG_CYCLING_POWER = kurz("2a63")
     val MESSUNG_CSC = kurz("2a5b")
 
@@ -155,6 +156,41 @@ fun parsePulsMessung(b: ByteArray): PulsMessung? {
         }
     }
     return PulsMessung(bpm = bpm, sensorKontakt = kontakt, energieKj = energie, rrMs = rr)
+}
+
+/** Sensor-Position „Handgelenk" laut Bluetooth-Spezifikation (Body Sensor Location = 2). */
+const val BLE_KOERPERPOSITION_HANDGELENK: Byte = 0x02
+
+/**
+ * Kodiert eine Heart Rate Measurement (0x2A37) als GATT-Nutzlast nach
+ * Bluetooth-Spezifikation (little-endian).
+ *
+ * `bpm` wird auf `0..65535` begrenzt: Bis 255 genuegt ein 8-Bit-Wert
+ * (Flag-Bit 0 = 0), darueber wird als uint16 (Flag-Bit 0 = 1) kodiert.
+ * `sensorKontakt` setzt Bits 1..2 (`null` = nicht unterstuetzt, `false` =
+ * kein Kontakt, `true` = Kontakt erkannt).
+ */
+fun kodierePulsMessung(bpm: Int, sensorKontakt: Boolean? = null): ByteArray {
+    val geklemmt = bpm.coerceIn(0, 0xFFFF)
+    val ist16Bit = geklemmt > 0xFF
+    var flags = if (ist16Bit) 0x01 else 0x00
+    flags = flags or when (sensorKontakt) {
+        null -> 0x00
+        false -> 0x04
+        true -> 0x06
+    }
+    return if (ist16Bit) {
+        byteArrayOf(
+            flags.toByte(),
+            (geklemmt and 0xFF).toByte(),
+            ((geklemmt shr 8) and 0xFF).toByte(),
+        )
+    } else {
+        byteArrayOf(
+            flags.toByte(),
+            geklemmt.toByte(),
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -34,6 +37,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +60,8 @@ import de.trailscape.core.i18n.languageOfTag
 import de.trailscape.core.zielZeile
 import de.trailscape.core.zielZeileZahl
 import de.trailscape.wear.R
+import de.trailscape.wear.broadcast.HeartRateBroadcastStatus
+import de.trailscape.wear.broadcast.HrBroadcastScreen
 import de.trailscape.wear.comm.PhoneLink
 import de.trailscape.wear.record.RecordingStatus
 import de.trailscape.wear.ui.theme.AccentGreen
@@ -87,6 +94,7 @@ fun RecordingScreen() {
     val phase by RecordingStatus.phase.collectAsStateWithLifecycle()
     val bericht by RecordingStatus.bericht.collectAsStateWithLifecycle()
     val fehler by RecordingStatus.fehler.collectAsStateWithLifecycle()
+    val broadcastPhase by HeartRateBroadcastStatus.phase.collectAsStateWithLifecycle()
 
     val benoetigteRechte = remember { benoetigteRechte() }
     var rechteVollstaendig by remember { mutableStateOf(alleErteilt(context, benoetigteRechte)) }
@@ -99,6 +107,19 @@ fun RecordingScreen() {
         scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
     }
 
+    val benoetigteBroadcastRechte = remember { benoetigteBroadcastRechte() }
+    var broadcastRechteVollstaendig by remember {
+        mutableStateOf(alleErteilt(context, benoetigteBroadcastRechte))
+    }
+    val broadcastRechteAnfragen = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        broadcastRechteVollstaendig = alleErteilt(context, benoetigteBroadcastRechte)
+        if (broadcastRechteVollstaendig) {
+            HeartRateBroadcastStatus.start(context)
+        }
+    }
+
     LaunchedEffect(Unit) {
         RecordingStatus.ladeFaehigkeiten(context)
     }
@@ -108,6 +129,10 @@ fun RecordingScreen() {
         if (aktuell != rechteVollstaendig) {
             rechteVollstaendig = aktuell
             scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
+        }
+        val aktuellBroadcast = alleErteilt(context, benoetigteBroadcastRechte)
+        if (aktuellBroadcast != broadcastRechteVollstaendig) {
+            broadcastRechteVollstaendig = aktuellBroadcast
         }
         onPauseOrDispose { }
     }
@@ -123,11 +148,18 @@ fun RecordingScreen() {
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        when (phase) {
-            RecordingStatus.Phase.UNBEKANNT,
-            RecordingStatus.Phase.BEREIT,
-            RecordingStatus.Phase.FEHLER,
-            -> StartScreen(
+        when {
+            phase == RecordingStatus.Phase.VORBEREITEN -> VorbereitenScreen()
+
+            phase == RecordingStatus.Phase.LAEUFT ||
+                phase == RecordingStatus.Phase.PAUSIERT
+            -> LiveScreen(context = context, phase = phase)
+
+            phase == RecordingStatus.Phase.BEENDET -> EndeScreen()
+
+            broadcastPhase != HeartRateBroadcastStatus.Phase.INAKTIV -> HrBroadcastScreen()
+
+            else -> StartScreen(
                 telefonVerbunden = telefonVerbunden,
                 kannStarten = rechteVollstaendig && bericht?.radfahrenUnterstuetzt == true,
                 fehler = fehler,
@@ -138,15 +170,14 @@ fun RecordingScreen() {
                         bericht?.radfahrenUnterstuetzt == true -> RecordingStatus.start(context)
                     }
                 },
+                onBlePuls = {
+                    if (!broadcastRechteVollstaendig) {
+                        broadcastRechteAnfragen.launch(benoetigteBroadcastRechte)
+                    } else {
+                        HeartRateBroadcastStatus.start(context)
+                    }
+                },
             )
-
-            RecordingStatus.Phase.VORBEREITEN -> VorbereitenScreen()
-
-            RecordingStatus.Phase.LAEUFT,
-            RecordingStatus.Phase.PAUSIERT,
-            -> LiveScreen(context = context, phase = phase)
-
-            RecordingStatus.Phase.BEENDET -> EndeScreen()
         }
     }
 }
@@ -169,6 +200,7 @@ private fun StartScreen(
     kannStarten: Boolean,
     fehler: String?,
     onStart: () -> Unit,
+    onBlePuls: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -184,27 +216,58 @@ private fun StartScreen(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = stringResource(R.string.wear_start_cd),
                 tint = if (kannStarten) OnAccentGreen else Color.Black,
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(44.dp),
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
             text = stringResource(
                 if (telefonVerbunden) R.string.wear_phone_connected_status else R.string.wear_phone_disconnected_status,
             ),
             color = MutedText,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             textAlign = TextAlign.Center,
         )
         if (!telefonVerbunden) {
             Text(
                 text = stringResource(R.string.wear_no_phone_hint),
                 color = MutedText,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
                 textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 28.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val bleCd = stringResource(R.string.wear_hr_button_cd)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(MutedText.copy(alpha = 0.16f))
+                .clickable(role = Role.Button, onClick = onBlePuls)
+                .semantics { contentDescription = bleCd }
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = AccentGreen,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.wear_hr_button_label),
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
 
