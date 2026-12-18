@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,7 +31,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
+import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.i18n.LocalAppFormats
+import de.trailscape.app.indoor.IndoorGameAudio
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
 import de.trailscape.app.ui.components.Fact
@@ -67,6 +70,7 @@ fun IndoorSummaryScreen(
     onDone: () -> Unit,
     onOpenTour: (() -> Unit)? = null,
     onApplyFtp: ((Int) -> Unit)? = null,
+    onProgressionChanged: ((de.trailscape.core.indoor.RiderProgression) -> Unit)? = null,
 ) {
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val saved = ui.savedRideId != null
@@ -169,7 +173,47 @@ fun IndoorSummaryScreen(
             !ui.recordMissing -> EmptyRideSummaryCard()
         }
         ui.lootSummary?.let { loot ->
-            de.trailscape.app.ui.components.PostRideLootCard(loot = loot)
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val metaStore = remember(ctx) { GameMetaStore(ctx) }
+            var questRevision by rememberSaveable { mutableStateOf(0) }
+            val claimable = remember(questRevision, ui.distanceKm, ui.ascentM, ui.movingS) {
+                val claimed = metaStore.claimedQuestIds()
+                val now = java.time.LocalDate.now()
+                val pseudoRide = de.trailscape.core.RideSummary(
+                    id = ui.savedRideId ?: "indoor_summary_preview",
+                    name = ui.routeName,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis(),
+                    pointCount = 2,
+                    stats = de.trailscape.core.RideStats(
+                        distanceKm = ui.distanceKm,
+                        ascentM = ui.ascentM,
+                        descentM = ui.ascentM,
+                        durationS = ui.movingS,
+                        movingTimeS = ui.movingS,
+                    ),
+                    indoor = true,
+                )
+                de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
+                    date = now,
+                    rides = listOf(pseudoRide),
+                    claimedIds = claimed,
+                ).filter { it.completed && !it.claimed }
+            }
+            de.trailscape.app.ui.components.PostRideLootCard(
+                loot = loot,
+                xpProgressBefore = ui.xpProgressBefore,
+                xpProgressAfter = ui.xpProgressAfter,
+                routeBadgeUnlockedName = ui.routeBadgeUnlockedName,
+                crownsEarned = ui.crownsEarned,
+                claimableQuests = claimable,
+                onClaimQuest = { q ->
+                    val nextProg = metaStore.claimQuest(q)
+                    onProgressionChanged?.invoke(nextProg)
+                    IndoorGameAudio.playXpChime()
+                    questRevision++
+                },
+            )
         }
         if (ui.challengeOpponent != null) {
             // Gegen eine geteilte Herausforderung: „x s vor/hinter <Name>" (docs/herausforderung.md).

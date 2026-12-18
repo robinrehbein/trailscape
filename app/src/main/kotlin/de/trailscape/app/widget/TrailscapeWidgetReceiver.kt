@@ -34,7 +34,20 @@ class TrailscapeWidgetReceiver : GlanceAppWidgetReceiver() {
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_LOCALE_CHANGED,
-            -> WidgetUpdater.request(context)
+            -> {
+                val pending = goAsync()
+                val app = context.applicationContext
+                AppServices.appScope.launch {
+                    try {
+                        kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                            runCatching { TrailscapeWidget().updateAll(app) }
+                        }
+                        WearGlanceSender.request(app)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
         }
     }
 }

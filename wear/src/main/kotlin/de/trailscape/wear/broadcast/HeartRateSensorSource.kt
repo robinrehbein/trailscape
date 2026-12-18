@@ -29,6 +29,7 @@ internal class HeartRateSensorSource(private val context: Context) {
     private var sensorManager: SensorManager? = null
     private var sensorListener: SensorEventListener? = null
     private var measureCallback: MeasureCallback? = null
+    @Volatile
     private var letzteGenauigkeit = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
 
     /** Startet die Messung und meldet jeden neuen Puls- oder Kontaktstatus. */
@@ -41,6 +42,11 @@ internal class HeartRateSensorSource(private val context: Context) {
             letzteGenauigkeit = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
+                    if (event.accuracy != SensorManager.SENSOR_STATUS_NO_CONTACT &&
+                        event.accuracy != SensorManager.SENSOR_STATUS_UNRELIABLE
+                    ) {
+                        letzteGenauigkeit = event.accuracy
+                    }
                     val keinKontakt = event.accuracy == SensorManager.SENSOR_STATUS_NO_CONTACT ||
                         event.accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
                         letzteGenauigkeit == SensorManager.SENSOR_STATUS_NO_CONTACT
@@ -48,7 +54,7 @@ internal class HeartRateSensorSource(private val context: Context) {
                         onMesswert(null, false)
                         return
                     }
-                    val bpm = event.values.firstOrNull()?.roundToInt()
+                    val bpm = event.values.firstOrNull()?.takeIf { it.isFinite() }?.roundToInt()
                     if (bpm != null && bpm in GUELTIGER_PULSBEREICH) {
                         onMesswert(bpm, true)
                     }
@@ -124,7 +130,7 @@ internal class HeartRateSensorSource(private val context: Context) {
 
                 override fun onDataReceived(data: DataPointContainer) {
                     val punkte = data.getData(DataType.HEART_RATE_BPM)
-                    val letzter = punkte.lastOrNull()?.value?.roundToInt() ?: return
+                    val letzter = punkte.lastOrNull()?.value?.takeIf { it.isFinite() }?.roundToInt() ?: return
                     if (letzter in GUELTIGER_PULSBEREICH) {
                         onMesswert(letzter, true)
                     }

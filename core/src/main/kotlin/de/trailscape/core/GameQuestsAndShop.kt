@@ -1,5 +1,10 @@
 package de.trailscape.core
 
+import de.trailscape.core.garage.FramePattern
+import de.trailscape.core.garage.GarageCatalog
+import de.trailscape.core.garage.JerseyPattern
+import de.trailscape.core.garage.RiderAvatar
+import de.trailscape.core.garage.WheelStyle
 import de.trailscape.core.indoor.RiderProgression
 import de.trailscape.core.indoor.ZwiftLevels
 import java.time.Instant
@@ -133,7 +138,7 @@ object GameQuestsAndShop {
                     rewardDrops = 250L,
                     claimed = q3Id in claimedIds,
                 )
-            } else {
+            } else if (newTilesToday > 0) {
                 DailyQuest(
                     id = q4Id,
                     kind = QuestKind.NEW_TILES,
@@ -144,6 +149,18 @@ object GameQuestsAndShop {
                     rewardXp = 160L,
                     rewardDrops = 450L,
                     claimed = q4Id in claimedIds,
+                )
+            } else {
+                DailyQuest(
+                    id = q3Id,
+                    kind = QuestKind.DURATION_MIN,
+                    titleDe = "45 Min. Ausdauer",
+                    titleEn = "45 min endurance",
+                    target = 45.0,
+                    progress = minToday,
+                    rewardXp = 140L,
+                    rewardDrops = 350L,
+                    claimed = q3Id in claimedIds,
                 )
             },
         )
@@ -199,5 +216,44 @@ object GameQuestsAndShop {
             leveledUp = lvlAfter > lvlBefore,
             newTilesCount = newTilesCount,
         )
+    }
+
+    /**
+     * Uebertraegt ein gekauftes/ausgeruestetes Drops-Shop-Teil direkt auf den
+     * echten 3D-[RiderAvatar], sodass Kauf & Garage nahtlos zusammenspielen.
+     */
+    fun applyShopItemToAvatar(item: ShopItem, current: RiderAvatar): RiderAvatar = when (item.id) {
+        "frame_aero_s1" -> {
+            val spec = GarageCatalog.findBike("bianchi_oltre_rc_celeste")
+            if (spec != null) {
+                GarageCatalog.applyBike(current, spec).copy(frameAccent = 0xEF4444, framePattern = FramePattern.TWO_TONE_FADE)
+            } else {
+                current.copy(frameAccent = 0xEF4444)
+            }
+        }
+        "frame_climb_ul" -> {
+            val spec = GarageCatalog.findBike("specialized_sworks_tarmac_sl8")
+            if (spec != null) {
+                GarageCatalog.applyBike(current, spec).copy(frameAccent = 0x10B981)
+            } else {
+                current.copy(frameAccent = 0x10B981)
+            }
+        }
+        "frame_gravel_pro" -> {
+            val spec = GarageCatalog.findBike("canyon_grail_cf_slx")
+            if (spec != null) {
+                GarageCatalog.applyBike(current, spec).copy(frameAccent = 0xF59E0B)
+            } else {
+                current.copy(frameAccent = 0xF59E0B)
+            }
+        }
+        "wheels_60mm" -> current.copy(wheelStyle = WheelStyle.AERO_CARBON_60)
+        "wheels_climb" -> current.copy(wheelStyle = WheelStyle.ROAD_35)
+        "kit_neon_pro" -> current.copy(
+            jersey = 0xFC6719,
+            jerseyAccent = 0x111827,
+            pattern = JerseyPattern.PRO_STRIPE,
+        )
+        else -> current
     }
 }

@@ -736,4 +736,29 @@
     <string name="indoor_app_workouts_export_zwo">Zwift-Workout (.zwo)</string>
     <string name="indoor_app_workouts_share_chooser">Workout teilen</string>
     <string name="indoor_app_workouts_start_outdoor">Draußen</string>
+    <!-- Zwift Bock-Faktor: Peloton, Segment-Fieber, Mini-Challenges, Badges & 3-Tab Hub -->
+    <string name="indoor_app_overtake_toast">%1$s überholt! +%2$d XP · +%3$d 💧</string>
+    <string name="indoor_app_ride_on_return_toast">%1$s → Ride On! 👍 +%2$d 💧</string>
+    <string name="indoor_app_chase_target_pill">Ziel: %1$s · %2$d m</string>
+    <string name="indoor_app_segment_final_kick">ENDSPURT!</string>
+    <string name="indoor_app_segment_kom_crown">KOM-Krone!</string>
+    <string name="indoor_app_segment_sprint_crown">Sprint-Krone!</string>
+    <string name="indoor_app_segment_new_pr">Neue Bestzeit!</string>
+    <string name="indoor_app_segment_result_line">%1$s · Rang %2$d · %3$s (+%4$d XP · +%5$d 💧)</string>
+    <string name="indoor_app_mini_challenge_done">Challenge geschafft! +%1$d XP · +%2$d 💧 (Kombo ×%3$d)</string>
+    <string name="indoor_app_route_badge_pill">Badge %1$d %%</string>
+    <string name="indoor_app_route_badge_unlocked_banner">Route-Badge: %1$s! (+250 XP · +400 💧)</string>
+    <string name="indoor_app_route_new_xp_badge">Neu · +250 XP</string>
+    <string name="indoor_app_route_done_badge">Badge ✓ · %1$s</string>
+    <string name="indoor_app_game_tab_badges">Abzeichen</string>
+    <string name="indoor_app_game_badges_summary">%1$d von %2$d Abzeichen · %3$d Route-Badges</string>
+    <string name="indoor_app_game_badge_unlocked">Freigeschaltet ✓</string>
+    <string name="indoor_app_garage_shop_chip">%1$d 💧 · Shop</string>
+    <string name="indoor_app_loot_route_badge">Route-Badge freigeschaltet: %1$s!</string>
+    <string name="indoor_app_loot_crowns">Kronen: %1$s</string>
+    <string name="indoor_app_loot_quests_ready">Erledigte Tages-Quests einlösen</string>
+    <string name="indoor_app_today_gamification_meta">LVL %1$d · %2$d 💧 · %3$d Abzeichen</string>
+    <string name="indoor_app_today_quest_ready_pill">%1$d Quest bereit!</string>
+    <string name="indoor_app_today_rest_calm">Erholung zählt mit</string>
+    <string name="indoor_app_today_gamification_open_cd">Quests, Abzeichen und Drops-Shop öffnen</string>
 </resources>

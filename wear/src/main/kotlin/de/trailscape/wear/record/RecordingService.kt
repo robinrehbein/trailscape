@@ -450,7 +450,7 @@ class RecordingService : Service() {
                 journal?.ende(System.currentTimeMillis(), grund)
                 journal = null
                 RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
-                if (telefonMelden) benachrichtigeTelefon(Befehl.STOPP)
+                if (telefonMelden) benachrichtigeTelefonSuspend(Befehl.STOPP)
 
                 ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -472,7 +472,8 @@ class RecordingService : Service() {
                 journal?.ende(System.currentTimeMillis(), "fehler")
                 journal = null
                 sensorSender.stoppe()
-                benachrichtigeTelefon(Befehl.STOPP)
+                runCatching { recorder.beenden() }
+                benachrichtigeTelefonSuspend(Befehl.STOPP)
                 ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -482,6 +483,13 @@ class RecordingService : Service() {
     /** Meldet einen tatsaechlich vollzogenen Zustandswechsel ans Telefon — siehe Klassen-KDoc. */
     private fun benachrichtigeTelefon(cmd: String) {
         PhoneLink.sendeBestEffort(scope, applicationContext, PFAD_BEFEHL_AN_TELEFON, kodiereBefehl(Befehl(cmd)))
+    }
+
+    /** Wartet beim Dienstende kurz auf die Zustellung, bevor `stopSelf()` den Scope abbricht. */
+    private suspend fun benachrichtigeTelefonSuspend(cmd: String) {
+        kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+            PhoneLink.sende(applicationContext, PFAD_BEFEHL_AN_TELEFON, kodiereBefehl(Befehl(cmd)))
+        }
     }
 
     // --- Chronometer -----------------------------------------------------------

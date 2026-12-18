@@ -195,6 +195,9 @@ object StravaServices {
         _authMessage.value = null
         val connected = try {
             client.exchangeCode(code)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            _connection.value = StravaConnection.Disconnected
+            throw e
         } catch (e: StravaException) {
             _authMessage.value = if (e.error == StravaError.UNAUTHORIZED) {
                 StravaAuthMessage.INVALID
@@ -204,6 +207,9 @@ object StravaServices {
             null
         } catch (e: StravaKeystoreException) {
             _authMessage.value = StravaAuthMessage.KEYSTORE
+            null
+        } catch (_: Exception) {
+            _authMessage.value = StravaAuthMessage.CONNECT_FAILED
             null
         }
         _connection.value = connected?.let { StravaConnection.Connected(it.athleteFirstName) }
@@ -240,14 +246,24 @@ object StravaServices {
 
     internal fun currentDisconnectGeneration(): Int = disconnectGeneration.get()
 
+    private val recordsLock = Any()
+    private val autoUploadLock = Any()
+
     fun setAutoUpload(enabled: Boolean) {
         _autoUpload.value = enabled
-        AppServices.appScope.launch { setAutoUploadBlocking(enabled) }
+        AppServices.appScope.launch {
+            synchronized(autoUploadLock) {
+                val latest = _autoUpload.value
+                if (latest) store.setString(AUTO_UPLOAD_KEY, "true") else store.remove(AUTO_UPLOAD_KEY)
+            }
+        }
     }
 
     private fun setAutoUploadBlocking(enabled: Boolean) {
-        _autoUpload.value = enabled
-        if (enabled) store.setString(AUTO_UPLOAD_KEY, "true") else store.remove(AUTO_UPLOAD_KEY)
+        synchronized(autoUploadLock) {
+            _autoUpload.value = enabled
+            if (enabled) store.setString(AUTO_UPLOAD_KEY, "true") else store.remove(AUTO_UPLOAD_KEY)
+        }
     }
 
     // ---------------------------------------------------------------- Hochladen
@@ -293,15 +309,19 @@ object StravaServices {
 
     /** Schreibt einen Vermerk und aktualisiert [records]. */
     internal fun record(record: StravaUploadRecord) {
-        uploadLog.put(record)
-        _records.value = uploadLog.all()
+        synchronized(recordsLock) {
+            uploadLog.put(record)
+            _records.value = uploadLog.all()
+        }
     }
 
     internal fun recordFor(rideId: String): StravaUploadRecord? = uploadLog.get(rideId)
 
     internal fun forget(rideId: String) {
-        uploadLog.remove(rideId)
-        _records.value = uploadLog.all()
+        synchronized(recordsLock) {
+            uploadLog.remove(rideId)
+            _records.value = uploadLog.all()
+        }
     }
 
     private val random = SecureRandom()

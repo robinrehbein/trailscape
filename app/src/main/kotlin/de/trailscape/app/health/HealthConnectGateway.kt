@@ -626,15 +626,18 @@ class HealthConnectGateway(context: Context) : HealthGateway {
                     ),
                 ),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Throwable) {
             // Fehlende Freigabe fuer Distanz/Kalorien darf den Import nicht
             // kippen — das war der Konstruktionsfehler des `health`-Plugins.
             return null
         }
 
-        val distanceM = result[DistanceRecord.DISTANCE_TOTAL]?.inMeters
+        val distanceM = result[DistanceRecord.DISTANCE_TOTAL]?.inMeters?.takeIf { it.isFinite() }
         val energyKcal = result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]
             ?.inKilocalories
+            ?.takeIf { it.isFinite() }
             ?.roundToInt()
         if (distanceM == null && energyKcal == null) {
             return null

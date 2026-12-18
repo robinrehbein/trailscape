@@ -1,5 +1,9 @@
 package de.trailscape.app.ui.indoor
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.WaterDrop
@@ -31,34 +36,49 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.trailscape.app.R
+import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.i18n.LocalAppLanguage
+import de.trailscape.app.indoor.IndoorGameAudio
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
 import de.trailscape.app.ui.theme.LocalCockpitColors
+import de.trailscape.app.ui.theme.tabular
+import de.trailscape.core.FamiliarRouteGroup
+import de.trailscape.core.RideInfo
+import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.indoor.PacerTier
+import de.trailscape.core.indoor.PowerUpKind
 import de.trailscape.core.indoor.PowerUpState
 import de.trailscape.core.indoor.RideProgressionState
 import de.trailscape.core.indoor.RiderProgression
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val ZwiftOrange = Color(0xFFFC6719)
 private val ZwiftBlue = Color(0xFF0EA5E9)
@@ -74,8 +94,23 @@ private val ZwiftBlue = Color(0xFF0EA5E9)
 internal fun ZwiftXpDropsBar(
     progression: RideProgressionState,
     modifier: Modifier = Modifier,
+    routeBadgeProgress: Float? = null,
+    hasKomCrown: Boolean = false,
+    hasSprintCrown: Boolean = false,
 ) {
     val cockpit = LocalCockpitColors.current
+    val formats = LocalAppFormats.current
+    val animatedXpFill by animateFloatAsState(
+        targetValue = progression.levelProgress.coerceIn(0.03f, 1f),
+        animationSpec = tween(durationMillis = 450),
+        label = "xp-bar",
+    )
+    val multBoosted = progression.pacerMultiplier > 1.01 || progression.inPacerZone
+    val dropPulseScale by animateFloatAsState(
+        targetValue = if (multBoosted) 1.08f else 1.0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "drops-pulse",
+    )
     Surface(
         color = cockpit.hudBar.copy(alpha = 0.86f),
         shape = RoundedCornerShape(999.dp),
@@ -83,9 +118,11 @@ internal fun ZwiftXpDropsBar(
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Level-Badge
             Surface(
@@ -101,21 +138,25 @@ internal fun ZwiftXpDropsBar(
             // Orange XP-Balken
             Box(
                 modifier = Modifier
-                    .width(72.dp)
+                    .width(68.dp)
                     .height(7.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.18f)),
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progression.levelProgress.coerceIn(0.03f, 1f))
+                        .fillMaxWidth(animatedXpFill)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(999.dp))
                         .background(ZwiftOrange),
                 )
             }
             // Drops-Zaehler
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.scale(dropPulseScale),
+            ) {
                 Icon(
                     imageVector = Icons.Filled.WaterDrop,
                     contentDescription = null,
@@ -124,29 +165,60 @@ internal fun ZwiftXpDropsBar(
                 )
                 Text(
                     text = "${progression.totalDrops}",
-                    style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), Color.White),
+                    style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), Color.White).tabular(),
                     maxLines = 1,
                 )
             }
             // Pacer-Multiplikator (wenn > 1.0x oder in der Pacer-Zone)
-            if (progression.pacerMultiplier > 1.01 || progression.inPacerZone) {
+            if (multBoosted) {
                 Surface(
                     color = if (progression.inPacerZone) Color(0xFF10B981) else Color(0xFFF59E0B),
                     shape = RoundedCornerShape(999.dp),
                 ) {
                     Text(
-                        text = "×${"%.1f".format(progression.pacerMultiplier)}",
-                        style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                        text = "×${formats.decimal(progression.pacerMultiplier, 1)}",
+                        style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), Color.White).tabular(),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
+            }
+            // Route-Badge-Fortschritt (nur bei noch nicht eroberter Strecke)
+            if (routeBadgeProgress != null) {
+                val pct = (routeBadgeProgress * 100f).roundToInt().coerceIn(0, 99)
+                Surface(
+                    color = Color(0xFFEAB308).copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.indoor_app_route_badge_pill, pct),
+                        style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), Color(0xFFFDE047)),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            // Verdiente KOM-/Sprint-Kronen
+            if (hasKomCrown) {
+                Icon(
+                    imageVector = Icons.Filled.EmojiEvents,
+                    contentDescription = "KOM",
+                    tint = Color(0xFFEF4444),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (hasSprintCrown) {
+                Icon(
+                    imageVector = Icons.Filled.Bolt,
+                    contentDescription = "Sprint",
+                    tint = Color(0xFF10B981),
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }
 }
 
 /**
- * # Zwift Power-Up-Knopf mit Countdown-Ring + Ride-On-Daumen
+ * # Zwift Power-Up-Knopf mit Roulette-Spin & Countdown + Ride-On-Daumen
  */
 @Composable
 internal fun ZwiftActionCluster(
@@ -155,15 +227,41 @@ internal fun ZwiftActionCluster(
     onRideOn: () -> Unit,
     rideOnActive: Boolean,
     modifier: Modifier = Modifier,
+    powerUpAwardCount: Int = 0,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
+    var rouletteSpinning by remember { mutableStateOf(false) }
+    var rouletteIndex by remember { mutableIntStateOf(0) }
+    var lastSpunAwardCount by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(powerUpAwardCount) {
+        if (powerUpAwardCount > lastSpunAwardCount && powerUp.held != null && powerUp.active == null) {
+            lastSpunAwardCount = powerUpAwardCount
+            rouletteSpinning = true
+            repeat(6) { step ->
+                rouletteIndex = step
+                IndoorGameAudio.playPowerUpRoulette()
+                delay(130L)
+            }
+            rouletteSpinning = false
+        }
+    }
+    val rideOnScale by animateFloatAsState(
+        targetValue = if (rideOnActive) 1.16f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "rideon-pop",
+    )
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Power-Up-Slot (Feder, Aero, Windschatten, Amboss)
-        val shown = powerUp.active ?: powerUp.held
+        val shown = powerUp.active ?: if (rouletteSpinning) {
+            PowerUpKind.entries[rouletteIndex % PowerUpKind.entries.size]
+        } else {
+            powerUp.held
+        }
         if (shown != null) {
             val accent = Color(shown.colorHex)
             val isActive = powerUp.active != null
@@ -173,10 +271,10 @@ internal fun ZwiftActionCluster(
                 border = BorderStroke(2.dp, accent),
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = !isActive && powerUp.held != null) { onActivatePowerUp() },
+                    .clickable(enabled = !isActive && powerUp.held != null && !rouletteSpinning) { onActivatePowerUp() },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -186,17 +284,35 @@ internal fun ZwiftActionCluster(
                         tint = Color.White,
                         modifier = Modifier.size(18.dp),
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = if (isActive) "${shown.title(german)} · ${powerUp.remainingWholeS}s" else shown.title(german),
                             style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), Color.White),
                             maxLines = 1,
                         )
-                        Text(
-                            text = shown.effect(german),
-                            style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), Color.White.copy(alpha = 0.85f)),
-                            maxLines = 1,
-                        )
+                        if (isActive) {
+                            Box(
+                                modifier = Modifier
+                                    .width(86.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.28f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(powerUp.activeProgress.coerceIn(0.03f, 1f))
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = shown.effect(german),
+                                style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), Color.White.copy(alpha = 0.85f)),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -208,9 +324,10 @@ internal fun ZwiftActionCluster(
             shape = CircleShape,
             border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.7f)),
             modifier = Modifier
-                .size(46.dp)
+                .size(48.dp)
+                .scale(rideOnScale)
                 .clip(CircleShape)
-                .clickable { onRideOn() },
+                .clickable(role = Role.Button) { onRideOn() },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -305,6 +422,10 @@ internal fun ZwiftHomeHubCard(
     onSelectPacer: (PacerTier?) -> Unit,
     onOpenWorkouts: () -> Unit,
     modifier: Modifier = Modifier,
+    rides: List<RideInfo> = emptyList(),
+    familiarGroups: List<FamiliarRouteGroup> = emptyList(),
+    onProgressionChanged: ((RiderProgression) -> Unit)? = null,
+    onAvatarChanged: ((RiderAvatar) -> Unit)? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
     AtlasCard(modifier = modifier.fillMaxWidth()) {
@@ -428,8 +549,17 @@ internal fun ZwiftHomeHubCard(
                 }
             }
 
-            // Tages-Quests & Drops-Shop (inkl. Neon Tron Bike)
-            var showQuestsShop by remember { mutableStateOf(false) }
+            // Tages-Quests & Drops-Shop (inkl. Neon Tron Bike & offene-Quest-Badge)
+            var showQuestsShop by rememberSaveable { mutableStateOf(false) }
+            val ctx = LocalContext.current
+            val readyQuestCount = remember(rides, progression, showQuestsShop) {
+                val claimed = runCatching { de.trailscape.app.data.GameMetaStore(ctx).claimedQuestIds() }.getOrDefault(emptySet())
+                de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
+                    date = java.time.LocalDate.now(),
+                    rides = rides,
+                    claimedIds = claimed,
+                ).count { it.completed && !it.claimed }
+            }
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = ZwiftOrange.copy(alpha = 0.14f),
@@ -448,17 +578,37 @@ internal fun ZwiftHomeHubCard(
                         text = stringResource(R.string.indoor_app_game_hub_title),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = ZwiftOrange,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "Tron · Quests →",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (readyQuestCount > 0) {
+                        Surface(
+                            color = ZwiftOrange,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuestCount),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Tron · Quests →",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             if (showQuestsShop) {
                 de.trailscape.app.ui.components.DailyQuestsAndShopDialog(
-                    rides = emptyList(),
+                    rides = rides,
+                    familiarGroups = familiarGroups,
+                    onProgressionChanged = onProgressionChanged,
+                    onAvatarChanged = onAvatarChanged,
                     onDismiss = { showQuestsShop = false },
                 )
             }

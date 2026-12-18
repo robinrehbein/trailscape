@@ -100,7 +100,12 @@ class RideStorage(private val ridesDir: File) {
         return ridesDir
     }
 
-    private fun rideFile(dir: File, id: String): File = File(dir, "$id.json")
+    private fun rideFile(dir: File, id: String): File {
+        require(id.isNotBlank() && '/' !in id && '\\' !in id && ".." !in id) {
+            "Ungueltige Tour-ID: $id"
+        }
+        return File(dir, "$id.json")
+    }
 
     private fun indexFile(): File = File(ridesDir, INDEX_FILE_NAME)
 
@@ -147,18 +152,24 @@ class RideStorage(private val ridesDir: File) {
             }
 
             dirty = true
-            val ride = readRideFile(file)
-            if (ride == null) {
-                quarantineFile(file)
-                quarantined++
-                continue
+            when (val read = readRideFile(file)) {
+                is RideReadResult.Ok -> {
+                    fresh[file.name] = IndexEntry(
+                        fileName = file.name,
+                        fileSize = file.length(),
+                        fileModifiedAt = file.lastModified(),
+                        summary = read.ride.toSummary(),
+                    )
+                }
+                RideReadResult.Corrupt -> {
+                    quarantineFile(file)
+                    quarantined++
+                }
+                RideReadResult.IoError -> {
+                    // Voruebergehender IO-Fehler: Datei NICHT in Quarantaene verschieben.
+                    known?.let { fresh[file.name] = it }
+                }
             }
-            fresh[file.name] = IndexEntry(
-                fileName = file.name,
-                fileSize = file.length(),
-                fileModifiedAt = file.lastModified(),
-                summary = ride.toSummary(),
-            )
         }
 
         if (fresh.keys != index.keys) {
@@ -186,15 +197,18 @@ class RideStorage(private val ridesDir: File) {
         val dir = ensureDir()
         val file = rideFile(dir, id)
         if (!file.exists()) return null
-        val ride = readRideFile(file)
-        if (ride == null) {
-            quarantineFile(file)
-            val index = loadIndex()
-            if (index.remove(file.name) != null) {
-                writeIndex(index)
+        return when (val read = readRideFile(file)) {
+            is RideReadResult.Ok -> read.ride
+            RideReadResult.Corrupt -> {
+                quarantineFile(file)
+                val index = loadIndex()
+                if (index.remove(file.name) != null) {
+                    writeIndex(index)
+                }
+                null
             }
+            RideReadResult.IoError -> null
         }
-        return ride
     }
 
     /**
@@ -215,14 +229,27 @@ class RideStorage(private val ridesDir: File) {
         return listing.summaries.mapNotNull { loadRide(it.id) }
     }
 
-    private fun readRideFile(file: File): Ride? = try {
-        val raw = file.readText(Charsets.UTF_8)
-        val json = Json.parseToJsonElement(raw) as JsonObject
-        Ride.fromJson(json)
-    } catch (e: Exception) {
-        // Kaputtes JSON, falsches Format, IO-Fehler: Der Aufrufer entscheidet
-        // ueber Quarantaene — hier nur das Signal.
-        null
+    private sealed interface RideReadResult {
+        data class Ok(val ride: Ride) : RideReadResult
+        data object Corrupt : RideReadResult
+        data object IoError : RideReadResult
+    }
+
+    private fun readRideFile(file: File): RideReadResult {
+        val raw = try {
+            file.readText(Charsets.UTF_8)
+        } catch (_: java.io.IOException) {
+            return RideReadResult.IoError
+        } catch (_: Exception) {
+            return RideReadResult.IoError
+        }
+        return try {
+            val json = Json.parseToJsonElement(raw) as JsonObject
+            RideReadResult.Ok(Ride.fromJson(json))
+        } catch (_: Exception) {
+            // Kaputtes JSON oder falsches Format -> Quarantaene.
+            RideReadResult.Corrupt
+        }
     }
 
     /**

@@ -216,7 +216,17 @@ class ReconnectingRoomClient(
                 synchronized(lock) { if (gen == generation) sendJoin() }
             }
             override fun onMessage(text: String) {
-                synchronized(lock) { if (gen == generation) handleText(text) }
+                val notify = synchronized(lock) {
+                    if (gen == generation) handleText(text) else null
+                }
+                if (notify != null) {
+                    notify.first?.onMessage(notify.second)
+                    if (notify.second is ServerMessage.Ended) {
+                        synchronized(lock) {
+                            if (gen == generation) stopWith(CloseReason.ENDED, null, closeCode = 1000)
+                        }
+                    }
+                }
             }
             override fun onClosed(code: Int, reason: String) {
                 synchronized(lock) { if (gen == generation) handleDrop(code) }
@@ -242,8 +252,8 @@ class ReconnectingRoomClient(
         socket?.send(RoomCodec.encode(join))
     }
 
-    private fun handleText(text: String) {
-        val msg = RoomCodec.decodeServer(text) ?: return // kaputt: still verwerfen
+    private fun handleText(text: String): Pair<RoomClientListener?, ServerMessage>? {
+        val msg = RoomCodec.decodeServer(text) ?: return null // kaputt: still verwerfen
         when (msg) {
             is ServerMessage.Welcome -> {
                 joined = true
@@ -260,8 +270,7 @@ class ReconnectingRoomClient(
             }
             else -> Unit
         }
-        listener?.onMessage(msg)
-        if (msg is ServerMessage.Ended) stopWith(CloseReason.ENDED, null, closeCode = 1000)
+        return listener to msg
     }
 
     private fun schedulePing(delayMs: Long) {

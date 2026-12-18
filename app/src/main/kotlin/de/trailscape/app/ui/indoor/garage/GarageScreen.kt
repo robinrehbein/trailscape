@@ -49,11 +49,13 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +140,8 @@ fun GarageScreen(
     safeMode: Boolean = false,
     realisticBikePhysics: Boolean = true,
     onRealisticBikePhysicsChange: ((Boolean) -> Unit)? = null,
+    dropsBalance: Long? = null,
+    onOpenShop: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val layoutClass = LocalWindowLayoutClass.current
@@ -196,7 +200,33 @@ fun GarageScreen(
 
     val previewCd = stringResource(R.string.garage_preview_cd)
     val showStudioExpandButton = godotPreviewAllowed && !session.studioFailed
+    val headerActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        if (dropsBalance != null && onOpenShop != null) {
+            val isDark = MaterialTheme.colorScheme.surface.red * 0.299f +
+                MaterialTheme.colorScheme.surface.green * 0.587f +
+                MaterialTheme.colorScheme.surface.blue * 0.114f < 0.5f
+            val chipInk = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+            val shopLabel = stringResource(R.string.indoor_app_garage_shop_chip, dropsBalance)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xFF0EA5E9).copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClickLabel = shopLabel, onClick = onOpenShop),
+            ) {
+                Text(
+                    text = shopLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = chipInk,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
+        }
+    }
 
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     if (twoPane) {
         Column(
             modifier = Modifier
@@ -215,6 +245,7 @@ fun GarageScreen(
                     title = stringResource(R.string.garage_title),
                     backLabel = stringResource(R.string.indoor_app_action_back),
                     onBack = onBack,
+                    actions = headerActions,
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
@@ -305,6 +336,7 @@ fun GarageScreen(
                     title = stringResource(R.string.garage_title),
                     backLabel = stringResource(R.string.indoor_app_action_back),
                     onBack = onBack,
+                    actions = headerActions,
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
@@ -346,6 +378,7 @@ fun GarageScreen(
                 )
             }
         }
+    }
     }
 }
 
@@ -1069,7 +1102,7 @@ private fun PatternRow(selected: JerseyPattern, progress: GarageProgress?, onSel
 private fun Swatch(color: Color, name: String, selected: Boolean, lockedHint: String?, onClick: () -> Unit) {
     val locked = lockedHint != null
     val description = when {
-        locked -> stringResource(R.string.garage_option_locked_cd, name, lockedHint!!)
+        locked -> stringResource(R.string.garage_option_locked_cd, name, lockedHint)
         selected -> stringResource(R.string.garage_option_selected_cd, name)
         else -> name
     }

@@ -60,8 +60,8 @@ class PowerMeterTrainer(
 
     /** Reicht einen neuen Leistungs-/Kadenzwert vom BLE-Sensor hinein. */
     fun pushMeasurement(nowMs: Long, powerW: Double?, cadenceRpm: Double? = null) {
-        if (powerW != null) latestPowerW = powerW.coerceAtLeast(0.0).roundToInt()
-        if (cadenceRpm != null) latestCadenceRpm = cadenceRpm.coerceAtLeast(0.0)
+        if (powerW != null && powerW.isFinite()) latestPowerW = powerW.coerceAtLeast(0.0).roundToInt()
+        if (cadenceRpm != null && cadenceRpm.isFinite()) latestCadenceRpm = cadenceRpm.coerceAtLeast(0.0)
         latestAtMs = nowMs
         if (connected) {
             if (connection != TrainerConnection.READY) setConnection(TrainerConnection.READY)
@@ -81,9 +81,10 @@ class PowerMeterTrainer(
         if (latestAtMs > 0L && nowMs - latestAtMs <= 3000L) {
             return
         }
-        // Nach 3 s ohne Paket: 0 W melden, damit Auto-Pause greift
-        if (latestAtMs > 0L && nowMs - latestAtMs > 3000L && latestPowerW != 0) {
+        // Nach 3 s ohne Paket: 0 W und 0 U/min melden, damit Auto-Pause greift
+        if (latestAtMs > 0L && nowMs - latestAtMs > 3000L && (latestPowerW != 0 || (latestCadenceRpm ?: 0.0) > 0.0)) {
             latestPowerW = 0
+            latestCadenceRpm = 0.0
             listener?.onTelemetry(
                 TrainerTelemetry(
                     powerW = 0,

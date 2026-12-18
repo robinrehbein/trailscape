@@ -367,12 +367,17 @@ internal class BleHeartRateServer(
 
     @SuppressLint("MissingPermission")
     private fun starteAdvertising(mitScanResponse: Boolean) {
-        val bleAdvertiser = synchronized(lock) {
+        val (bleAdvertiser, warAktiv) = synchronized(lock) {
             if (!laeuft) return
-            advertiser ?: return
+            val adv = advertiser ?: return
+            val aktiv = advertisingAktiv
+            advertisingAktiv = false
+            adv to aktiv
         }
 
-        runCatching { bleAdvertiser.stopAdvertising(advertiseCallback) }
+        if (warAktiv) {
+            runCatching { bleAdvertiser.stopAdvertising(advertiseCallback) }
+        }
 
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -752,12 +753,15 @@ private fun DirectionChip(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.size(width = 24.dp, height = 18.dp),
+        modifier = modifier.defaultMinSize(minWidth = 24.dp, minHeight = 18.dp),
         shape = RoundedCornerShape(6.dp),
         color = if (highlighted) RouteBlue else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f),
         contentColor = if (highlighted) Color.White else MaterialTheme.colorScheme.onSurface,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+        ) {
             Text(
                 text = compassLabel(bearingDeg).asString(),
                 style = MaterialTheme.typography.labelSmall,

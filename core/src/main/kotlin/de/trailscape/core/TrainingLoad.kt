@@ -908,8 +908,8 @@ fun buildRideSeries(points: List<TrackPoint>, profile: TrainingProfile): RideSer
     val t0 = timed.first().time!!
     val times = List(n) { i -> (timed[i].time!! - t0) / 1000.0 }
 
-    // --- Hoehe: fehlende Werte linear fuellen, dann Median 15 s + Mittel 15 s.
-    val rawEle = List(n) { i -> timed[i].ele }
+    // --- Hoehe: fehlende/nicht-endliche Werte linear fuellen, dann Median 15 s + Mittel 15 s.
+    val rawEle = List(n) { i -> timed[i].ele?.takeIf { it.isFinite() } }
     val knownCount = rawEle.count { it != null }
     val hasElevation = knownCount >= 2
     val filled = MutableList(n) { 0.0 }
@@ -1631,23 +1631,38 @@ fun estimateKcal(avgPowerW: Double, movingTimeS: Double): Double {
     return avgPowerW * movingTimeS / 1000 / grossEfficiency / kJPerKcal
 }
 
-/** Bestes nachlaufendes Leistungsmittel ueber [windowS] Sekunden. */
+/** Bestes nachlaufendes Leistungsmittel ueber [windowS] Sekunden (Pausen zaehlen als 0 W). */
 fun bestRollingMeanPowerW(series: PowerSeries, windowS: Double = 1200.0): Double? {
-    if (series.isEmpty || series.movingTimeS < windowS) {
+    if (series.isEmpty || !windowS.isFinite() || windowS <= 0.0 || series.movingTimeS < windowS - 1e-6) {
         return null
     }
-    val t = series.samples.map { it.timeS }
-    val p = series.samples.map { it.powerW }
-    val w = series.samples.map { it.dtS }
-    val rolling = trailingWeightedMean(t, p, w, windowS)
+    val samples = series.samples
+    val firstStart = samples.first().timeS - samples.first().dtS
+    var left = 0
+    var sumV = 0.0
+    var sumW = 0.0
     var best: Double? = null
-    for (i in rolling.indices) {
-        // Erst werten, wenn das Fenster tatsaechlich voll ist.
-        if (t[i] - t.first() < windowS) {
+    for (i in samples.indices) {
+        val ti = samples[i].timeS
+        val wi = samples[i].dtS.coerceAtLeast(0.0)
+        val pi = samples[i].powerW.takeIf { it.isFinite() } ?: 0.0
+        sumV += pi * wi
+        sumW += wi
+        while (left < i && samples[left].timeS <= ti - windowS) {
+            val wl = samples[left].dtS.coerceAtLeast(0.0)
+            val pl = samples[left].powerW.takeIf { it.isFinite() } ?: 0.0
+            sumV -= pl * wl
+            sumW -= wl
+            left++
+        }
+        // Erst werten, wenn das Zeitfenster tatsaechlich voll ist.
+        if (ti - firstStart < windowS - 1e-6) {
             continue
         }
-        if (best == null || rolling[i] > best) {
-            best = rolling[i]
+        val denom = max(windowS, sumW)
+        val mean = (sumV / denom).coerceAtLeast(0.0)
+        if (best == null || mean > best) {
+            best = mean
         }
     }
     return best

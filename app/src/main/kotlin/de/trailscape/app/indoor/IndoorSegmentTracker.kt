@@ -20,6 +20,14 @@ data class IndoorSegment(
 }
 
 /**
+ * Ein vollstaendig durchfahrenes Wertungssegment samt gemessener Segmentzeit.
+ */
+data class CompletedIndoorSegment(
+    val segment: IndoorSegment,
+    val elapsedSec: Int,
+)
+
+/**
  * Live-Fortschritt innerhalb eines aktiven Segments fuer das HUD-Banner.
  */
 data class IndoorActiveSegment(
@@ -51,7 +59,7 @@ class IndoorSegmentTracker(
     private val isLoop: Boolean = route.isLoop
 
     private var activeSegment: IndoorSegment? = null
-    private var pendingCompletedSegment: IndoorSegment? = null
+    private var pendingCompletedSegment: CompletedIndoorSegment? = null
     private var elapsedMs: Long = 0L
     private var lastNowMs: Long? = null
     private var lastPosM: Double? = null
@@ -71,7 +79,13 @@ class IndoorSegmentTracker(
      * Liefert das zuletzt waehrend der Fahrt vollstaendig durchfahrene Segment genau einmal
      * und loescht das Ereignis danach (z. B. fuer Konfetti & Zielbogen-Ton).
      */
-    fun pollCompletedSegment(): IndoorSegment? {
+    fun pollCompletedSegment(): IndoorSegment? = pollCompletedSegmentResult()?.segment
+
+    /**
+     * Liefert das zuletzt vollstaendig durchfahrene Segment samt echter gemessener
+     * Segmentzeit in Sekunden genau einmal und loescht das Ereignis danach.
+     */
+    fun pollCompletedSegmentResult(): CompletedIndoorSegment? {
         val completed = pendingCompletedSegment
         pendingCompletedSegment = null
         return completed
@@ -98,7 +112,13 @@ class IndoorSegmentTracker(
         if (prev != null && !jumpedBack && (running || wasRunning) && prevPos != null && prevPos >= prev.startM && prevPos < prev.endM) {
             val crossedEnd = pos >= prev.endM || wrappedForward
             if (crossedEnd && (matched == null || matched.id != prev.id)) {
-                pendingCompletedSegment = prev
+                val prevNow = lastNowMs
+                val finalDeltaMs = if (running && wasRunning && prevNow != null && nowMs > prevNow) nowMs - prevNow else 0L
+                val totalElapsedSec = ((elapsedMs + finalDeltaMs) / 1000L).toInt().coerceAtLeast(1)
+                pendingCompletedSegment = CompletedIndoorSegment(
+                    segment = prev,
+                    elapsedSec = totalElapsedSec,
+                )
             }
         }
 

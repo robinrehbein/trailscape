@@ -580,16 +580,35 @@ internal fun RideDetailScreen(
                         val pCurve = remember(ride.id, trainingProfile.weightKg) {
                             de.trailscape.core.PowerCurve.forRide(ride.points, riderMassKg = trainingProfile.weightKg, rideId = ride.id)
                         }
+                        val metaStore = remember(ctx) { de.trailscape.app.data.GameMetaStore(ctx) }
+                        var lootRevision by remember { mutableStateOf(0) }
+                        val progNow = remember(ride.id, lootRevision) { metaStore.loadProgression() }
                         val rideLoot = remember(ride.id) {
-                            val prog = de.trailscape.app.data.GameMetaStore(ctx).loadProgression()
                             de.trailscape.core.GameQuestsAndShop.computeRideLoot(
                                 distanceKm = ride.stats.distanceKm,
                                 ascentM = ride.stats.ascentM,
                                 newTilesCount = 0,
-                                before = prog,
+                                before = progNow,
                             )
                         }
-                        de.trailscape.app.ui.components.PostRideLootCard(loot = rideLoot)
+                        val claimableQuests = remember(ride.id, lootRevision) {
+                            de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
+                                date = java.time.LocalDate.now(),
+                                rides = listOf(ride),
+                                claimedIds = metaStore.claimedQuestIds(),
+                            ).filter { it.completed && !it.claimed }
+                        }
+                        de.trailscape.app.ui.components.PostRideLootCard(
+                            loot = rideLoot,
+                            xpProgressBefore = progNow.levelProgress,
+                            xpProgressAfter = progNow.levelProgress,
+                            claimableQuests = claimableQuests,
+                            onClaimQuest = { q ->
+                                metaStore.claimQuest(q)
+                                de.trailscape.app.indoor.IndoorGameAudio.playXpChime()
+                                lootRevision++
+                            },
+                        )
                         RideZonesAndPowerCard(
                             powerZones = pZones,
                             hrZones = hZones,

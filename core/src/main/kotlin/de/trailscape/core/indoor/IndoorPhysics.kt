@@ -181,8 +181,9 @@ internal fun advancePhysics(
     val c = if (crr.isFinite() && crr >= 0) crr else effectiveCrr(SurfaceKind.UNKNOWN, rider.profileCrr)
     val wind = if (headwindMps.isFinite()) headwindMps else 0.0
     val cw = aeroCoefficient(r.cdaM2, eleM)
-    val n = max(1, ceil(dtS / MAX_SUBSTEP_S - 1e-9).toInt())
-    val h = dtS / n
+    val safeDtS = dtS.coerceAtMost(10.0)
+    val n = ceil(safeDtS / MAX_SUBSTEP_S - 1e-9).toInt().coerceIn(1, 2000)
+    val h = safeDtS / n
     var dist = 0.0
     val m = r.effectiveMassKg
     val drive = p * r.efficiency
@@ -216,9 +217,13 @@ internal fun steadySpeedMps(
     rider: RiderSetup,
 ): Double {
     val r = PhysicsRider.of(rider)
+    val p = if (powerW.isFinite()) max(powerW, 0.0) else 0.0
+    val grade = if (gradePct.isFinite()) gradePct else 0.0
+    val c = if (crr.isFinite() && crr >= 0) crr else effectiveCrr(SurfaceKind.UNKNOWN, rider.profileCrr)
+    val wind = if (headwindMps.isFinite()) headwindMps else 0.0
     val cw = aeroCoefficient(r.cdaM2, eleM)
     fun balance(v: Double) =
-        driveForceN(powerW, v, r.efficiency, r.maxDriveForceN) - resistanceForceN(v, gradePct, crr, cw, headwindMps, r.massKg)
+        driveForceN(p, v, r.efficiency, r.maxDriveForceN) - resistanceForceN(v, grade, c, cw, wind, r.massKg)
     if (balance(0.0) <= 0) {
         return 0.0
     }

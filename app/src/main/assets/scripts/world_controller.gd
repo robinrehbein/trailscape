@@ -46,6 +46,8 @@ var player_actor: Dictionary = {}
 var ghost_actor: Dictionary = {}
 var pacer_actor: Dictionary = {}
 var pack_actors: Array = []
+var pack_labels: Array = []
+const PACK_RIDER_NAMES: Array = ["Lukas", "Maren", "Tobi", "Nora", "Jan"]
 var pending_avatar_colors: Dictionary = {}
 var pending_avatar_payload: Dictionary = {}
 var gear_attachments_root: Node3D = null
@@ -95,6 +97,11 @@ var pacer_beacon: Node3D = null
 var draft_particles: GPUParticles3D = null
 var confetti_particles: GPUParticles3D = null
 var rideon_particles: GPUParticles3D = null
+var powerup_particles: GPUParticles3D = null
+var powerup_mat: StandardMaterial3D = null
+var active_powerup_kind: String = "NONE"
+var latest_power_w: int = 0
+var latest_ftp_w: float = 220.0
 var rain_particles: GPUParticles3D = null
 var gravel_particles: GPUParticles3D = null
 var gravel_mat: StandardMaterial3D = null
@@ -265,13 +272,35 @@ func _ready() -> void:
 			"x_mat_helmet": [0.10, 0.64, 0.40],
 			"x_mat_frame": [0.92, 0.93, 0.95],
 		},
+		{
+			"x_mat_jersey_low": [0.94, 0.28, 0.60],
+			"x_mat_jersey_mid": [0.94, 0.28, 0.60],
+			"x_mat_jersey_band": [0.12, 0.14, 0.18],
+			"x_mat_jersey_up": [0.94, 0.28, 0.60],
+			"x_mat_jersey_yoke": [0.94, 0.28, 0.60],
+			"x_mat_helmet": [0.95, 0.95, 0.97],
+			"x_mat_frame": [0.16, 0.18, 0.22],
+		},
+		{
+			"x_mat_jersey_low": [0.58, 0.26, 0.92],
+			"x_mat_jersey_mid": [0.58, 0.26, 0.92],
+			"x_mat_jersey_band": [0.96, 0.97, 0.99],
+			"x_mat_jersey_up": [0.96, 0.97, 0.99],
+			"x_mat_jersey_yoke": [0.58, 0.26, 0.92],
+			"x_mat_helmet": [0.58, 0.26, 0.92],
+			"x_mat_frame": [0.88, 0.90, 0.94],
+		},
 	]
-	for i in range(3):
+	for i in range(5):
 		var rig := Node3D.new()
 		rig.visible = false
 		pack_root.add_child(rig)
 		var actor := _setup_rider_actor(rig, "res://indoor/models/rider_lod.glb", false, pack_kits[i])
 		_attach_taillight_lens(rig)
+		var p_name: String = str(PACK_RIDER_NAMES[i % PACK_RIDER_NAMES.size()])
+		var p_lbl := _make_label3d(p_name, Color(0.95, 0.96, 1.0), 2.02)
+		rig.add_child(p_lbl)
+		pack_labels.append(p_lbl)
 		pack_actors.append(actor)
 
 	if not pending_avatar_payload.is_empty():
@@ -315,7 +344,8 @@ func _poll_commands() -> void:
 		if typeof(parsed) != TYPE_DICTIONARY:
 			continue
 		var kind: String = str(parsed.get("type", ""))
-		print("TrailscapeGodot: cmd=", kind)
+		if kind != "GARAGE_MODE" or bool(parsed.get("enabled", false)) != garage_mode:
+			print("TrailscapeGodot: cmd=", kind)
 		match kind:
 			"LOAD_WORLD":
 				_load_world(str(parsed.get("dir", "")))
@@ -399,6 +429,9 @@ func _poll_commands() -> void:
 					rideon_particles.global_position = player_rig.global_position + Vector3(0.0, 2.1, 0.0)
 					rideon_particles.restart()
 					rideon_particles.emitting = true
+			"POWERUP":
+				active_powerup_kind = str(parsed.get("kind", "NONE")).to_upper()
+				_apply_powerup_material(active_powerup_kind)
 			"TRON":
 				tron_enabled = bool(parsed.get("enabled", false))
 				if garage_mode:
@@ -435,6 +468,8 @@ func _poll_commands() -> void:
 						rain_particles.emitting = false
 					if gravel_particles != null and is_instance_valid(gravel_particles):
 						gravel_particles.emitting = false
+					if powerup_particles != null and is_instance_valid(powerup_particles):
+						powerup_particles.emitting = false
 					if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
 						segment_confetti_particles.emitting = false
 				_sync_snow_particles()
@@ -443,6 +478,23 @@ func _poll_commands() -> void:
 					vegetation_quality = new_veg_q
 					_update_vegetation_quality()
 				_sync_streetlight_quality(new_veg_q)
+
+func _apply_powerup_material(kind: String) -> void:
+	if powerup_mat == null or not is_instance_valid(powerup_mat):
+		return
+	match kind:
+		"FEATHER":
+			powerup_mat.albedo_color = Color(0.10, 0.85, 0.55, 0.72)
+			powerup_mat.emission = Color(0.10, 0.85, 0.55)
+		"DRAFT":
+			powerup_mat.albedo_color = Color(0.08, 0.68, 0.96, 0.72)
+			powerup_mat.emission = Color(0.08, 0.68, 0.96)
+		"ANVIL":
+			powerup_mat.albedo_color = Color(0.96, 0.62, 0.06, 0.75)
+			powerup_mat.emission = Color(0.96, 0.62, 0.06)
+		_:
+			powerup_mat.albedo_color = Color(0.24, 0.72, 1.0, 0.78)
+			powerup_mat.emission = Color(0.24, 0.72, 1.0)
 
 func _poll_state(delta: float) -> void:
 	if bridge == null:
@@ -455,6 +507,8 @@ func _poll_state(delta: float) -> void:
 		return
 
 	var paused: bool = bool(s.get("paused", false))
+	latest_power_w = int(s.get("powerW", 0))
+	latest_ftp_w = maxf(100.0, float(s.get("ftpW", 220.0)))
 	var r: Dictionary = s.get("rider", {})
 	var target_dist: float = float(r.get("distM", rider_dist))
 	rider_speed = float(r.get("speedMps", 0.0))
@@ -525,7 +579,30 @@ func _poll_state(delta: float) -> void:
 			_update_cockpit_display(s, grade_pct)
 	if player_label != null and is_instance_valid(player_label):
 		player_label.visible = (camera_mode != "HANDLEBAR")
-		player_label.text = "%d km/h" % int(roundf(rider_speed * 3.6))
+		if latest_power_w > 0:
+			var pct: float = float(latest_power_w) / maxf(100.0, latest_ftp_w)
+			var zone_idx: int = 1
+			var zone_col: Color = Color(0.58, 0.64, 0.72)
+			if pct >= 1.21:
+				zone_idx = 6
+				zone_col = Color(0.96, 0.25, 0.37)
+			elif pct >= 1.06:
+				zone_idx = 5
+				zone_col = Color(0.99, 0.40, 0.10)
+			elif pct >= 0.91:
+				zone_idx = 4
+				zone_col = Color(0.96, 0.62, 0.04)
+			elif pct >= 0.76:
+				zone_idx = 3
+				zone_col = Color(0.06, 0.73, 0.51)
+			elif pct >= 0.56:
+				zone_idx = 2
+				zone_col = Color(0.22, 0.74, 0.97)
+			player_label.text = "%d W · Z%d" % [latest_power_w, zone_idx]
+			player_label.modulate = zone_col
+		else:
+			player_label.text = "%d km/h" % int(roundf(rider_speed * 3.6))
+			player_label.modulate = Color(1.0, 1.0, 1.0)
 
 	# Ghost
 	if s.has("ghost") and s["ghost"] != null:
@@ -539,7 +616,7 @@ func _poll_state(delta: float) -> void:
 	else:
 		ghost_rig.visible = false
 
-	# RoboPacer + glowing Holo-Beacon + 3-rider peloton
+	# RoboPacer + glowing Holo-Beacon
 	if s.has("pacer") and s["pacer"] != null:
 		var pc: Dictionary = s["pacer"]
 		var pp := _pose_at(float(pc.get("distM", 0.0)))
@@ -551,31 +628,39 @@ func _poll_state(delta: float) -> void:
 		if pacer_beacon != null and is_instance_valid(pacer_beacon):
 			pacer_beacon.position.y = sin(anim_time * 2.8) * 0.14
 			pacer_beacon.rotation.y = anim_time * 1.4
-		var pack_arr: Array = s.get("pack", [])
-		var staggers := [-0.80, 0.72, -0.52]
-		for i in range(pack_actors.size()):
-			var pa: Dictionary = pack_actors[i]
-			var pr_raw: Variant = pa.get("root", null)
-			if pr_raw == null or not is_instance_valid(pr_raw) or not (pr_raw is Node3D):
-				continue
-			var pr: Node3D = pr_raw as Node3D
-			if i < pack_arr.size():
-				var item: Dictionary = pack_arr[i]
-				var b_pose := _pose_at(float(item.get("distM", 0.0)))
-				var b_right := Vector3(cos(deg_to_rad(b_pose["heading"])), 0.0, sin(deg_to_rad(b_pose["heading"])))
-				_place_rig(pr, (b_pose["pos"] + b_right * (0.85 + staggers[i])) - floating_origin, b_pose["heading"], b_pose["grade"], 0.0)
-				if not paused:
-					var b_spd := float(item.get("speedMps", 8.5))
-					_animate_actor(pa, delta, b_spd, clampf(b_spd * 9.0, 65.0, 92.0))
-				pr.visible = true
-			else:
-				pr.visible = false
 	else:
 		pacer_rig.visible = false
-		for pa in pack_actors:
-			var pr_raw: Variant = pa.get("root", null)
-			if pr_raw != null and is_instance_valid(pr_raw) and pr_raw is Node3D:
-				(pr_raw as Node3D).visible = false
+
+	# Peloton / Ambient Riders (independently visible in Free Ride AND RoboPacer mode)
+	var pack_arr: Array = s.get("pack", [])
+	var staggers := [-0.80, 0.72, -0.52, 0.90, -0.15]
+	for i in range(pack_actors.size()):
+		var pa: Dictionary = pack_actors[i]
+		var pr_raw: Variant = pa.get("root", null)
+		if pr_raw == null or not is_instance_valid(pr_raw) or not (pr_raw is Node3D):
+			continue
+		var pr: Node3D = pr_raw as Node3D
+		if i < pack_arr.size():
+			var item: Dictionary = pack_arr[i]
+			var b_pose := _pose_at(float(item.get("distM", 0.0)))
+			var b_right := Vector3(cos(deg_to_rad(b_pose["heading"])), 0.0, sin(deg_to_rad(b_pose["heading"])))
+			var default_lat: float = float(staggers[i % staggers.size()])
+			var lat_off: float = float(item.get("lat", default_lat))
+			var clamped_lat: float = clampf(0.85 + lat_off, -1.25, 1.45)
+			_place_rig(pr, (b_pose["pos"] + b_right * clamped_lat) - floating_origin, b_pose["heading"], b_pose["grade"], 0.0)
+			if not paused:
+				var b_spd := float(item.get("speedMps", 8.5))
+				var b_cad := float(item.get("cadenceRpm", clampf(b_spd * 9.0, 65.0, 92.0)))
+				_animate_actor(pa, delta, b_spd, b_cad)
+			if i < pack_labels.size():
+				var pl: Label3D = pack_labels[i] as Label3D
+				if pl != null and is_instance_valid(pl):
+					var p_name: String = str(item.get("name", PACK_RIDER_NAMES[i % PACK_RIDER_NAMES.size()]))
+					pl.text = "%s · %d km/h" % [p_name, int(roundf(float(item.get("speedMps", 8.5)) * 3.6))]
+					pl.visible = (camera_mode != "DRONE")
+			pr.visible = true
+		else:
+			pr.visible = false
 
 	# Draft slipstream, rain & surface/wet rear-wheel spray GPU particles
 	if draft_particles != null and is_instance_valid(draft_particles):
@@ -583,6 +668,11 @@ func _poll_state(delta: float) -> void:
 		draft_particles.emitting = graphics_particles_enabled and drafting and not paused
 		draft_particles.global_position = p_pos + Vector3(0.0, 1.05, 0.0)
 		draft_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
+	if powerup_particles != null and is_instance_valid(powerup_particles):
+		var pu_on: bool = graphics_particles_enabled and not paused and active_powerup_kind != "NONE" and active_powerup_kind != ""
+		powerup_particles.emitting = pu_on
+		powerup_particles.global_position = p_pos + Vector3(0.0, 0.95, 0.0)
+		powerup_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
 	if rain_particles != null and is_instance_valid(rain_particles):
 		rain_particles.emitting = graphics_particles_enabled and rain_enabled and not paused
 		rain_particles.global_position = p_pos + Vector3(0.0, 6.5, 0.0)
@@ -660,6 +750,10 @@ func _ensure_world_transition_clean() -> void:
 			bird_root.visible = graphics_particles_enabled
 		if streetlight_root != null and is_instance_valid(streetlight_root):
 			streetlight_root.visible = true
+		active_powerup_kind = "NONE"
+		if powerup_particles != null and is_instance_valid(powerup_particles):
+			powerup_particles.emitting = false
+			powerup_particles.visible = true
 		if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
 			segment_confetti_particles.emitting = false
 			segment_confetti_particles.visible = true
@@ -824,6 +918,9 @@ func _unload_world() -> void:
 		arch_root.position = Vector3.ZERO
 	if km_marker_root != null and is_instance_valid(km_marker_root):
 		km_marker_root.position = Vector3.ZERO
+	active_powerup_kind = "NONE"
+	if powerup_particles != null and is_instance_valid(powerup_particles):
+		powerup_particles.emitting = false
 	if segment_confetti_particles != null and is_instance_valid(segment_confetti_particles):
 		segment_confetti_particles.emitting = false
 	if snow_particles != null and is_instance_valid(snow_particles):
@@ -2517,7 +2614,8 @@ func _update_camera(delta: float, rider_pos: Vector3, heading_deg: float, grade_
 	camera.look_at(cam_target, Vector3.UP)
 	var base_fov := 60.0 if camera_mode == "HANDLEBAR" else 55.0
 	var speed_boost := clampf((rider_speed * 3.6 - 28.0) / 36.0, 0.0, 1.0) * 10.0
-	camera.fov = lerpf(camera.fov, base_fov + speed_boost, clampf(delta * 4.0, 0.0, 1.0))
+	var sprint_boost := 4.0 if (active_powerup_kind == "AERO" or float(latest_power_w) > latest_ftp_w * 1.35) else 0.0
+	camera.fov = lerpf(camera.fov, base_fov + speed_boost + sprint_boost, clampf(delta * 4.0, 0.0, 1.0))
 
 func _night_weight_for_hour(hour: float) -> float:
 	var h := fposmod(hour, 24.0)
@@ -4641,6 +4739,33 @@ func _setup_particles() -> void:
 	rideon_particles.draw_pass_1 = rmesh
 	add_child(rideon_particles)
 
+	powerup_particles = GPUParticles3D.new()
+	powerup_particles.amount = 32
+	powerup_particles.lifetime = 0.50
+	powerup_particles.emitting = false
+	powerup_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pum := ParticleProcessMaterial.new()
+	pum.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pum.emission_box_extents = Vector3(0.55, 0.50, 0.45)
+	pum.direction = Vector3(0.0, 0.15, -1.0)
+	pum.spread = 14.0
+	pum.initial_velocity_min = 4.5
+	pum.initial_velocity_max = 8.5
+	pum.gravity = Vector3.ZERO
+	powerup_particles.process_material = pum
+	var pmesh := BoxMesh.new()
+	pmesh.size = Vector3(0.04, 0.04, 0.48)
+	powerup_mat = StandardMaterial3D.new()
+	powerup_mat.albedo_color = Color(0.24, 0.72, 1.0, 0.78)
+	powerup_mat.emission_enabled = true
+	powerup_mat.emission = Color(0.24, 0.72, 1.0)
+	powerup_mat.emission_energy_multiplier = 2.0
+	powerup_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	powerup_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmesh.material = powerup_mat
+	powerup_particles.draw_pass_1 = pmesh
+	add_child(powerup_particles)
+
 	rain_particles = GPUParticles3D.new()
 	rain_particles.amount = 220
 	rain_particles.lifetime = 0.65
@@ -4950,7 +5075,8 @@ func _enter_garage_mode() -> void:
 		streetlight_root.visible = false
 	_hide_streetlight_pool()
 
-	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
+	active_powerup_kind = "NONE"
+	for p in [draft_particles, confetti_particles, rideon_particles, powerup_particles, rain_particles, gravel_particles]:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = false
@@ -5076,7 +5202,8 @@ func _exit_garage_mode() -> void:
 	if streetlight_root != null and is_instance_valid(streetlight_root):
 		streetlight_root.visible = true
 
-	for p in [draft_particles, confetti_particles, rideon_particles, rain_particles, gravel_particles]:
+	active_powerup_kind = "NONE"
+	for p in [draft_particles, confetti_particles, rideon_particles, powerup_particles, rain_particles, gravel_particles]:
 		if p != null and is_instance_valid(p):
 			(p as GPUParticles3D).emitting = false
 			(p as GPUParticles3D).visible = true

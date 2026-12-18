@@ -33,6 +33,7 @@ class TombstoneStore(private val ridesDir: File) {
     }
 
     /** Liest alle Tombstones; fehlende oder kaputte Datei ergibt eine leere Liste. */
+    @Synchronized
     fun list(): List<RideTombstone> {
         val file = tombstoneFile()
         if (!file.exists()) return emptyList()
@@ -48,6 +49,7 @@ class TombstoneStore(private val ridesDir: File) {
      * vorhandener Tombstone derselben Tour wird ersetzt — massgeblich ist die
      * letzte Loeschung.
      */
+    @Synchronized
     fun add(id: String, deletedAt: Long = System.currentTimeMillis()) {
         replaceAll(list().filterNot { it.id == id } + RideTombstone(id = id, deletedAt = deletedAt))
     }
@@ -57,6 +59,7 @@ class TombstoneStore(private val ridesDir: File) {
      * Abgleich den bereinigten Satz zurueckschreibt (verfallene Tombstones
      * raus, remote Loeschungen rein).
      */
+    @Synchronized
     fun replaceAll(tombstones: List<RideTombstone>) {
         val file = tombstoneFile()
         val tmpFile = File(ridesDir, "${file.name}.tmp")

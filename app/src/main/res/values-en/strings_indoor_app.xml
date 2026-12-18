@@ -736,4 +736,29 @@
     <string name="indoor_app_workouts_export_zwo">Zwift workout (.zwo)</string>
     <string name="indoor_app_workouts_share_chooser">Share workout</string>
     <string name="indoor_app_workouts_start_outdoor">Outdoors</string>
+    <!-- Zwift Fun Factor: Peloton, Segment Battles, Mini-Challenges, Badges & 3-Tab Hub -->
+    <string name="indoor_app_overtake_toast">Passed %1$s! +%2$d XP · +%3$d 💧</string>
+    <string name="indoor_app_ride_on_return_toast">%1$s → Ride On! 👍 +%2$d 💧</string>
+    <string name="indoor_app_chase_target_pill">Chase: %1$s · %2$d m</string>
+    <string name="indoor_app_segment_final_kick">FINAL KICK!</string>
+    <string name="indoor_app_segment_kom_crown">KOM Crown!</string>
+    <string name="indoor_app_segment_sprint_crown">Sprint Crown!</string>
+    <string name="indoor_app_segment_new_pr">New PR!</string>
+    <string name="indoor_app_segment_result_line">%1$s · Rank #%2$d · %3$s (+%4$d XP · +%5$d 💧)</string>
+    <string name="indoor_app_mini_challenge_done">Challenge complete! +%1$d XP · +%2$d 💧 (Combo ×%3$d)</string>
+    <string name="indoor_app_route_badge_pill">Badge %1$d%%</string>
+    <string name="indoor_app_route_badge_unlocked_banner">Route Badge: %1$s! (+250 XP · +400 💧)</string>
+    <string name="indoor_app_route_new_xp_badge">New · +250 XP</string>
+    <string name="indoor_app_route_done_badge">Badge ✓ · %1$s</string>
+    <string name="indoor_app_game_tab_badges">Badges</string>
+    <string name="indoor_app_game_badges_summary">%1$d of %2$d badges · %3$d route badges</string>
+    <string name="indoor_app_game_badge_unlocked">Unlocked ✓</string>
+    <string name="indoor_app_garage_shop_chip">%1$d 💧 · Shop</string>
+    <string name="indoor_app_loot_route_badge">Route badge unlocked: %1$s!</string>
+    <string name="indoor_app_loot_crowns">Crowns: %1$s</string>
+    <string name="indoor_app_loot_quests_ready">Claim completed daily quests</string>
+    <string name="indoor_app_today_gamification_meta">LVL %1$d · %2$d 💧 · %3$d badges</string>
+    <string name="indoor_app_today_quest_ready_pill">%1$d quest ready!</string>
+    <string name="indoor_app_today_rest_calm">Recovery counts too</string>
+    <string name="indoor_app_today_gamification_open_cd">Open quests, badges and Drops shop</string>
 </resources>

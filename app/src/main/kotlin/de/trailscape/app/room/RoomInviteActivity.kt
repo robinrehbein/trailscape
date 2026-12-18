@@ -23,6 +23,10 @@ import de.trailscape.core.room.RoomInvite
 class RoomInviteActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+            finish()
+            return
+        }
         val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
         val valid = link?.takeIf { it.length <= MAX_LINK_CHARS && RoomInvite.parse(it) != null }
         val open = Intent(this, MainActivity::class.java)

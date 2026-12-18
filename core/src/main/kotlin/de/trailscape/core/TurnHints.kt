@@ -272,8 +272,9 @@ const val ANSAGE_ANNAHME_KMH = 15.0
  * [de.trailscape.core.i18n.SpeechTexts.turn].
  */
 fun ansageAbstandM(abstandM: Double): Int? {
-    if (abstandM < ANSAGE_GLEICH_M) return null
-    return ((abstandM / 50.0).roundToInt() * 50).coerceAtLeast(50)
+    if (!abstandM.isFinite() || abstandM < ANSAGE_GLEICH_M) return null
+    val steps = (abstandM / 50.0).coerceAtMost(Int.MAX_VALUE / 50.0).roundToInt()
+    return (steps * 50).coerceAtLeast(50)
 }
 
 /** Ansageform eines Richtungswortes fuer die Sprachausgabe („links" / „left"). */
@@ -327,13 +328,14 @@ class TurnAnnouncer(private val hints: List<TurnHint>) {
      * @return die faellige Ansage, oder `null` wenn nichts anzusagen ist.
      */
     fun melde(doneM: Double, speedKmh: Double?): TurnAnsage? {
+        if (!doneM.isFinite()) return null
         // Ueberfahrene Hinweise verfallen (siehe Klassen-KDoc).
         while (naechster < hints.size && hints[naechster].distanzM <= doneM) naechster++
         if (naechster >= hints.size) return null
 
         val hint = hints[naechster]
         val restM = hint.distanzM - doneM
-        val kmh = speedKmh?.takeIf { it > 0.0 } ?: ANSAGE_ANNAHME_KMH
+        val kmh = speedKmh?.takeIf { it.isFinite() && it > 0.0 } ?: ANSAGE_ANNAHME_KMH
         val vorlaufM = (kmh / 3.6 * ANSAGE_VORLAUF_S)
             .coerceIn(ANSAGE_VORLAUF_MIN_M, ANSAGE_VORLAUF_MAX_M)
         if (restM > vorlaufM) return null

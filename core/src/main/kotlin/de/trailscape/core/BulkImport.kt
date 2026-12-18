@@ -192,7 +192,10 @@ fun importArchive(
             if (entry != null) {
                 val path = entry.path
                 try {
-                    val bytes = zip.readAllBytesCompat()
+                    val bytes = zip.readAllBytesCompat(
+                        maxBytes = MAX_GUNZIPPED_BYTES,
+                        tooLargeMessage = texts.files.fileTooLarge(),
+                    )
                     val ride = rideFromArchiveEntry(entry, bytes, id = (idBase + idIndex).toString(), texts = texts)
                     idIndex++
                     if (findDuplicateRide(seen, ride) != null) {
@@ -299,12 +302,16 @@ private class NonClosingInputStream(private val delegate: InputStream) : InputSt
  * `InputStream.readBytes()` fuer den aktuellen ZIP-Eintrag. Bewusst nicht
  * `readAllBytes()` (Java 9) — die App laeuft auf aelteren Android-Runtimes.
  */
-private fun InputStream.readAllBytesCompat(): ByteArray {
+private fun InputStream.readAllBytesCompat(maxBytes: Int, tooLargeMessage: String): ByteArray {
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(16 * 1024)
+    var total = 0
     while (true) {
         val read = read(buffer)
-        if (read <= 0) break
+        if (read < 0) break
+        if (read == 0) continue
+        total += read
+        if (total > maxBytes) throw FormatException(tooLargeMessage)
         out.write(buffer, 0, read)
     }
     return out.toByteArray()

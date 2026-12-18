@@ -45,10 +45,20 @@ data class BikeComponent(
     val serviceIntervalKm: Double = kind.defaultIntervalKm,
     val installedAtEpochMs: Long = 0L,
 ) {
-    fun usedKm(bikeTotalKm: Double): Double = (bikeTotalKm - installedAtBikeKm).coerceAtLeast(0.0)
+    fun usedKm(bikeTotalKm: Double): Double {
+        if (!bikeTotalKm.isFinite() || !installedAtBikeKm.isFinite()) return 0.0
+        return (bikeTotalKm - installedAtBikeKm).coerceAtLeast(0.0)
+    }
     fun wearFraction(bikeTotalKm: Double): Double =
-        if (serviceIntervalKm > 0.0) (usedKm(bikeTotalKm) / serviceIntervalKm).coerceAtLeast(0.0) else 0.0
-    fun wearPercent(bikeTotalKm: Double): Int = (wearFraction(bikeTotalKm) * 100.0).roundToInt()
+        if (serviceIntervalKm.isFinite() && serviceIntervalKm > 0.0) {
+            (usedKm(bikeTotalKm) / serviceIntervalKm).coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+    fun wearPercent(bikeTotalKm: Double): Int {
+        val frac = wearFraction(bikeTotalKm)
+        return if (frac.isFinite()) (frac * 100.0).coerceAtMost(99_999.0).roundToInt() else 0
+    }
     fun needsService(bikeTotalKm: Double): Boolean = wearFraction(bikeTotalKm) >= 0.85
 }
 
@@ -83,7 +93,7 @@ object GearTracking {
         rides: List<RideInfo>,
         rideBikeMap: Map<String, String> = emptyMap(),
     ): Double {
-        var sum = bike.initialKm
+        var sum = if (bike.initialKm.isFinite()) bike.initialKm.coerceAtLeast(0.0) else 0.0
         for (ride in rides) {
             if (ride.planned) continue
             val assigned = rideBikeMap[ride.id]
@@ -92,9 +102,9 @@ object GearTracking {
                 ride.indoor -> bike.isDefaultIndoor
                 else -> bike.isDefaultOutdoor
             }
-            if (matches) sum += ride.stats.distanceKm
+            if (matches && ride.stats.distanceKm.isFinite()) sum += ride.stats.distanceKm.coerceAtLeast(0.0)
         }
-        return (sum * 10.0).roundToInt() / 10.0
+        return if (sum.isFinite()) (sum * 10.0).roundToInt() / 10.0 else 0.0
     }
 
     fun encodeBikes(bikes: List<BikeGear>): String = buildJsonArray {

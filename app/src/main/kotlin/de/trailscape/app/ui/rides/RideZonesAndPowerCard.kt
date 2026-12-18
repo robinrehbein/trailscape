@@ -91,7 +91,7 @@ internal fun RideZonesAndPowerCard(
                                     Text(
                                         text = PowerCurve.durationLabel(pt.durationS) + if (isPr) " ★" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isPr) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isPr) de.trailscape.app.ui.theme.LocalSignalColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
                                         text = "${pt.watts} W",
@@ -131,6 +131,7 @@ private fun ZoneBarsList(zones: List<ZoneBucket>, german: Boolean) {
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.width(104.dp),
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 Box(
                     modifier = Modifier

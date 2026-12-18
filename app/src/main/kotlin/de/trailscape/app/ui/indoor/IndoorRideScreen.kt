@@ -3,9 +3,12 @@ package de.trailscape.app.ui.indoor
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,6 +84,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -317,41 +321,149 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
         val compactLandscape = isLandscape && maxHeight < 300.dp
+        val narrowPortrait = !isLandscape && maxWidth < 600.dp
         val showActionCluster = !chromeHidden && ui.start == null && ui.progression != null
+        val minimapNode: @Composable (Dp) -> Unit = { mapSize ->
+            if (ui.minimapPoints.size >= 2) {
+                val len = (ui.profile?.lengthM ?: 1.0).coerceAtLeast(1.0)
+                val isLoop = ui.profile?.isLoop == true
+                fun fracOf(d: Double): Float {
+                    val f = if (isLoop) (((d % len) + len) % len) / len else (d / len).coerceIn(0.0, 1.0)
+                    return f.toFloat().coerceIn(0f, 1f)
+                }
+                val rFrac = fracOf(session.routeDistM)
+                val gFrac = session.ghost?.let { fracOf(it.distM) }
+                val pFrac = ui.pacerDistM?.let { fracOf(it) }
+                IndoorRouteMinimap(
+                    pointsXY = ui.minimapPoints,
+                    riderFraction = rFrac,
+                    ghostFraction = gFrac,
+                    pacerFraction = pFrac,
+                    pacerColor = ui.pacerColorHex?.let { Color(it) } ?: Color(0xFFF59E0B),
+                    mapSize = mapSize,
+                )
+            }
+        }
 
-        // Oben mittig: Zwift Level/XP/Drops-Leiste + Windschatten-Badge + XP/Ride-On/Level-Up-Banner
+        // Oben mittig: Zwift Level/XP/Drops-Leiste + Windschatten-Badge + animierte Event-Banner
         Column(
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = if (compactLandscape) 4.dp else 6.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = if (compactLandscape) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             ui.progression?.let { prog ->
-                ZwiftXpDropsBar(progression = prog)
-                prog.levelUpTo?.let { lvl ->
-                    Surface(color = Color(0xFFFC6719), shape = RoundedCornerShape(999.dp)) {
+                ZwiftXpDropsBar(
+                    progression = prog,
+                    routeBadgeProgress = ui.routeBadgeProgress,
+                    hasKomCrown = ui.hasKomCrown,
+                    hasSprintCrown = ui.hasSprintCrown,
+                )
+                AnimatedVisibility(
+                    visible = prog.levelUpTo != null,
+                    enter = fadeIn() + slideInVertically { -it / 2 },
+                    exit = fadeOut(),
+                ) {
+                    prog.levelUpTo?.let { lvl ->
+                        Surface(color = Color(0xFFFC6719), shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                text = stringResource(R.string.indoor_app_level_up_banner, lvl),
+                                style = hudStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                AnimatedContent(
+                    targetState = prog.recentToast,
+                    transitionSpec = { (fadeIn() + slideInVertically { it / 2 }) togetherWith fadeOut() },
+                    label = "xp-toast",
+                ) { toast ->
+                    if (toast != null) {
+                        Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                text = toast,
+                                style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), Color(0xFFFC6719)),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = ui.routeBadgeUnlockedBanner != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut(),
+            ) {
+                ui.routeBadgeUnlockedBanner?.let { badgeRoute ->
+                    Surface(color = Color(0xFFD97706), shape = RoundedCornerShape(999.dp)) {
                         Text(
-                            text = stringResource(R.string.indoor_app_level_up_banner, lvl),
-                            style = hudStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), Color.White),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                            text = stringResource(R.string.indoor_app_route_badge_unlocked_banner, badgeRoute),
+                            style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                     }
                 }
-                prog.recentToast?.let { toast ->
-                    Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(999.dp)) {
+            }
+            AnimatedVisibility(
+                visible = ui.segmentResultBanner != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut(),
+            ) {
+                ui.segmentResultBanner?.let { segRes ->
+                    val crownLabel = when {
+                        segRes.isCrown && segRes.isClimb -> stringResource(R.string.indoor_app_segment_kom_crown)
+                        segRes.isCrown && !segRes.isClimb -> stringResource(R.string.indoor_app_segment_sprint_crown)
+                        segRes.isNewPr -> stringResource(R.string.indoor_app_segment_new_pr)
+                        else -> formatIndoorClock(segRes.elapsedSec)
+                    }
+                    Surface(
+                        color = if (segRes.isCrown) Color(0xFFDC2626) else Color(0xFF0F172A),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFDE047)),
+                    ) {
                         Text(
-                            text = toast,
-                            style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), Color(0xFFFC6719)),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                            text = stringResource(
+                                R.string.indoor_app_segment_result_line,
+                                segRes.name,
+                                segRes.rank,
+                                crownLabel,
+                                segRes.bonusXp,
+                                segRes.bonusDrops,
+                            ),
+                            style = hudStyle(MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), Color.White),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
                     }
                 }
             }
             if (ui.start == null) {
                 ui.activeSegment?.let { seg ->
-                    SegmentProgressPill(segment = seg)
+                    SegmentProgressPill(
+                        segment = seg,
+                        targetSec = ui.segmentTargetSec,
+                        deltaSec = ui.segmentDeltaSec,
+                        isFinalKick = ui.segmentFinalKick,
+                    )
+                }
+                if (ui.activeSegment == null && !chromeHidden) {
+                    ui.miniChallenge?.let { mc ->
+                        MiniChallengeHudPill(challenge = mc)
+                    }
+                }
+                if (!chromeHidden && ui.activeSegment == null && ui.miniChallenge == null) {
+                    ui.chaseTarget?.let { target ->
+                        ChaseTargetPill(target = target)
+                    }
                 }
             }
-            if (ui.rideOnActive) {
+            AnimatedVisibility(visible = ui.rideOnActive, enter = fadeIn(), exit = fadeOut()) {
                 Surface(color = Color(0xFF0EA5E9), shape = RoundedCornerShape(999.dp)) {
                     Text(
                         text = stringResource(R.string.indoor_app_ride_on_toast),
@@ -365,27 +477,33 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                     DraftingHudBadge(savingsW = savingsW)
                 }
             }
+            if (narrowPortrait && !chromeHidden && (ui.minimapPoints.size >= 2 || ui.nearbyRiders.isNotEmpty())) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, end = endButtonInset),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    if (ui.minimapPoints.size >= 2) {
+                        minimapNode(68.dp)
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    if (ui.nearbyRiders.isNotEmpty()) {
+                        NearbyRidersHudPanel(
+                            riders = ui.nearbyRiders,
+                            maxRows = 3,
+                            compact = true,
+                        )
+                    }
+                }
+            }
         }
 
         // Oben rechts: 2D-Minimap & Fahrerliste (Pacer, Peloton, Geist) — im kompakten
         // Querformat nebeneinander, damit unten rechts immer genug Platz bleibt.
-        if (!chromeHidden && (ui.minimapPoints.size >= 2 || ui.nearbyRiders.isNotEmpty())) {
-            val minimapNode: @Composable (Dp) -> Unit = { mapSize ->
-                if (ui.minimapPoints.size >= 2) {
-                    val len = (ui.profile?.lengthM ?: 1.0).coerceAtLeast(1.0)
-                    val rFrac = ((session.routeDistM % len) / len).toFloat().coerceIn(0f, 1f)
-                    val gFrac = session.ghost?.let { ((it.distM % len) / len).toFloat().coerceIn(0f, 1f) }
-                    val pFrac = ui.pacerDistM?.let { ((it % len) / len).toFloat().coerceIn(0f, 1f) }
-                    IndoorRouteMinimap(
-                        pointsXY = ui.minimapPoints,
-                        riderFraction = rFrac,
-                        ghostFraction = gFrac,
-                        pacerFraction = pFrac,
-                        pacerColor = ui.pacerColorHex?.let { Color(it) } ?: Color(0xFFF59E0B),
-                        mapSize = mapSize,
-                    )
-                }
-            }
+        if (!narrowPortrait && !chromeHidden && (ui.minimapPoints.size >= 2 || ui.nearbyRiders.isNotEmpty())) {
             if (compactLandscape && maxWidth >= 660.dp) {
                 val compactRows = if (maxHeight < 185.dp) 3 else 4
                 Row(
@@ -445,7 +563,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(modifier = Modifier.weight(1f)) {
-                    if (showErgBar && ergWkt != null && ergSt != null) {
+                    if (showErgBar) {
                         ErgWorkoutHudBar(
                             workout = ergWkt,
                             erg = ergSt,
@@ -466,6 +584,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                         onActivatePowerUp = actions.onActivatePowerUp,
                         onRideOn = actions.onRideOn,
                         rideOnActive = ui.rideOnActive,
+                        powerUpAwardCount = ui.powerUpAwardCount,
                     )
                 }
             }
@@ -475,6 +594,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ZwiftHudOverlays(
                 onActivatePowerUp = actions.onActivatePowerUp,
                 onRideOn = actions.onRideOn,
                 rideOnActive = ui.rideOnActive,
+                powerUpAwardCount = ui.powerUpAwardCount,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = endButtonInset, bottom = bottomPad),
@@ -635,9 +755,19 @@ private fun PortraitHud(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (isCompact) {
-                CompactCockpitMetrics(session = session, powerColor = powerColor(session))
+                CompactCockpitMetrics(
+                    session = session,
+                    powerColor = powerColor(session),
+                    ftpW = ui.ftpW,
+                    riderWeightKg = ui.riderWeightKg,
+                )
             } else {
-                WideCockpitMetricsBar(session = session, powerColor = powerColor(session))
+                WideCockpitMetricsBar(
+                    session = session,
+                    powerColor = powerColor(session),
+                    ftpW = ui.ftpW,
+                    riderWeightKg = ui.riderWeightKg,
+                )
             }
             TopExtras(ui = ui, session = session, chromeHidden = chromeHidden, actions = actions)
         }
@@ -814,6 +944,8 @@ private fun LandscapeHud(
                 session = session,
                 powerColor = powerColor(session),
                 compactHeight = !isTabletLandscape,
+                ftpW = ui.ftpW,
+                riderWeightKg = ui.riderWeightKg,
                 modifier = Modifier.weight(1f),
             )
             ChromeVisibility(

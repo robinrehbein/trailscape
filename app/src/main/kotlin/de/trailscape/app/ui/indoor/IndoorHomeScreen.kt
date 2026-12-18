@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -180,6 +181,9 @@ fun IndoorHomeScreen(
     onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
     familiarGroups: List<FamiliarRouteGroup> = emptyList(),
     pinnedRideIds: Set<String> = emptySet(),
+    rides: List<de.trailscape.core.RideInfo> = emptyList(),
+    onProgressionChanged: ((de.trailscape.core.indoor.RiderProgression) -> Unit)? = null,
+    onAvatarChanged: ((de.trailscape.core.garage.RiderAvatar) -> Unit)? = null,
 ) {
     val lang = LocalAppFormats.current.language.tag
     val readiness = indoorRouteReadiness(
@@ -288,6 +292,10 @@ fun IndoorHomeScreen(
                                         selectedWorkoutTitle = selectedWorkoutTitle,
                                         onSelectPacer = onSelectPacer,
                                         onOpenWorkouts = onOpenWorkoutLibrary,
+                                        rides = rides,
+                                        familiarGroups = familiarGroups,
+                                        onProgressionChanged = onProgressionChanged,
+                                        onAvatarChanged = onAvatarChanged,
                                     )
                                 }
                                 day?.let {
@@ -314,6 +322,7 @@ fun IndoorHomeScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                             }
                             if (!(dayLeads && trainerIssue == null)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -373,6 +382,7 @@ fun IndoorHomeScreen(
                                     onSelect = { onSelect(option) },
                                     familiarCount = fam?.totalCount ?: 0,
                                     isPinned = pinned,
+                                    completedRoutes = riderProgression?.completedRoutes.orEmpty(),
                                 )
                             }
                             if (route.loadingOptions) {
@@ -401,6 +411,7 @@ fun IndoorHomeScreen(
                                 onSelect = onSelect,
                                 onOpenDetail = { detailId = it },
                                 initialFilterOpen = initialCatalogFilterOpen,
+                                completedRoutes = riderProgression?.completedRoutes.orEmpty(),
                             )
                         }
                     },
@@ -466,6 +477,20 @@ fun IndoorHomeScreen(
         SectionEyebrow(stringResource(R.string.indoor_app_home_trainer_eyebrow), first = true)
         TrainerCard(pair = pair, issue = trainerIssue, onOpenPair = onOpenPair)
 
+        if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
+            ZwiftHomeHubCard(
+                progression = riderProgression,
+                selectedPacer = selectedPacer,
+                selectedWorkoutTitle = selectedWorkoutTitle,
+                onSelectPacer = onSelectPacer,
+                onOpenWorkouts = onOpenWorkoutLibrary,
+                rides = rides,
+                familiarGroups = familiarGroups,
+                onProgressionChanged = onProgressionChanged,
+                onAvatarChanged = onAvatarChanged,
+            )
+        }
+
         // Training des Tages: eine passende Strecke ohne weitere Auswahl.
         day?.let {
             SectionEyebrow(stringResource(R.string.indoor_app_day_eyebrow))
@@ -505,15 +530,7 @@ fun IndoorHomeScreen(
                 onSelect = { onSelect(option) },
                 familiarCount = fam?.totalCount ?: 0,
                 isPinned = pinned,
-            )
-        }
-        if (riderProgression != null && onSelectPacer != null && onOpenWorkoutLibrary != null) {
-            ZwiftHomeHubCard(
-                progression = riderProgression,
-                selectedPacer = selectedPacer,
-                selectedWorkoutTitle = selectedWorkoutTitle,
-                onSelectPacer = onSelectPacer,
-                onOpenWorkouts = onOpenWorkoutLibrary,
+                completedRoutes = riderProgression?.completedRoutes.orEmpty(),
             )
         }
         if (route.loadingOptions) {
@@ -953,8 +970,20 @@ private fun OwnRouteCard(
     onSelect: () -> Unit,
     familiarCount: Int = 0,
     isPinned: Boolean = false,
+    completedRoutes: Set<String> = emptySet(),
 ) {
     val formats = LocalAppFormats.current
+    val german = formats.language.tag.startsWith("de", ignoreCase = true)
+    val mastery = de.trailscape.core.RouteMastery.masteryForKey(
+        routeKey = option.key,
+        completedRoutes = completedRoutes,
+    )
+    val routeBadgeTag = when {
+        mastery.hasBadge -> stringResource(R.string.indoor_app_route_done_badge, mastery.tier.label(german))
+        completedRoutes.isNotEmpty() || option == IndoorRouteOption.TestWorld || option is IndoorRouteOption.Saved ->
+            stringResource(R.string.indoor_app_route_new_xp_badge)
+        else -> null
+    }
     val selectModifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
     when (option) {
         IndoorRouteOption.TestWorld -> {
@@ -962,9 +991,10 @@ private fun OwnRouteCard(
             val estS = remember(rider) {
                 estimateCatalogRideSeconds(3000.0, 45.0, null, emptyMap(), rider) ?: 420
             }
+            val baseSub = stringResource(R.string.indoor_app_route_testworld_body)
             RouteCard(
                 title = title,
-                subtitle = stringResource(R.string.indoor_app_route_testworld_body),
+                subtitle = if (routeBadgeTag != null) "$routeBadgeTag · $baseSub" else baseSub,
                 distanceText = stringResource(R.string.indoor_app_value_km, formats.km(3.0)),
                 ascentText = stringResource(R.string.indoor_app_value_elevation, formats.indoorAscent(45.0)),
                 durationText = catalogDuration(estS),
@@ -993,7 +1023,8 @@ private fun OwnRouteCard(
                 isPinned -> stringResource(R.string.indoor_app_route_pinned_badge)
                 else -> null
             }
-            val subtitle = if (familiarTag != null) "$familiarTag · $baseSubtitle" else baseSubtitle
+            val subtitleParts = listOfNotNull(familiarTag, routeBadgeTag, baseSubtitle)
+            val subtitle = subtitleParts.joinToString(" · ")
             RouteCard(
                 title = option.name,
                 subtitle = subtitle,

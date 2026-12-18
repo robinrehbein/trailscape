@@ -104,7 +104,7 @@ fun groupFamiliarRoutes(
         val outdoorMembers = riddenMembers.filter { !it.indoor }
         val indoorMembers = riddenMembers.filter { it.indoor }
 
-        val latest = members.first()
+        val latest = riddenMembers.firstOrNull() ?: members.first()
         val representative = outdoorMembers.maxByOrNull { it.pointCount }
             ?: members.maxByOrNull { it.pointCount }
             ?: latest

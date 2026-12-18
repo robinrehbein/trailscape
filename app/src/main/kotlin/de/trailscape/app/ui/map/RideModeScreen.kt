@@ -362,6 +362,9 @@ private fun RideModeContent(
                 pointCount = pointCount,
                 gpsSilentMinutes = gpsSilentMinutes,
                 liveSegment = liveSegment,
+                outdoorWorkout = outdoorWorkout,
+                onSkipWorkoutStep = onSkipWorkoutStep,
+                onStopWorkout = onStopWorkout,
             )
 
             WindowLayoutClass.Medium -> Box(
@@ -391,6 +394,9 @@ private fun RideModeContent(
                     pointCount = pointCount,
                     gpsSilentMinutes = gpsSilentMinutes,
                     liveSegment = liveSegment,
+                    outdoorWorkout = outdoorWorkout,
+                    onSkipWorkoutStep = onSkipWorkoutStep,
+                    onStopWorkout = onStopWorkout,
                 )
             }
 
@@ -415,6 +421,9 @@ private fun RideModeContent(
                 pointCount = pointCount,
                 gpsSilentMinutes = gpsSilentMinutes,
                 liveSegment = liveSegment,
+                outdoorWorkout = outdoorWorkout,
+                onSkipWorkoutStep = onSkipWorkoutStep,
+                onStopWorkout = onStopWorkout,
             )
         }
     }

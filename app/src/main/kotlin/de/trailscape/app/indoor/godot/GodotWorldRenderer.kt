@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.indoor.IndoorSegment
 import de.trailscape.app.indoor.render.loadOwnAvatar
 import de.trailscape.core.indoor.world.CameraMode
@@ -134,6 +135,8 @@ internal class GodotWorldRenderer(
             GodotWorldBridge.enqueueWeather(lastRain, lastGravel, lastSnow)
         }
         lastSegments?.let { GodotWorldBridge.enqueueSegments(it) }
+        val tronEquipped = runCatching { GameMetaStore(appContext).isTronEquipped() }.getOrDefault(false)
+        GodotWorldBridge.enqueueTronMode(tronEquipped)
     }
 
     private fun pushAvatarColors() {
@@ -147,6 +150,7 @@ internal class GodotWorldRenderer(
         lastState = null
         lastSegments = null
         GodotWorldBridge.clear()
+        GodotWorldBridge.enqueueUnloadWorld()
     }
 
     override fun setState(state: WorldState) {

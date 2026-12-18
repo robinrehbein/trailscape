@@ -494,13 +494,13 @@ class IndoorRoomController(
                     host = roomState.isHost,
                     atStart = me != null && !selfRiding,
                     riding = selfRiding,
-                    distKm = if (selfRiding) me!!.distM / 1000.0 else null,
+                    distKm = if (selfRiding) me.distM / 1000.0 else null,
                 ),
             )
             roomState.riders.values.sortedBy { it.info.name.lowercase() }.forEach { r ->
                 val p = byId[r.info.id]
                 val fresh = p != null && p.ageMs <= READY_MAX_AGE_MS
-                val riding = fresh && started && p!!.distM > START_ZONE_M
+                val riding = fresh && started && p.distM > START_ZONE_M
                 add(
                     RoomRiderUi(
                         id = r.info.id,
@@ -509,7 +509,7 @@ class IndoorRoomController(
                         host = r.info.host,
                         atStart = fresh && !riding,
                         riding = riding,
-                        distKm = if (riding) p!!.distM / 1000.0 else null,
+                        distKm = if (riding) p.distM / 1000.0 else null,
                     ),
                 )
             }

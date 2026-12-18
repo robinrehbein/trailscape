@@ -31,7 +31,7 @@ import de.trailscape.app.R
 import de.trailscape.app.ui.theme.OneUiMotion
 
 /** Wie gut eine Aussage belegt ist — steht als kleines Label neben der Quelle. */
-private enum class ScienceEvidence(@StringRes val labelRes: Int) {
+private enum class ScienceEvidence(@param:StringRes val labelRes: Int) {
     EVIDENCE_BASED(R.string.science_evidence_based),
     COMMON_PRACTICE(R.string.science_evidence_common_practice),
     RULE_OF_THUMB(R.string.science_evidence_rule_of_thumb),
@@ -39,9 +39,9 @@ private enum class ScienceEvidence(@StringRes val labelRes: Int) {
 
 /** Ein Eintrag der Karte: Titel, Erklaerung, Quelle und Einstufung. */
 private data class ScienceEntry(
-    @StringRes val titleRes: Int,
-    @StringRes val bodyRes: Int,
-    @StringRes val sourceRes: Int,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val bodyRes: Int,
+    @param:StringRes val sourceRes: Int,
     val evidence: ScienceEvidence,
 )
 

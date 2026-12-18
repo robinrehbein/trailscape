@@ -219,6 +219,23 @@ internal object GodotWorldBridge {
         enqueueCommand(buildJsonObject { put("type", "RIDE_ON") }.toString())
     }
 
+    fun enqueuePowerUp(kindName: String) {
+        enqueueCommand(
+            buildJsonObject {
+                put("type", "POWERUP")
+                put("kind", kindName)
+            }.toString(),
+        )
+    }
+
+    fun enqueueUnloadWorld() {
+        enqueueCommand(
+            buildJsonObject {
+                put("type", "UNLOAD_WORLD")
+            }.toString(),
+        )
+    }
+
     fun enqueueTronMode(enabled: Boolean, accentHex: Long = 0xFF00F0FFL) {
         enqueueCommand(
             buildJsonObject {
@@ -447,6 +464,9 @@ internal object GodotWorldBridge {
                             buildJsonObject {
                                 put("distM", b.distM)
                                 put("speedMps", b.speedMps)
+                                put("cadenceRpm", b.cadenceRpm)
+                                put("lat", b.lateralOffsetM)
+                                put("color", b.badgeColorHex)
                             },
                         )
                     }

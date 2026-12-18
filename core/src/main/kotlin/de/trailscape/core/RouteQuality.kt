@@ -335,7 +335,7 @@ private fun cumulativeM(points: List<TrackPoint>): DoubleArray {
 
 private fun sample(points: List<TrackPoint>, cum: DoubleArray, step: Double = sampleStepM): Samples {
     val total = cum.lastOrNull() ?: 0.0
-    val count = if (points.size < 2 || total <= 0) 0 else floor(total / step).toInt() + 1
+    val count = if (points.size < 2 || !total.isFinite() || total <= 0) 0 else (floor(total / step).toInt() + 1).coerceIn(0, 100_000)
     val x = DoubleArray(count)
     val y = DoubleArray(count)
     val ele = DoubleArray(count)
@@ -451,14 +451,16 @@ private fun findSpurs(samples: Samples, maxSpurM: Double): List<Cut> {
     val minReach = (minSpurM / samples.step).toInt()
     val maxReach = (maxSpurM / samples.step).toInt()
     val cuts = mutableListOf<Cut>()
+    var minStartIdx = 0
     var c = 1
     while (c < n - 1) {
         var reach = 0
-        while (c - reach - 1 >= 0 && c + reach + 1 < n && samples.near(c - reach - 1, c + reach + 1, spurToleranceM)) {
+        while (c - reach - 1 >= minStartIdx && c + reach + 1 < n && samples.near(c - reach - 1, c + reach + 1, spurToleranceM)) {
             reach += 1
         }
         if (reach in minReach..maxReach) {
             cuts.add(Cut(fromM = (c - reach) * samples.step, toM = (c + reach) * samples.step))
+            minStartIdx = c + reach
             c += reach + 1
         } else {
             c += 1

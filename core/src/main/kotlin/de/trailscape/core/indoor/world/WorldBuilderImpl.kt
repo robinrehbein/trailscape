@@ -223,7 +223,20 @@ internal class WorldBuilderImpl(
         }
     }
 
-    override fun buildTestWorld(outDir: File, quality: IndoorQuality): WorldManifest {
+    override fun buildTestWorld(outDir: File, quality: IndoorQuality): WorldManifest =
+        buildTestWorld(
+            outDir = outDir,
+            quality = quality,
+            listener = object : WorldBuildListener {
+                override fun onProgress(phase: WorldBuildPhase, done: Int, total: Int) = Unit
+            },
+        )
+
+    override fun buildTestWorld(
+        outDir: File,
+        quality: IndoorQuality,
+        listener: WorldBuildListener,
+    ): WorldManifest {
         val scene = TestWorld.create()
         return buildSynthetic(
             route = scene.route,
@@ -234,9 +247,7 @@ internal class WorldBuilderImpl(
             worldId = parts.worldId(scene.route, quality),
             quality = quality,
             outDir = outDir,
-            listener = object : WorldBuildListener {
-                override fun onProgress(phase: WorldBuildPhase, done: Int, total: Int) = Unit
-            },
+            listener = listener,
             createdAtMs = 0L,
         )
     }

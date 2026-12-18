@@ -68,6 +68,16 @@ class RouteNavigator(private val route: List<TrackPoint>) {
     /** Aktualisiert den Navigationszustand fuer die aktuelle Position. */
     fun update(lat: Double, lon: Double, now: Long? = null): NavState {
         val nowMs = now ?: System.currentTimeMillis()
+        if (!lat.isFinite() || !lon.isFinite()) {
+            val doneM = cumulativeM[lastSegmentIndex]
+            return NavState(
+                nearestIndex = lastSegmentIndex,
+                distanceToRouteM = 0.0,
+                doneKm = doneM / 1000.0,
+                remainingKm = max(0.0, totalM - doneM) / 1000.0,
+                offRoute = offRouteState,
+            )
+        }
         val mPerDegLon = M_PER_DEG_LAT * cos(toRad(lat))
         val lastSegment = route.size - 2
 

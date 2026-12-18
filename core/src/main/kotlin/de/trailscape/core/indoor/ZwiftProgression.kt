@@ -101,10 +101,17 @@ class RideProgressionTracker(
     private val multipliers = doubleArrayOf(1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.5)
 
     fun awardArchBonus(nowMs: Long, label: String = "+30 XP") {
-        sessionXp += 30L
+        awardBonus(nowMs = nowMs, xp = 30L, drops = 0L, toast = label)
+    }
+
+    fun awardBonus(nowMs: Long, xp: Long, drops: Long = 0L, toast: String? = null) {
+        if (xp > 0L) sessionXp += xp
+        if (drops > 0L) sessionDropsAcc += drops.toDouble()
         checkLevelUp(nowMs)
-        toastText = label
-        toastUntilMs = nowMs + 3500L
+        if (!toast.isNullOrBlank()) {
+            toastText = toast
+            toastUntilMs = nowMs + 4000L
+        }
     }
 
     fun step(

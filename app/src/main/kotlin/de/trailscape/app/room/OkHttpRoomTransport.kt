@@ -21,7 +21,16 @@ class OkHttpRoomTransport(
 
     override fun open(url: String, listener: RoomSocketListener): RoomSocket {
         val finished = AtomicBoolean(false)
-        val request = Request.Builder().url(url).build()
+        val request = try {
+            Request.Builder().url(url).build()
+        } catch (e: IllegalArgumentException) {
+            if (finished.compareAndSet(false, true)) listener.onFailure(e)
+            return object : RoomSocket {
+                override fun send(text: String): Boolean = false
+                override fun close(code: Int, reason: String) = Unit
+                override fun cancel() = Unit
+            }
+        }
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen()
 

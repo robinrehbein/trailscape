@@ -410,4 +410,15 @@ interface WorldBuilder {
      * fuer die Testszene der Darstellung, den Demo-Modus und Screenshots.
      */
     fun buildTestWorld(outDir: File, quality: IndoorQuality): WorldManifest
+
+    /**
+     * Wie [buildTestWorld], meldet aber Kachel-Fortschritt und Abbruch ueber
+     * [listener], damit die Oberflaeche beim einmaligen Erstbau nicht auf
+     * einem statischen Spinner haengt.
+     */
+    fun buildTestWorld(
+        outDir: File,
+        quality: IndoorQuality,
+        listener: WorldBuildListener,
+    ): WorldManifest = buildTestWorld(outDir, quality)
 }

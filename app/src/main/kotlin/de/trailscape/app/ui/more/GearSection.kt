@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,9 @@ internal fun GearSectionCard(
     val store = remember(context) { GearAndNotesStore(context) }
     var bikes by remember { mutableStateOf(store.loadBikes()) }
     val assignments = remember(rides, bikes) { store.allBikeAssignments() }
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    val isGerman = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
+    val signals = de.trailscape.app.ui.theme.LocalSignalColors.current
 
     fun updateBikes(next: List<BikeGear>) {
         bikes = next
@@ -110,16 +113,19 @@ internal fun GearSectionCard(
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 )
                                 Text(
-                                    text = "${totalKm.roundToInt()} km · ${bike.type.name}",
+                                    text = "${totalKm.roundToInt()} km · ${bikeTypeLabel(bike.type, isGerman)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             IconButton(
                                 onClick = { updateBikes(bikes.filterNot { it.id == bike.id }) },
-                                modifier = Modifier.size(32.dp),
                             ) {
-                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = if (isGerman) "${bike.name} entfernen" else "Delete ${bike.name}",
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
 
@@ -128,8 +134,8 @@ internal fun GearSectionCard(
                             val pct = comp.wearPercent(totalKm)
                             val warn = comp.needsService(totalKm)
                             val barColor = when {
-                                pct >= 100 -> Color(0xFFEF4444)
-                                warn -> Color(0xFFF59E0B)
+                                pct >= 100 -> MaterialTheme.colorScheme.error
+                                warn -> signals.warning
                                 else -> MaterialTheme.colorScheme.primary
                             }
                             Row(
@@ -142,6 +148,7 @@ internal fun GearSectionCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.width(100.dp),
                                     maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                                 Box(
                                     modifier = Modifier
@@ -180,7 +187,6 @@ internal fun GearSectionCard(
                                         )
                                         updateBikes(bikes.map { if (it.id == bike.id) updatedBike else it })
                                     },
-                                    modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         Icons.Filled.Refresh,
@@ -214,9 +220,10 @@ private fun AddBikeDialog(
     onAdd: (BikeGear) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(BikeType.GRAVEL) }
-    var initialKmText by remember { mutableStateOf("0") }
+    val isGerman = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
+    var name by rememberSaveable { mutableStateOf("") }
+    var type by rememberSaveable { mutableStateOf(BikeType.GRAVEL) }
+    var initialKmText by rememberSaveable { mutableStateOf("0") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -230,12 +237,15 @@ private fun AddBikeDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (t in listOf(BikeType.ROAD, BikeType.GRAVEL, BikeType.INDOOR)) {
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (t in BikeType.entries) {
                         FilterChip(
                             selected = type == t,
                             onClick = { type = t },
-                            label = { Text(t.name) },
+                            label = { Text(bikeTypeLabel(t, isGerman)) },
                         )
                     }
                 }
@@ -273,4 +283,12 @@ private fun AddBikeDialog(
             }
         },
     )
+}
+
+private fun bikeTypeLabel(type: BikeType, german: Boolean): String = when (type) {
+    BikeType.ROAD -> if (german) "Rennrad" else "Road"
+    BikeType.GRAVEL -> "Gravel"
+    BikeType.MTB -> "MTB"
+    BikeType.COMMUTER -> if (german) "Alltagsrad" else "Commuter"
+    BikeType.INDOOR -> "Indoor"
 }

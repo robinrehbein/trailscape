@@ -12,16 +12,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import de.trailscape.app.feedback.CrashReportPrompt
 import de.trailscape.app.health.HealthPermissionRequester
 import de.trailscape.app.i18n.AppLocale
+import de.trailscape.app.indoor.background.IndoorRideHost
+import de.trailscape.app.indoor.background.IndoorRideService
 import de.trailscape.app.reminder.EXTRA_OPEN_TODAY
 import de.trailscape.app.ui.AppTab
 import de.trailscape.app.ui.AppViewModel
+import de.trailscape.app.ui.IndoorDestination
 import de.trailscape.app.ui.TrailscapeApp
 import de.trailscape.app.ui.theme.TrailscapeTheme
 import de.trailscape.app.ui.training.PlanRecipeImportHost
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
 
@@ -167,6 +172,8 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         AppLocale.refresh(this)
         showTodayIfRequested(intent)
         importIfRequested(intent)
+        openIndoorIfRequested(intent, appStart = savedInstanceState == null)
+        collectIndoorSavedRides()
         planRecipeIfRequested(intent)
         challengesIfRequested(intent)
         roomInviteIfRequested(intent)
@@ -258,6 +265,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         setIntent(intent)
         showTodayIfRequested(intent)
         importIfRequested(intent)
+        openIndoorIfRequested(intent, appStart = false)
         planRecipeIfRequested(intent)
         challengesIfRequested(intent)
         roomInviteIfRequested(intent)
@@ -276,6 +284,29 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     }
 
     /**
+     * Zurueck in die laufende Indoor-Fahrt (docs/indoor/hintergrund.md): aus
+     * der Benachrichtigung des [IndoorRideService] und beim App-Start, wenn
+     * im Hintergrund noch eine Fahrt laeuft. Ohne Fahrt fuehrt das Extra auf
+     * die Indoor-Startseite (z. B. nach „Fahrt gespeichert"). Touren, die
+     * ohne Oberflaeche gespeichert wurden, landen ueber [IndoorRideHost.savedRides]
+     * in der Tourenliste.
+     */
+    private fun openIndoorIfRequested(intent: Intent?, appStart: Boolean) {
+        val host = IndoorRideHost.shared
+        val requested = intent?.getBooleanExtra(IndoorRideService.EXTRA_OPEN_INDOOR, false) == true
+        if (requested) intent.removeExtra(IndoorRideService.EXTRA_OPEN_INDOOR)
+        if (requested || (appStart && host.isRiding)) {
+            ViewModelProvider(this)[AppViewModel::class.java].requestIndoor(IndoorDestination.FLOW)
+        }
+    }
+
+    /** Je Activity-Instanz (auch nach einer Drehung): ohne Oberflaeche gespeicherte Indoor-Touren nachladen. */
+    private fun collectIndoorSavedRides() {
+        val appViewModel = ViewModelProvider(this)[AppViewModel::class.java]
+        lifecycleScope.launch { IndoorRideHost.shared.savedRides.collect { appViewModel.onIndoorRideSaved(it) } }
+    }
+
+    /**
      * Ein Einladungslink zu einem Raum wurde von aussen geoeffnet
      * ([de.trailscape.app.room.RoomInviteActivity]): zum Tab „Indoor", Segment
      * „Gemeinsam", mit dem Dialog „Raum beitreten". Verbunden wird erst nach
@@ -284,7 +315,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
      */
     private fun roomInviteIfRequested(intent: Intent?) {
         val link = intent?.getStringExtra(de.trailscape.app.room.EXTRA_ROOM_INVITE) ?: return
-        intent?.removeExtra(de.trailscape.app.room.EXTRA_ROOM_INVITE)
+        intent.removeExtra(de.trailscape.app.room.EXTRA_ROOM_INVITE)
         ViewModelProvider(this)[AppViewModel::class.java].requestRoom(link)
     }
 

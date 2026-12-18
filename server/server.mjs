@@ -201,6 +201,8 @@ function readBody(req, maxBytes = MAX_BODY_BYTES) {
     req.on('aborted', () => {
       if (tooLarge) {
         reject(new Error('PAYLOAD_TOO_LARGE'));
+      } else {
+        reject(new Error('CLIENT_ABORTED'));
       }
     });
   });
@@ -525,7 +527,13 @@ async function handleRequest(req, res) {
 
   const rideMatch = /^\/api\/rides\/([^/]+)$/.exec(pathname);
   if (rideMatch) {
-    const id = decodeURIComponent(rideMatch[1]);
+    let id;
+    try {
+      id = decodeURIComponent(rideMatch[1]);
+    } catch {
+      sendJson(res, 400, { error: 'Ungültige Touren-ID' });
+      return;
+    }
 
     if (!RIDE_ID_PATTERN.test(id)) {
       sendJson(res, 400, { error: 'Ungültige Touren-ID' });
@@ -625,8 +633,10 @@ function handleUpgrade(req, socket, head) {
   const session = rooms.attach(conn, ip);
   conn.on('message', (text) => session.onMessage(text));
   conn.on('close', () => session.onClose());
-  wsConnections.add(conn);
-  conn.on('close', () => wsConnections.delete(conn));
+  if (!conn.closed) {
+    wsConnections.add(conn);
+    conn.on('close', () => wsConnections.delete(conn));
+  }
 }
 
 /** Offene WebSocket-Verbindungen (für Keepalive-Pings über Reverse-Proxys). */
@@ -637,7 +647,13 @@ const wsConnections = new Set();
  * Range fuer den fortsetzbaren Paket-Download). Nur ausgewaehlte Kopfzeilen.
  */
 function forwardToWorlds(req, res) {
-  const target = new URL(req.url, WORLDS_URL + '/');
+  const incoming = new URL(req.url || '/', 'http://localhost');
+  const base = new URL(WORLDS_URL);
+  const target = new URL(incoming.pathname + incoming.search, base);
+  if (target.origin !== base.origin) {
+    sendJson(res, 400, { error: 'Ungültiger Pfad' });
+    return;
+  }
   const headers = {};
   for (const h of ['authorization', 'content-type', 'content-length', 'range', 'if-range']) {
     if (req.headers[h] !== undefined) headers[h] = req.headers[h];
@@ -649,10 +665,16 @@ function forwardToWorlds(req, res) {
       for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'cache-control', 'retry-after']) {
         if (up.headers[h] !== undefined) out[h] = up.headers[h];
       }
+      up.on('error', () => {
+        if (!res.writableEnded) res.destroy();
+      });
       res.writeHead(up.statusCode || 502, out);
       up.pipe(res);
     },
   );
+  res.on('close', () => {
+    if (!res.writableEnded) upstream.destroy();
+  });
   upstream.setTimeout(60_000, () => upstream.destroy(new Error('Zeitueberschreitung')));
   upstream.on('error', (err) => {
     console.error('Bau-Dienst nicht erreichbar:', err.message);

@@ -107,6 +107,8 @@ data class NearbyRiderInfo(
     val isPacer: Boolean = false,
     val isGhost: Boolean = false,
     val badgeColorHex: Long? = null,
+    val hasKomCrown: Boolean = false,
+    val hasSprintCrown: Boolean = false,
 )
 
 /** Zustand der laufenden Tempomacher-Gruppe fuer Physik (Windschatten) und HUD. */
@@ -232,13 +234,17 @@ class PacerSimulation(
             smoothDraft
         }
         val savingsPct = ((1.0 - smoothDraft) * 100.0).roundToInt().coerceIn(0, 25)
-        val cadence = if (pacerSpeed > 0.5) 84.0 + (tier.wattsPerKg - 2.0) * 3.0 else 0.0
+        val cadence = if (pacerSpeed > 0.5) {
+            (84.0 + (tier.wattsPerKg - 2.0) * 3.0).coerceIn(72.0, 96.0)
+        } else {
+            0.0
+        }
 
         return PacerState(
             tier = tier,
             pacerDistM = pacerDist,
             pacerSpeedMps = pacerSpeed,
-            pacerCadenceRpm = cadence.coerceIn(72.0, 96.0),
+            pacerCadenceRpm = cadence,
             gapM = pacerDist - riderDistM,
             draftFactor = smoothDraft,
             draftSavingsPct = savingsPct,
@@ -302,8 +308,9 @@ class PacerSimulation(
             }
         }
         // Optionaler Geist
-        if (ghostDistM != null && ghostLabel != null) {
-            val g = ghostDistM - riderDistM
+        if (ghostDistM != null && ghostDistM.isFinite() && ghostLabel != null) {
+            val safeRiderDist = if (riderDistM.isFinite()) riderDistM else 0.0
+            val g = ghostDistM - safeRiderDist
             list += NearbyRiderInfo(
                 id = "ghost",
                 name = ghostLabel,
@@ -314,6 +321,6 @@ class PacerSimulation(
                 isGhost = true,
             )
         }
-        return list.sortedByDescending { it.distM }
+        return list.filter { it.distM.isFinite() }.sortedByDescending { it.distM }
     }
 }

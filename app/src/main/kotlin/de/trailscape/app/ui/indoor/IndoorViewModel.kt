@@ -35,6 +35,10 @@ import de.trailscape.app.indoor.indoorProfileOf
 import de.trailscape.app.indoor.indoorRideToRide
 import de.trailscape.app.indoor.problemOf
 import de.trailscape.app.indoor.technicalDetailOf
+import de.trailscape.app.indoor.background.IndoorRideCloser
+import de.trailscape.app.indoor.background.IndoorRideHost
+import de.trailscape.app.indoor.background.IndoorRideJournal
+import de.trailscape.app.indoor.background.IndoorRideService
 import de.trailscape.app.indoor.godot.GodotWorldRenderer
 import de.trailscape.app.indoor.sound.*
 import de.trailscape.app.indoor.world.WorldLibrary
@@ -142,9 +146,13 @@ import kotlinx.coroutines.withContext
  * An den Backstack-Eintrag `indoor` gebunden: ueberlebt Drehung, endet mit dem
  * Verlassen des Ablaufs ([onCleared] verwirft eine laufende Fahrt ohne
  * Aufzeichnung und gibt Trainer, Schalttaster, Puls und Darstellung frei).
- * **Nach einem Prozesstod** beginnt der Ablauf neu bei „Koppeln" — eine
- * Fahrt wird nicht wiederhergestellt (ohne Vordergrunddienst pausiert sie im
- * Hintergrund ohnehin, docs/indoor.md 11.2 Nr. 4). Gemerkt wird allein der
+ * **Fahrt im Hintergrund** (docs/indoor/hintergrund.md): Mit „Im
+ * Hintergrund weiterfahren" gehoert eine laufende Fahrt dem [rideHost] und
+ * dem Vordergrunddienst; [onCleared] parkt sie dann, statt sie zu verwerfen,
+ * und ein neues ViewModel uebernimmt sie beim Anlegen.
+ * **Nach einem Prozesstod** beginnt der Ablauf neu auf der Startseite — die
+ * unterbrochene Fahrt wird aus der Sicherung ([journal]) beim Start der App
+ * zur Tour „(wiederhergestellt)", nicht fortgesetzt. Gemerkt wird allein der
  * Demo-Schalter ([KEY_DEMO_TRAINER]), das Kettenblatt am Trainer
  * ([KEY_CHAINRING_TEETH]), die Gangtabelle ([KEY_GEAR_TABLE]) und die
  * Tageszeit der 3D-Welt ([KEY_TIME_OF_DAY]), alle im [store].
@@ -182,6 +190,10 @@ import kotlinx.coroutines.withContext
  * @param autoLoop `false` = keine Schleife; Tests rufen `tickOnce()` selbst.
  * @param onRideSaved meldet die ID einer gespeicherten Indoor-Tour (die
  *   Integration laedt damit die Touren im `AppViewModel` neu).
+ * @param rideHost Halter der Fahrt im Hintergrund (docs/indoor/hintergrund.md);
+ *   `null` = keine Fahrt im Hintergrund (Tests, altes Verhalten).
+ * @param journal laufende Sicherung der Fahrt gegen einen Prozesstod; `null` = keine.
+ * @param startBackgroundService startet den Vordergrunddienst; `false` = ging nicht.
  */
 class IndoorViewModel(
     private val parts: IndoorParts,
@@ -218,6 +230,9 @@ class IndoorViewModel(
     roomDeps: IndoorRoomDeps? = null,
     private val appContext: Context? = null,
     private val powerMeterName: () -> String? = { null },
+    private val rideHost: IndoorRideHost? = null,
+    private val journal: IndoorRideJournal? = null,
+    private val startBackgroundService: () -> Boolean = { false },
 ) : ViewModel() {
 
     private val scope: CoroutineScope = scope ?: viewModelScope
@@ -494,6 +509,62 @@ class IndoorViewModel(
     /** Stelle in der Runde, an der die Fahrt mit dem ersten Tritt begann; `null` vorher. */
     private var rideStartRouteM: Double? = null
 
+    /** Die Fahrt beim [rideHost] (Hintergrund), `null` = Fahrt gehoert nur dem Bildschirm. */
+    private var hostRide: IndoorRideHost.Ride? = null
+
+    /** „Beenden" aus der Benachrichtigung, solange dieses ViewModel die Fahrt zeigt. */
+    private val finishFromHost: () -> Unit = { finishRide() }
+
+    private val _backgroundRide = MutableStateFlow(true)
+
+    /** Schalter „Im Hintergrund weiterfahren" (Vorgabe an). */
+    val backgroundRide: StateFlow<Boolean> = _backgroundRide.asStateFlow()
+
+    /** Strecke und Schluessel, mit denen [trail] diese Fahrt begleitet (fuer die Uebernahme). */
+    private var rideTrail: Pair<IndoorRoute, String>? = null
+
+    /** Was ein neues ViewModel braucht, um eine im Hintergrund laufende Fahrt wieder zu zeigen. */
+    private class ParkedRide(
+        val static: RideStatic,
+        val routeName: String,
+        val rideStartRouteM: Double?,
+        val dismissedDayEnd: DayRideEnd?,
+        val worldDir: File?,
+        val manifest: WorldManifest?,
+        val hadRenderer: Boolean,
+        /** Begleitung der Strecke (Idee 11); Abschnitte vor dem Parken gehen dabei verloren. */
+        val trail: Pair<IndoorRoute, String>?,
+        val segmentTracker: IndoorSegmentTracker?,
+        val pacerSim: de.trailscape.core.indoor.PacerSimulation?,
+        val ambientPeloton: de.trailscape.core.indoor.AmbientPelotonSimulation?,
+        val lastPacerStepMs: Long,
+        val latestPacerState: de.trailscape.core.indoor.PacerState?,
+        val latestAmbientState: de.trailscape.core.indoor.AmbientPelotonState?,
+        val progressionTracker: de.trailscape.core.indoor.RideProgressionTracker?,
+        val powerUpController: de.trailscape.core.indoor.PowerUpController?,
+        val lastActivePowerUpKind: de.trailscape.core.indoor.PowerUpKind?,
+        val powerUpAwardCount: Int,
+        val lastHistorySec: Int,
+        val powerHistoryRing: List<Int>,
+        val hrHistoryRing: List<Int?>,
+        val lastArchMilestoneIdx: Int,
+        val lastProgressionState: de.trailscape.core.indoor.RideProgressionState?,
+        val miniChallengeEngine: de.trailscape.core.indoor.RideMiniChallengeEngine,
+        val activeMiniChallenge: de.trailscape.core.indoor.ActiveMiniChallenge?,
+        val activeSegmentTrackId: String?,
+        val activeSegmentPowerSum: Long,
+        val activeSegmentPowerCount: Int,
+        val hasKomCrown: Boolean,
+        val hasSprintCrown: Boolean,
+        val earnedCrownLabels: List<String>,
+        val routeBadgeUnlockedThisRide: Boolean,
+        val lastKnownLevel: Int,
+        val lastChimeSector: Int,
+        val shareRoute: IndoorRoute?,
+        val shareRef: ChallengeRoute?,
+        val challengeOpponent: String?,
+    )
+
     private val _selectedPacer = MutableStateFlow<de.trailscape.core.indoor.PacerTier?>(null)
     val selectedPacer: StateFlow<de.trailscape.core.indoor.PacerTier?> = _selectedPacer.asStateFlow()
 
@@ -501,25 +572,53 @@ class IndoorViewModel(
     val selectedLibraryWorkout: StateFlow<de.trailscape.core.indoor.LibraryWorkout?> = _selectedLibraryWorkout.asStateFlow()
 
     private var pacerSim: de.trailscape.core.indoor.PacerSimulation? = null
+    private var ambientPeloton: de.trailscape.core.indoor.AmbientPelotonSimulation? = null
     private var lastPacerStepMs: Long = 0L
     private var latestPacerState: de.trailscape.core.indoor.PacerState? = null
+    private var latestAmbientState: de.trailscape.core.indoor.AmbientPelotonState? = null
     private var progressionTracker: de.trailscape.core.indoor.RideProgressionTracker? = null
     private var powerUpController: de.trailscape.core.indoor.PowerUpController? = null
+    private var lastActivePowerUpKind: de.trailscape.core.indoor.PowerUpKind? = null
+    private var powerUpAwardCount: Int = 0
     private var lastHistorySec: Int = -1
     private val powerHistoryRing = ArrayDeque<Int>()
     private val hrHistoryRing = ArrayDeque<Int?>()
     private var lastArchMilestoneIdx: Int = 0
     private var rideOnUntilMs: Long = 0L
+    private var lastRideOnReturnMs: Long = 0L
     private var lastProgressionState: de.trailscape.core.indoor.RideProgressionState? = null
     private val ergStarTracker = de.trailscape.core.indoor.ErgStarTracker()
     private val workoutCueTracker = WorkoutCueTracker()
     private var segmentTracker: IndoorSegmentTracker? = null
+    private var miniChallengeEngine = de.trailscape.core.indoor.RideMiniChallengeEngine()
+    private var activeMiniChallenge: de.trailscape.core.indoor.ActiveMiniChallenge? = null
+    private var activeSegmentTrackId: String? = null
+    private var activeSegmentPowerSum: Long = 0L
+    private var activeSegmentPowerCount: Int = 0
+    private var lastSegmentPowerSampleMs: Long = Long.MIN_VALUE
+    private var cachedSegmentLeaderboard: de.trailscape.core.indoor.SegmentLeaderboard =
+        de.trailscape.core.indoor.SegmentLeaderboard()
+    private var latestSegmentResultBanner: de.trailscape.core.indoor.SegmentFinishResult? = null
+    private var segmentResultBannerUntilMs: Long = 0L
+    private var hasKomCrown: Boolean = false
+    private var hasSprintCrown: Boolean = false
+    private val earnedCrownLabels = mutableListOf<String>()
+    private var routeBadgeUnlockedThisRide: Boolean = false
+    private var routeBadgeBannerText: String? = null
+    private var routeBadgeBannerUntilMs: Long = 0L
     private var lastKnownLevel: Int = 1
     private val soundEngineLazy = lazy { appContext?.let(::IndoorSoundEngine) }
     private val soundEngine: IndoorSoundEngine? get() = soundEngineLazy.value
     private var lastChimeSector: Int = 0
 
-    private val _riderProgression = MutableStateFlow(de.trailscape.core.indoor.RiderProgression())
+    private val _rideSummaries = MutableStateFlow<List<de.trailscape.core.RideSummary>>(emptyList())
+    val rideSummaries: StateFlow<List<de.trailscape.core.RideSummary>> = _rideSummaries.asStateFlow()
+
+    private val _riderProgression = MutableStateFlow(
+        appContext?.let { ctx ->
+            runCatching { de.trailscape.app.indoor.ProgressionStore(ctx).load() }.getOrNull()
+        } ?: de.trailscape.core.indoor.RiderProgression(),
+    )
     val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
 
     fun setInitialProgression(prog: de.trailscape.core.indoor.RiderProgression) {
@@ -529,6 +628,11 @@ class IndoorViewModel(
     fun activatePowerUp() {
         val ctrl = powerUpController ?: return
         if (ctrl.activate()) {
+            val activeNow = ctrl.state.active
+            if (activeNow != lastActivePowerUpKind) {
+                lastActivePowerUpKind = activeNow
+                de.trailscape.app.indoor.godot.GodotWorldBridge.enqueuePowerUp(activeNow?.name ?: "NONE")
+            }
             activeRuntime?.setPowerUpModifiers(ctrl.currentModifiers())
             de.trailscape.app.indoor.IndoorGameAudio.playPowerUpSound()
             republishRide()
@@ -536,10 +640,31 @@ class IndoorViewModel(
     }
 
     fun sendRideOn() {
-        rideOnUntilMs = clock() + 2500L
-        de.trailscape.app.indoor.IndoorGameAudio.playRideOnPop()
+        val now = clock()
+        rideOnUntilMs = now + 2500L
+        de.trailscape.app.indoor.IndoorGameAudio.playRideOnSend()
         de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueRideOn()
         republishRide()
+
+        val responderName = pacerSim?.let { it.tier.label(true).substringBefore(" ·") }
+            ?: _ride.value?.session?.distM?.let { ambientPeloton?.pickRideOnResponder(it) }
+        if (responderName != null && now - lastRideOnReturnMs >= 15_000L) {
+            lastRideOnReturnMs = now
+            scope.launch {
+                kotlinx.coroutines.delay(1200L)
+                val rsSession = activeRuntime?.state?.value?.session ?: return@launch
+                if (rsSession.phase != IndoorPhase.RUNNING) return@launch
+                progressionTracker?.awardBonus(
+                    nowMs = rsSession.nowMs,
+                    xp = 0L,
+                    drops = 15L,
+                    toast = texts.rideOnReturnToast(responderName, 15L),
+                )
+                de.trailscape.app.indoor.IndoorGameAudio.playRideOnReturn()
+                de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueRideOn()
+                republishRide()
+            }
+        }
     }
 
     fun selectPacer(tier: de.trailscape.core.indoor.PacerTier?) {
@@ -635,6 +760,10 @@ class IndoorViewModel(
         val soundEnabled: Boolean = true,
         /** Fahrt laeuft ueber einen reinen BLE-Leistungsmesser. */
         val isPowerMeterSource: Boolean = false,
+        /** Stabiler Streckenschluessel (`testwelt`, `ride:<id>`, `catalog:<id>`, `generated:<seed>`). */
+        val routeKey: String = "",
+        /** Berechnete Gold-/Silber-/Bronze-Zeiten je Segment-ID. */
+        val segmentTargetsById: Map<String, de.trailscape.core.indoor.SegmentRivalTargets> = emptyMap(),
     )
 
     init {
@@ -777,6 +906,8 @@ class IndoorViewModel(
             rideCollectJob?.cancel()
             rideCollectJob = null
             activeRuntime = null
+            endBackgroundRide()
+            journal?.discard()
             segmentTracker = null
             _ride.value = null
             rideStatic = null
@@ -874,6 +1005,22 @@ class IndoorViewModel(
     private fun readRealisticBikePhysics(): Boolean = BikePhysicsPrefs.read(store)
 
     private fun readOtherRiders(): Boolean = runCatching { store.getString(KEY_OTHER_RIDERS) != "false" }.getOrDefault(true)
+
+    /**
+     * Schalter „Im Hintergrund weiterfahren" — gemerkt in den Einstellungen,
+     * gilt ab der naechsten Fahrt (docs/indoor/hintergrund.md).
+     */
+    fun setBackgroundRide(enabled: Boolean) {
+        runCatching { store.setString(KEY_BACKGROUND_RIDE, enabled.toString()) }
+        _backgroundRide.value = enabled
+    }
+
+    private fun readBackgroundRide(): Boolean =
+        runCatching { store.getString(KEY_BACKGROUND_RIDE) != "false" }.getOrDefault(true)
+
+    /** Die Fahrt laeuft im Vordergrunddienst weiter, wenn die App geht. */
+    private val runsInBackground: Boolean
+        get() = hostRide?.let { !it.serviceFailed } ?: false
 
     /**
      * Grafikstufe der 3D-Ansicht — gemerkt in den Einstellungen; waehrend einer Fahrt sofort.
@@ -1085,6 +1232,7 @@ class IndoorViewModel(
                 pairedPowerMeterName = powerMeterName(),
             )
         }
+        _backgroundRide.value = readBackgroundRide()
         feelController.reload()
         loadRouteOptions()
     }
@@ -1167,6 +1315,7 @@ class IndoorViewModel(
 
     private fun savedOptions(): List<IndoorRouteOption.Saved> {
         val summaries = runCatching { rideStorage.listSummaries().summaries }.getOrDefault(emptyList())
+        _rideSummaries.value = summaries
         val worldByRideId = runCatching {
             worlds.listWorlds()
                 .filter { it.complete }
@@ -1802,9 +1951,27 @@ class IndoorViewModel(
         token.routeName = routeName
         val dir = worlds.testWorldDir()
         val existing = readManifest(dir)
-        val manifest = existing ?: indoorCatching(IndoorPart.WORLD) {
-            parts.worldBuilder().buildTestWorld(dir, quality)
-        }.getOrElse { return IndoorWorldUi.RouteUnavailable(problemOf(IndoorPart.WORLD, it)) }
+        val manifest = existing ?: run {
+            val progress = BuildProgress()
+            val listener = object : WorldBuildListener {
+                override fun onProgress(phase: WorldBuildPhase, done: Int, total: Int) {
+                    if (token.stopRequested || token !== worldToken) return
+                    _world.value = progress.report(phase, done, total)
+                    if (token.stopRequested) markCancelling()
+                }
+
+                override fun isCancelled(): Boolean = token.stopRequested || token !== worldToken
+            }
+            indoorCatching(IndoorPart.WORLD) {
+                parts.worldBuilder().buildTestWorld(dir, quality, listener)
+            }.getOrElse { err ->
+                return if (err is WorldBuildCancelled) {
+                    IndoorWorldUi.Preparing
+                } else {
+                    IndoorWorldUi.RouteUnavailable(problemOf(IndoorPart.WORLD, err))
+                }
+            }
+        }
         val route = indoorCatching(IndoorPart.CORE) { worldRouteOf(manifest, routeName) }
             .getOrElse { return IndoorWorldUi.RouteUnavailable(problemOf(IndoorPart.CORE, it)) }
         token.baseRoute = route
@@ -2139,26 +2306,70 @@ class IndoorViewModel(
         val initialM = dayStartM ?: resumeM
         dismissedDayEnd = null
         trail.start(route, routeUi.selected?.key ?: "route:${route.id}")
-        segmentTracker = IndoorSegmentTracker(route)
+        val routeKey = routeUi.selected?.key ?: "route:${route.id}"
+        rideTrail = route to routeKey
+        val tracker = IndoorSegmentTracker(route)
+        segmentTracker = tracker
+        cachedSegmentLeaderboard = de.trailscape.app.indoor.SegmentLeaderboardStore.read(store)
+        val profStart = profile()
+        val segTargets = tracker.segments.associate { seg ->
+            seg.id to de.trailscape.core.indoor.SegmentBattle.benchmarkTargets(
+                lengthM = seg.lengthM,
+                avgGradePct = seg.avgGradePct,
+                isClimb = seg.isClimb,
+                ftpW = profStart.eftpW,
+                massKg = profStart.weightKg,
+            )
+        }
         val chosenPacer = if (roomRide) null else _selectedPacer.value
         pacerSim = chosenPacer?.let { tier ->
             de.trailscape.core.indoor.PacerSimulation(tier = tier, route = route, startDistM = initialM ?: 0.0)
         }
+        ambientPeloton = if (!roomRide && chosenPacer == null && _pair.value.otherRiders) {
+            de.trailscape.core.indoor.AmbientPelotonSimulation(
+                route = route,
+                startDistM = initialM ?: 0.0,
+                riderFtpW = profStart.eftpW,
+                riderMassKg = profStart.weightKg,
+            )
+        } else {
+            null
+        }
         lastPacerStepMs = 0L
         latestPacerState = null
+        latestAmbientState = null
         progressionTracker = de.trailscape.core.indoor.RideProgressionTracker(_riderProgression.value)
         powerUpController = de.trailscape.core.indoor.PowerUpController()
+        lastActivePowerUpKind = null
+        powerUpAwardCount = 0
         lastHistorySec = -1
         powerHistoryRing.clear()
         hrHistoryRing.clear()
         lastArchMilestoneIdx = 0
         rideOnUntilMs = 0L
+        lastRideOnReturnMs = 0L
         lastProgressionState = null
         ergStarTracker.reset()
         workoutCueTracker.reset()
+        miniChallengeEngine.reset()
+        activeMiniChallenge = null
+        activeSegmentTrackId = null
+        activeSegmentPowerSum = 0L
+        activeSegmentPowerCount = 0
+        lastSegmentPowerSampleMs = Long.MIN_VALUE
+        latestSegmentResultBanner = null
+        segmentResultBannerUntilMs = 0L
+        hasKomCrown = false
+        hasSprintCrown = false
+        earnedCrownLabels.clear()
+        routeBadgeUnlockedThisRide = false
+        routeBadgeBannerText = null
+        routeBadgeBannerUntilMs = 0L
         lastKnownLevel = _riderProgression.value.level
         lastChimeSector = 0
         atmosphereManualOverride = false
+        de.trailscape.app.indoor.IndoorGameAudio.enabled = soundEngine?.isEnabled() ?: true
+        de.trailscape.app.indoor.godot.GodotWorldBridge.enqueuePowerUp("NONE")
         val pmName = _pair.value.pairedPowerMeterName
         val usingPowerMeter = !demo &&
             remembered[IndoorDeviceRole.TRAINER] == null &&
@@ -2190,6 +2401,8 @@ class IndoorViewModel(
             minimapPoints = minimapPointsOf(route),
             soundEnabled = soundEngine?.isEnabled() ?: true,
             isPowerMeterSource = usingPowerMeter,
+            routeKey = routeKey,
+            segmentTargetsById = segTargets,
         )
         _stage.value = IndoorStage.RIDE
 
@@ -2328,6 +2541,7 @@ class IndoorViewModel(
             // ([IndoorRoomController.tick]); der erste Tritt zaehlt dort nicht.
             holdStart = true,
             releaseOnFirstStroke = !demo && !roomRide,
+            journal = beginBackgroundJournal(mode),
             onStep = feelController::onStep,
         )
         activeRuntime = runtime
@@ -2361,6 +2575,231 @@ class IndoorViewModel(
             repeat(kotlin.math.abs(shift)) { runtime.shift(if (shift > 0) ShifterEvent.UP else ShifterEvent.DOWN) }
             runtime.releaseStart()
         }
+        registerBackgroundRide(runtime)
+    }
+
+    // -----------------------------------------------------------------------
+    // Fahrt im Hintergrund (docs/indoor/hintergrund.md)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Legt die Sicherung der Fahrt an — unabhaengig vom Schalter, denn auch
+     * eine Fahrt, die im Hintergrund pausiert, kann der Prozesstod treffen.
+     * `null` ohne Sicherung oder wenn sie sich nicht anlegen liess.
+     */
+    private fun beginBackgroundJournal(mode: IndoorMode): IndoorRideJournal? {
+        val j = journal ?: return null
+        val st = rideStatic ?: return null
+        return runCatching {
+            j.begin(
+                IndoorRideJournal.Header(
+                    startedAtEpochMs = wallClock(),
+                    rideName = texts.rideName(st.routeName),
+                    mode = mode,
+                    resumeKey = st.resumeKey,
+                    routeLengthM = st.routeLengthM,
+                    routeIsLoop = st.routeIsLoop,
+                ),
+            )
+            j
+        }.getOrNull()
+    }
+
+    /** Meldet die gerade gestartete Fahrt beim Halter an und startet den Vordergrunddienst. */
+    private fun registerBackgroundRide(runtime: IndoorRideRuntime) {
+        val host = rideHost ?: return
+        // Frisch gelesen: Der Schalter steht unter „Einstellungen → Indoor",
+        // also in einem anderen ViewModel als der Tab, der die Fahrt startet.
+        _backgroundRide.value = readBackgroundRide()
+        if (!_backgroundRide.value) return
+        val st = rideStatic ?: return
+        // Nur Werte, kein `this`: Der Abschluss ohne Oberflaeche darf das ViewModel nicht festhalten.
+        val storage = rideStorage
+        val ioDispatcher = io
+        val t = texts
+        val name = st.routeName
+        val ride = IndoorRideHost.Ride(
+            runtime = runtime,
+            routeName = name,
+            journal = journal?.takeIf { it.exists() },
+            closer = IndoorRideCloser(
+                save = { r -> withContext(ioDispatcher) { storage.saveRide(r) } },
+                store = store,
+                nameOf = { km -> if (km != null) t.rideNameFrom(name, km) else t.rideName(name) },
+                resumeKey = st.resumeKey,
+                routeLengthM = st.routeLengthM,
+                routeIsLoop = st.routeIsLoop,
+                wallClock = wallClock,
+                minShownStartM = MIN_SHOWN_START_M,
+            ),
+        )
+        hostRide = ride
+        host.begin(ride)
+        host.attachUi(finishFromHost)
+        if (!runCatching { startBackgroundService() }.getOrDefault(false)) ride.serviceFailed = true
+    }
+
+    /** Die Fahrt endet (beendet oder verworfen): beim Halter abmelden — der Dienst beendet sich. */
+    private fun endBackgroundRide() {
+        val ride = hostRide ?: return
+        hostRide = null
+        rideHost?.detachUi(finishFromHost)
+        rideHost?.end(ride)
+    }
+
+    /**
+     * Die Oberflaeche geht, die Fahrt bleibt im Dienst: Darstellung abgeben,
+     * Zustand fuer ein spaeteres ViewModel ablegen.
+     */
+    private fun parkBackgroundRide(runtime: IndoorRideRuntime, ride: IndoorRideHost.Ride) {
+        val st = rideStatic ?: return
+        if (soundEngineLazy.isInitialized()) soundEngine?.pause()
+        rideCollectJob?.cancel()
+        rideCollectJob = null
+        val hadRenderer = _renderer.value != null
+        runtime.replaceRenderer(null, runtime.state.value.render)
+        destroyRenderer()
+        ride.parked = ParkedRide(
+            static = st,
+            routeName = routeName,
+            rideStartRouteM = rideStartRouteM,
+            dismissedDayEnd = dismissedDayEnd,
+            worldDir = worldDir,
+            manifest = worldManifest,
+            hadRenderer = hadRenderer,
+            trail = rideTrail,
+            segmentTracker = segmentTracker,
+            pacerSim = pacerSim,
+            ambientPeloton = ambientPeloton,
+            lastPacerStepMs = lastPacerStepMs,
+            latestPacerState = latestPacerState,
+            latestAmbientState = latestAmbientState,
+            progressionTracker = progressionTracker,
+            powerUpController = powerUpController,
+            lastActivePowerUpKind = lastActivePowerUpKind,
+            powerUpAwardCount = powerUpAwardCount,
+            lastHistorySec = lastHistorySec,
+            powerHistoryRing = powerHistoryRing.toList(),
+            hrHistoryRing = hrHistoryRing.toList(),
+            lastArchMilestoneIdx = lastArchMilestoneIdx,
+            lastProgressionState = lastProgressionState,
+            miniChallengeEngine = miniChallengeEngine,
+            activeMiniChallenge = activeMiniChallenge,
+            activeSegmentTrackId = activeSegmentTrackId,
+            activeSegmentPowerSum = activeSegmentPowerSum,
+            activeSegmentPowerCount = activeSegmentPowerCount,
+            hasKomCrown = hasKomCrown,
+            hasSprintCrown = hasSprintCrown,
+            earnedCrownLabels = earnedCrownLabels.toList(),
+            routeBadgeUnlockedThisRide = routeBadgeUnlockedThisRide,
+            lastKnownLevel = lastKnownLevel,
+            lastChimeSector = lastChimeSector,
+            shareRoute = shareRoute,
+            shareRef = shareRef,
+            challengeOpponent = challengeOpponent,
+        )
+        rideHost?.detachUi(finishFromHost)
+        hostRide = null
+        activeRuntime = null
+    }
+
+    /**
+     * Ein neues ViewModel (App wieder geoeffnet) uebernimmt eine im
+     * Hintergrund laufende Fahrt. Nur der Ablauf ruft das (Tab „Indoor" und
+     * gepushte Seite), nicht „Einstellungen → Indoor" — sonst landete die
+     * Fahrt auf der Einstellungsseite. Ohne geparkte Fahrt ohne Wirkung.
+     */
+    fun adoptBackgroundRide() {
+        if (activeRuntime != null) return
+        val host = rideHost ?: return
+        val ride = host.ride.value ?: return
+        val parked = ride.parked as? ParkedRide ?: return
+        if (ride.closing || ride.runtime.state.value.finished) return
+        ride.parked = null
+        val runtime = ride.runtime
+        hostRide = ride
+        activeRuntime = runtime
+        rideStatic = parked.static
+        routeName = parked.routeName
+        rideStartRouteM = parked.rideStartRouteM
+        dismissedDayEnd = parked.dismissedDayEnd
+        worldDir = parked.worldDir
+        worldManifest = parked.manifest
+        finishing = false
+        pendingRide = null
+        _summary.value = null
+        rideTrail = parked.trail
+        parked.trail?.let { (route, key) -> trail.start(route, key) }
+        segmentTracker = parked.segmentTracker
+        pacerSim = parked.pacerSim
+        ambientPeloton = parked.ambientPeloton
+        lastPacerStepMs = parked.lastPacerStepMs
+        latestPacerState = parked.latestPacerState
+        latestAmbientState = parked.latestAmbientState
+        progressionTracker = parked.progressionTracker
+        powerUpController = parked.powerUpController
+        lastActivePowerUpKind = parked.lastActivePowerUpKind
+        powerUpAwardCount = parked.powerUpAwardCount
+        lastHistorySec = parked.lastHistorySec
+        powerHistoryRing.clear()
+        powerHistoryRing.addAll(parked.powerHistoryRing)
+        hrHistoryRing.clear()
+        hrHistoryRing.addAll(parked.hrHistoryRing)
+        lastArchMilestoneIdx = parked.lastArchMilestoneIdx
+        lastProgressionState = parked.lastProgressionState
+        miniChallengeEngine = parked.miniChallengeEngine
+        activeMiniChallenge = parked.activeMiniChallenge
+        cachedSegmentLeaderboard = de.trailscape.app.indoor.SegmentLeaderboardStore.read(store)
+        lastSegmentPowerSampleMs = Long.MIN_VALUE
+        activeSegmentTrackId = parked.activeSegmentTrackId
+        activeSegmentPowerSum = parked.activeSegmentPowerSum
+        activeSegmentPowerCount = parked.activeSegmentPowerCount
+        hasKomCrown = parked.hasKomCrown
+        hasSprintCrown = parked.hasSprintCrown
+        earnedCrownLabels.clear()
+        earnedCrownLabels.addAll(parked.earnedCrownLabels)
+        routeBadgeUnlockedThisRide = parked.routeBadgeUnlockedThisRide
+        lastKnownLevel = parked.lastKnownLevel
+        lastChimeSector = parked.lastChimeSector
+        shareRoute = parked.shareRoute
+        shareRef = parked.shareRef
+        challengeOpponent = parked.challengeOpponent
+        _stage.value = IndoorStage.RIDE
+        val dir = parked.worldDir
+        val manifest = parked.manifest
+        if (parked.hadRenderer && dir != null && manifest != null) {
+            indoorCatching(IndoorPart.RENDER) { parts.createRenderer() }.fold(
+                onSuccess = { r ->
+                    runtime.replaceRenderer(r, IndoorRenderUi.Loading(0, 0))
+                    val loaded = indoorCatching(IndoorPart.RENDER) {
+                        r.setListener(runtime.rendererListener)
+                        r.setCamera(parked.static.camera)
+                        r.loadWorld(dir, manifest)
+                    }
+                    skyOrigin = manifest.origin
+                    loaded.exceptionOrNull()?.let { e ->
+                        runtime.rendererListener.onFailure(RenderFailure.INTERNAL, problemOf(IndoorPart.RENDER, e).detail)
+                    }
+                    _renderer.value = r
+                    applySky(force = true)
+                    indoorCatching(IndoorPart.RENDER) {
+                        (r as? GodotWorldRenderer)?.setSegments(segmentTracker?.segments.orEmpty())
+                    }
+                    indoorCatching(IndoorPart.RENDER) { r.setOtherRidersEnabled(_pair.value.otherRiders) }
+                    rendererWorldQuality = manifest.quality
+                    graphicsApplied = null
+                    indoorCatching(IndoorPart.RENDER) { applyGraphics(r) }
+                    de.trailscape.app.indoor.godot.GodotWorldBridge.enqueuePowerUp(
+                        lastActivePowerUpKind?.name ?: "NONE",
+                    )
+                },
+                onFailure = { e -> runtime.replaceRenderer(null, IndoorRenderUi.Failed(null, problemOf(IndoorPart.RENDER, e))) },
+            )
+        }
+        host.attachUi(finishFromHost)
+        publishRide(runtime.state.value)
+        rideCollectJob = scope.launch { runtime.state.collect { publishRide(it) } }
+        soundEngine?.resume()
     }
 
     private fun showStartProblem(problem: IndoorProblem) {
@@ -2397,18 +2836,23 @@ class IndoorViewModel(
                 var d = s.routeDistM - s.totals.distanceM
                 if (d < -1.0 && st.routeIsLoop) d += st.routeLengthM
                 rideStartRouteM = d.coerceAtLeast(0.0)
+                hostRide?.closer?.startRouteM = rideStartRouteM
             }
         }
         applySky(force = false)
         val trailLive = trail.update(rs.session)?.takeIf { _pair.value.trailOverlays }
         val pSim = pacerSim
+        val aSim = ambientPeloton
         val sess = rs.session
         var pState = latestPacerState
+        var aState = latestAmbientState
         val dtS = if (sess != null && sess.phase == IndoorPhase.RUNNING) {
             val d = if (lastPacerStepMs == 0L) 0.0 else ((sess.nowMs - lastPacerStepMs) / 1000.0).coerceIn(0.0, 2.0)
             lastPacerStepMs = sess.nowMs
             d
         } else {
+            // Nach Pause/Auto-Pause nicht mit altem Zeitstempel 2 s vorspringen.
+            if (sess != null) lastPacerStepMs = sess.nowMs
             0.0
         }
         val prof = profile()
@@ -2433,19 +2877,43 @@ class IndoorViewModel(
                     )
                 },
             )
+        } else if (pSim == null && aSim != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
+            aState = aSim.step(dtS, sess.distM, sess.speedMps)
+            latestAmbientState = aState
+            activeRuntime?.setDraftFactor(aState.draftFactor)
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = aState.draftSavingsPct)
+            activeRuntime?.setPacerActors(pacer = null, pack = aSim.worldActors())
+            aState.justOvertaken?.let { pass ->
+                progressionTracker?.awardBonus(
+                    nowMs = sess.nowMs,
+                    xp = pass.rewardXp,
+                    drops = pass.rewardDrops,
+                    toast = texts.overtakeToast(pass.riderName, pass.rewardXp, pass.rewardDrops),
+                )
+                de.trailscape.app.indoor.IndoorGameAudio.playOvertakePing()
+            }
         } else {
-            if (pSim == null) activeRuntime?.setPacerActors(null, emptyList())
-            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = pState?.draftSavingsPct ?: 0)
+            if (pSim == null && aSim == null) activeRuntime?.setPacerActors(null, emptyList())
+            val fallbackPct = pState?.draftSavingsPct ?: aState?.draftSavingsPct ?: 0
+            activeRuntime?.setTelemetryContext(ftpW = prof.eftpW, draftSavingsPct = fallbackPct)
         }
         // Power-Up ticken + an jedem 2-km-Bogen ein neues Power-Up + +30 XP vergeben
         val puCtrl = powerUpController
         if (puCtrl != null && sess != null && sess.phase == IndoorPhase.RUNNING) {
             val mods = puCtrl.tick(dtS)
+            val activePu = puCtrl.state.active
+            if (activePu != lastActivePowerUpKind) {
+                lastActivePowerUpKind = activePu
+                de.trailscape.app.indoor.godot.GodotWorldBridge.enqueuePowerUp(activePu?.name ?: "NONE")
+            }
             activeRuntime?.setPowerUpModifiers(mods)
             val archIdx = (sess.totals.distanceM / 2000.0).toInt()
             if (archIdx > lastArchMilestoneIdx) {
                 lastArchMilestoneIdx = archIdx
-                puCtrl.awardNext(sess.gradePct)
+                val awarded = puCtrl.awardNext(sess.gradePct)
+                if (awarded != null) {
+                    powerUpAwardCount++
+                }
                 progressionTracker?.awardArchBonus(sess.nowMs, "+30 XP · Power-Up!")
             }
         }
@@ -2481,21 +2949,36 @@ class IndoorViewModel(
             de.trailscape.app.indoor.IndoorGameAudio.playLevelUpFanfare()
             de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
         }
-        val nearby = if (pSim != null && pState != null && sess != null) {
-            pSim.nearbyList(
+        val isGermanUi = texts.languageTag().startsWith("de", ignoreCase = true)
+        val selfLabelUi = texts.selfLabel()
+        val nearby = when {
+            pSim != null && pState != null && sess != null -> pSim.nearbyList(
                 state = pState,
                 riderDistM = sess.distM,
                 riderSpeedMps = sess.speedMps,
                 riderPowerW = sess.powerW,
                 riderMassKg = prof.weightKg,
-                selfLabel = "Du",
-                german = true,
+                selfLabel = selfLabelUi,
+                german = isGermanUi,
                 ghostDistM = sess.ghost?.distM,
                 ghostLabel = st.ghostLabel,
                 ghostPowerW = sess.ghost?.powerW,
-            )
-        } else {
-            emptyList()
+            ).map { row ->
+                if (row.isSelf) row.copy(hasKomCrown = hasKomCrown, hasSprintCrown = hasSprintCrown) else row
+            }
+            aSim != null && sess != null -> aSim.nearbyList(
+                riderDistM = sess.distM,
+                riderSpeedMps = sess.speedMps,
+                riderPowerW = sess.powerW,
+                riderMassKg = prof.weightKg,
+                selfLabel = selfLabelUi,
+                ghostDistM = sess.ghost?.distM,
+                ghostLabel = st.ghostLabel,
+                ghostPowerW = sess.ghost?.powerW,
+            ).map { row ->
+                if (row.isSelf) row.copy(hasKomCrown = hasKomCrown, hasSprintCrown = hasSprintCrown) else row
+            }
+            else -> emptyList()
         }
         val startUi = startUiOf(rs, st)
         if (sess != null) {
@@ -2533,23 +3016,166 @@ class IndoorViewModel(
                 routeDistM = s.routeDistM,
             )
         }
-        val completedSegment = segmentTracker?.pollCompletedSegment()
+        if (activeSegment != null) {
+            if (activeSegmentTrackId != activeSegment.segment.id) {
+                activeSegmentTrackId = activeSegment.segment.id
+                activeSegmentPowerSum = 0L
+                activeSegmentPowerCount = 0
+                lastSegmentPowerSampleMs = Long.MIN_VALUE
+            }
+            if (sess.phase == IndoorPhase.RUNNING && sess.powerW != null && sess.nowMs != lastSegmentPowerSampleMs) {
+                lastSegmentPowerSampleMs = sess.nowMs
+                activeSegmentPowerSum += sess.powerW!!.toLong()
+                activeSegmentPowerCount++
+            }
+        }
+        val completedResult = segmentTracker?.pollCompletedSegmentResult()
+        val completedSegment = completedResult?.segment
         if (completedSegment != null && sess != null && !finishing && startUi == null) {
             (_renderer.value as? GodotWorldRenderer)?.let { r ->
                 indoorCatching(IndoorPart.RENDER) { r.triggerSegmentComplete(completedSegment) }
             }
             soundEngine?.triggerArchChime()
-            if (sess.phase == IndoorPhase.FINISHED && st.soundEnabled) {
+            val segKey = de.trailscape.core.indoor.SegmentBattle.segmentKey(st.routeKey, completedSegment.id)
+            val targets = st.segmentTargetsById[completedSegment.id]
+                ?: de.trailscape.core.indoor.SegmentBattle.benchmarkTargets(
+                    lengthM = completedSegment.lengthM,
+                    avgGradePct = completedSegment.avgGradePct,
+                    isClimb = completedSegment.isClimb,
+                    ftpW = prof.eftpW,
+                    massKg = prof.weightKg,
+                )
+            val avgSegW = if (activeSegmentPowerCount > 0) (activeSegmentPowerSum / activeSegmentPowerCount).toInt() else null
+            val segElapsedS = completedResult.elapsedSec.takeIf { it > 0 }
+                ?: (completedSegment.lengthM / sess.speedMps.coerceAtLeast(3.0)).roundToInt().coerceAtLeast(1)
+            var evaluatedSegResult: de.trailscape.core.indoor.SegmentFinishResult? = null
+            cachedSegmentLeaderboard = de.trailscape.app.indoor.SegmentLeaderboardStore.update(store) { b ->
+                val (res, updatedBoard) = de.trailscape.core.indoor.SegmentBattle.evaluateFinish(
+                    segmentId = completedSegment.id,
+                    segmentName = completedSegment.name,
+                    isClimb = completedSegment.isClimb,
+                    segmentKey = segKey,
+                    elapsedSec = segElapsedS,
+                    avgWatts = avgSegW,
+                    nowMs = wallClock(),
+                    leaderboard = b,
+                    targets = targets,
+                )
+                evaluatedSegResult = res
+                updatedBoard
+            }
+            val segResult = evaluatedSegResult!!
+            progressionTracker?.awardBonus(
+                nowMs = sess.nowMs,
+                xp = segResult.bonusXp,
+                drops = segResult.bonusDrops,
+                toast = null,
+            )
+            if (segResult.isCrown) {
+                if (completedSegment.isClimb) {
+                    hasKomCrown = true
+                    if ("KOM" !in earnedCrownLabels) earnedCrownLabels.add("KOM")
+                } else {
+                    hasSprintCrown = true
+                    if ("Sprint" !in earnedCrownLabels) earnedCrownLabels.add("Sprint")
+                }
+                de.trailscape.app.indoor.IndoorGameAudio.playKomFanfare()
+                de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
+            } else {
                 de.trailscape.app.indoor.IndoorGameAudio.playIntervalStarChime()
             }
+            latestSegmentResultBanner = segResult
+            segmentResultBannerUntilMs = sess.nowMs + 5_000L
+            activeSegmentTrackId = null
         }
-        val baseDraftFactor = pState?.draftFactor ?: 1.0
+
+        // Segment-Rivalen-Delta waehrend der Befahrung (gecachte Bestenliste, kein 10-Hz-JSON-Parse)
+        var segTargetSec: Int? = null
+        var segDeltaSec: Int? = null
+        if (activeSegment != null) {
+            val segKey = de.trailscape.core.indoor.SegmentBattle.segmentKey(st.routeKey, activeSegment.segment.id)
+            val board = cachedSegmentLeaderboard
+            val targets = st.segmentTargetsById[activeSegment.segment.id]
+                ?: de.trailscape.core.indoor.SegmentBattle.benchmarkTargets(
+                    lengthM = activeSegment.totalM,
+                    avgGradePct = activeSegment.avgGradePct,
+                    isClimb = activeSegment.isClimb,
+                    ftpW = prof.eftpW,
+                    massKg = prof.weightKg,
+                )
+            val (tgt, dlt) = de.trailscape.core.indoor.SegmentBattle.liveTargetAndDeltaSec(
+                segmentKey = segKey,
+                leaderboard = board,
+                targets = targets,
+                progress = activeSegment.progress,
+                elapsedSec = activeSegment.elapsedSec,
+            )
+            segTargetSec = tgt
+            segDeltaSec = dlt
+        }
+
+        val baseDraftFactor = pState?.draftFactor ?: aState?.draftFactor ?: 1.0
         val draftBoost = puCtrl?.currentModifiers()?.draftBoostMultiplier ?: 1.0
         val effectiveDraftFactor = if (draftBoost > 1.0 && baseDraftFactor < 1.0) {
             (1.0 - (1.0 - baseDraftFactor) * draftBoost).coerceIn(0.60, 1.0)
         } else {
             baseDraftFactor
         }
+        val effectiveDraftPct = maxOf(
+            pState?.draftSavingsPct ?: 0,
+            aState?.draftSavingsPct ?: 0,
+            if (effectiveDraftFactor < 1.0) ((1.0 - effectiveDraftFactor) * 100.0).roundToInt() else 0,
+        )
+
+        // Spontane Free-Ride Blitz-Challenges (nur SIM, ausserhalb aktiver Segmente)
+        if (sess != null && !finishing && startUi == null) {
+            val mcRes = miniChallengeEngine.step(
+                dtS = if (sess.phase == IndoorPhase.RUNNING) dtS else 0.0,
+                running = sess.phase == IndoorPhase.RUNNING,
+                isSimMode = st.mode == IndoorMode.SIM,
+                inActiveSegment = activeSegment != null,
+                powerW = sess.powerW,
+                ftpW = prof.eftpW,
+                cadenceRpm = sess.cadenceRpm,
+                gradePct = sess.gradePct,
+                draftSavingsPct = effectiveDraftPct,
+                hasOtherRiders = pSim != null || aSim != null,
+            )
+            activeMiniChallenge = mcRes.active
+            mcRes.completed?.let { done ->
+                progressionTracker?.awardBonus(
+                    nowMs = sess.nowMs,
+                    xp = done.bonusXp,
+                    drops = done.bonusDrops,
+                    toast = texts.miniChallengeDoneToast(done.bonusXp, done.bonusDrops, done.comboCount),
+                )
+                de.trailscape.app.indoor.IndoorGameAudio.playChallengeComplete()
+            }
+        }
+
+        // Route-Badge-Fortschritt & sofortige Freischaltung bei 100 % der Strecke
+        val routeNotYetBadged = st.routeKey.isNotBlank() && st.routeKey !in _riderProgression.value.completedRoutes
+        val routeBadgeProg = if (routeNotYetBadged && !routeBadgeUnlockedThisRide && st.routeLengthM >= 500.0 && sess != null) {
+            (sess.totals.distanceM / st.routeLengthM).toFloat().coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        if (routeNotYetBadged && !routeBadgeUnlockedThisRide && st.routeLengthM >= 500.0 && sess != null &&
+            sess.phase == IndoorPhase.RUNNING && sess.totals.distanceM >= st.routeLengthM && startUi == null
+        ) {
+            routeBadgeUnlockedThisRide = true
+            routeBadgeBannerText = st.routeName
+            routeBadgeBannerUntilMs = sess.nowMs + 5_500L
+            progressionTracker?.awardBonus(
+                nowMs = sess.nowMs,
+                xp = 250L,
+                drops = 400L,
+                toast = null,
+            )
+            de.trailscape.app.indoor.IndoorGameAudio.playRouteBadgeFanfare()
+            de.trailscape.app.indoor.godot.GodotWorldBridge.enqueueConfetti()
+        }
+
         val draftSavingsW = if (sess != null && sess.phase == IndoorPhase.RUNNING && effectiveDraftFactor < 1.0) {
             estimateDraftSavingsW(
                 speedMps = sess.speedMps,
@@ -2561,6 +3187,7 @@ class IndoorViewModel(
         } else {
             0
         }
+        val updatedProg = lastProgressionState
         _ride.value = IndoorRideUi(
             routeName = st.routeName,
             session = rs.session,
@@ -2584,18 +3211,19 @@ class IndoorViewModel(
             trail = trailLive,
             room = if (st.roomRide) roomController?.ride?.value else null,
             ergWorkout = st.dayWorkout,
-            draftSavingsPct = pState?.draftSavingsPct ?: 0,
+            draftSavingsPct = effectiveDraftPct,
             draftSavingsW = draftSavingsW,
             activeSegment = activeSegment,
             nearbyRiders = nearby,
             minimapPoints = st.minimapPoints,
             pacerDistM = pState?.pacerDistM,
             pacerColorHex = pState?.tier?.badgeColorHex,
-            progression = progState,
+            progression = updatedProg,
             powerUp = puCtrl?.state ?: de.trailscape.core.indoor.PowerUpState(),
             powerHistoryW = powerHistoryRing.toList(),
             hrHistoryBpm = hrHistoryRing.toList(),
             ftpW = prof.eftpW,
+            riderWeightKg = prof.weightKg,
             rideOnActive = rideOnNow,
             ergStar = ergStarState,
             atmosphere = st.atmosphere,
@@ -2609,6 +3237,17 @@ class IndoorViewModel(
                     null
                 }
             },
+            chaseTarget = aState?.chaseTarget,
+            segmentTargetSec = segTargetSec,
+            segmentDeltaSec = segDeltaSec,
+            segmentFinalKick = activeSegment != null && activeSegment.remainingM <= 150.0,
+            segmentResultBanner = if (sess != null && sess.nowMs <= segmentResultBannerUntilMs) latestSegmentResultBanner else null,
+            hasKomCrown = hasKomCrown,
+            hasSprintCrown = hasSprintCrown,
+            miniChallenge = activeMiniChallenge,
+            routeBadgeProgress = routeBadgeProg,
+            routeBadgeUnlockedBanner = if (sess != null && sess.nowMs <= routeBadgeBannerUntilMs) routeBadgeBannerText else null,
+            powerUpAwardCount = powerUpAwardCount,
         )
     }
 
@@ -2741,6 +3380,7 @@ class IndoorViewModel(
         val st = rideStatic ?: return
         val next = !(soundEngine?.isEnabled() ?: st.soundEnabled)
         soundEngine?.setEnabled(next)
+        de.trailscape.app.indoor.IndoorGameAudio.enabled = next
         rideStatic = st.copy(soundEnabled = next)
         republishRide()
     }
@@ -2851,9 +3491,13 @@ class IndoorViewModel(
         }
     }
 
-    /** Die App verlaesst den Vordergrund — die Fahrt pausiert. */
+    /**
+     * Die App verlaesst den Vordergrund. Laeuft die Fahrt im Vordergrunddienst
+     * (docs/indoor/hintergrund.md), geht sie weiter und wird nur sofort
+     * gesichert; sonst pausiert sie wie bisher.
+     */
     fun onAppBackground() {
-        activeRuntime?.onAppBackground()
+        activeRuntime?.let { runtime -> if (runsInBackground) runtime.requestJournal() else runtime.onAppBackground() }
         activePreview?.onAppBackground()
         if (soundEngineLazy.isInitialized()) soundEngine?.pause()
     }
@@ -2892,6 +3536,11 @@ class IndoorViewModel(
             segmentTracker = null
             _summary.value = summaryOf(record, runtime.state.value)
             activeRuntime = null
+            endBackgroundRide()
+            // Zu kurz fuer eine Tour: nichts zu sichern. Sonst bleibt die
+            // Sicherung, bis gespeichert oder verworfen ist (Prozesstod in der
+            // Auswertung → wiederhergestellte Tour beim naechsten Start).
+            if (record != null && pendingRide == null && _summary.value?.tooShort == true) journal?.discard()
             roomController?.onRideEnded()
             _stage.value = IndoorStage.SUMMARY
         }
@@ -2914,22 +3563,45 @@ class IndoorViewModel(
         }
         val totals = record?.totals ?: rs.session?.totals
         val progBefore = _riderProgression.value
+        val badgeKey = if (routeBadgeUnlockedThisRide) {
+            st?.routeKey?.takeIf { it.isNotBlank() } ?: record?.routeId?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         progressionTracker?.let { tracker ->
-            _riderProgression.value = tracker.snapshot(
-                completedRouteId = record?.routeId,
+            val snap = tracker.snapshot(
+                completedRouteId = badgeKey,
                 previousCompleted = _riderProgression.value.completedRoutes,
             )
+            val extraKeys = buildSet {
+                addAll(snap.completedRoutes)
+                if (routeBadgeUnlockedThisRide && st?.routeKey?.isNotBlank() == true) add(st.routeKey)
+                record?.routeId?.takeIf { routeBadgeUnlockedThisRide && it.isNotBlank() }?.let(::add)
+            }
+            _riderProgression.value = snap.copy(completedRoutes = extraKeys)
+        }
+        val progAfter = _riderProgression.value
+        appContext?.let { ctx ->
+            runCatching { de.trailscape.app.indoor.ProgressionStore(ctx).save(progAfter) }
         }
         val movingS = totals?.movingS ?: 0
         val distanceM = totals?.distanceM ?: 0.0
         val finalDistKm = record?.stats?.distanceKm ?: (distanceM / 1000.0)
         val finalAscM = totals?.ascentM ?: 0.0
         val computedLoot = if (movingS >= MIN_INDOOR_RIDE_S) {
-            de.trailscape.core.GameQuestsAndShop.computeRideLoot(
+            val baseLoot = de.trailscape.core.GameQuestsAndShop.computeRideLoot(
                 distanceKm = finalDistKm,
                 ascentM = finalAscM,
                 newTilesCount = 0,
                 before = progBefore,
+            )
+            val earnedXp = (progAfter.totalXp - progBefore.totalXp).coerceAtLeast(0L)
+            val earnedDrops = (progAfter.totalDrops - progBefore.totalDrops).coerceAtLeast(0L)
+            baseLoot.copy(
+                totalXpGained = maxOf(baseLoot.totalXpGained, earnedXp),
+                dropsGained = maxOf(baseLoot.dropsGained, earnedDrops),
+                levelAfter = progAfter.level,
+                leveledUp = progAfter.level > progBefore.level,
             )
         } else {
             null
@@ -2974,6 +3646,10 @@ class IndoorViewModel(
                 null
             },
             lootSummary = computedLoot,
+            xpProgressBefore = progBefore.levelProgress,
+            xpProgressAfter = progAfter.levelProgress,
+            routeBadgeUnlockedName = if (routeBadgeUnlockedThisRide) name else null,
+            crownsEarned = earnedCrownLabels.toList(),
         )
     }
 
@@ -2986,6 +3662,7 @@ class IndoorViewModel(
         scope.launch {
             val ok = withContext(io) { runCatching { rideStorage.saveRide(ride) }.isSuccess }
             if (ok) {
+                journal?.discard()
                 _summary.update { it?.copy(saving = false, savedRideId = ride.id) }
                 // Teilbar? Dann fuer das Blatt „Teilen" der Tour festhalten (docs/ux/umbau.md).
                 if (current.canShareChallenge) {
@@ -3001,10 +3678,12 @@ class IndoorViewModel(
     /** Verwirft die Aufzeichnung — danach laesst sie sich nicht mehr speichern. */
     fun discardRide() {
         pendingRide = null
+        journal?.discard()
     }
 
     /** Eine neue Fahrt: zurueck zur Streckenwahl. */
     fun startOver() {
+        if (pendingRide != null) journal?.discard()
         calibrationRequested = false
         trail.stop()
         segmentTracker = null
@@ -3082,6 +3761,8 @@ class IndoorViewModel(
         rideCollectJob = null
         activeRuntime?.close()
         activeRuntime = null
+        endBackgroundRide()
+        journal?.discard()
         destroyRenderer()
         segmentTracker = null
         _ride.value = null
@@ -3110,9 +3791,19 @@ class IndoorViewModel(
         cancelRunningWorldJob()
         serverController.close()
         catalogController.release()
+        val runtime = activeRuntime
+        val ride = hostRide
+        if (runtime != null && ride != null && runsInBackground && !finishing && !runtime.state.value.finished) {
+            // Im Hintergrund weiterfahren: Die Fahrt bleibt im Dienst, nur die Oberflaeche geht.
+            parkBackgroundRide(runtime, ride)
+            return
+        }
         rideCollectJob?.cancel()
         activeRuntime?.close()
         activeRuntime = null
+        // Eine Sicherung bleibt liegen: Die Fahrt endete ungeplant (die
+        // Activity ging), beim naechsten Start der App wird sie zur Tour.
+        if (ride != null) endBackgroundRide()
         closePreview()
         destroyRenderer()
     }
@@ -3253,6 +3944,11 @@ class IndoorViewModel(
         super.onCleared()
     }
 
+    init {
+        // Am Ende der Klasse, damit alle Felder schon belegt sind.
+        _backgroundRide.value = readBackgroundRide()
+    }
+
     companion object {
         /** Schluessel des Demo-Schalters im [KeyValueStore]. */
         const val KEY_DEMO_TRAINER = "trailscape.indoor.demo_trainer"
@@ -3280,6 +3976,9 @@ class IndoorViewModel(
         const val KEY_OTHER_RIDERS = "trailscape.indoor.other_riders"
         const val KEY_GRAPHICS = "trailscape.indoor.graphics"
         const val KEY_REALISTIC_BIKE_PHYSICS = BikePhysicsPrefs.KEY
+
+        /** Schluessel des Schalters „Im Hintergrund weiterfahren" (`"false"` = aus, sonst an). */
+        const val KEY_BACKGROUND_RIDE = "trailscape.indoor.background_ride"
 
         /** „Automatisch“: Himmel waehrend der Fahrt alle 10 Minuten der Uhr nachfuehren. */
         const val SKY_REFRESH_MS = 10 * 60_000L
@@ -3375,6 +4074,9 @@ class IndoorViewModel(
                         syncConfig = { de.trailscape.core.getSyncConfig(AppServices.keyValueStore) },
                     ),
                     appContext = app,
+                    rideHost = IndoorRideHost.shared,
+                    journal = IndoorRideJournal.inFilesDir(app.filesDir),
+                    startBackgroundService = { IndoorRideService.start(app) },
                     powerMeterName = {
                         BleSensors.gemerkte(app)
                             .firstOrNull { it.typ == BleSensorTyp.LEISTUNG }

@@ -337,7 +337,9 @@ fun buildGpx(name: String, points: List<TrackPoint>, time: Long? = null): String
     sb.append("    <name>").append(escapeXmlText(name)).append("</name>\n")
     sb.append("    <trkseg>\n")
     for (point in points) {
-        val hasChildren = point.ele != null || point.time != null || point.hr != null ||
+        if (!point.lat.isFinite() || !point.lon.isFinite()) continue
+        val ele = point.ele?.takeIf { it.isFinite() }
+        val hasChildren = ele != null || point.time != null || point.hr != null ||
             point.cad != null || point.power != null
         sb.append("      <trkpt lat=\"")
             .append(escapeXmlAttr(point.lat.toString()))
@@ -349,8 +351,8 @@ fun buildGpx(name: String, points: List<TrackPoint>, time: Long? = null): String
             continue
         }
         sb.append(">\n")
-        if (point.ele != null) {
-            sb.append("        <ele>").append(point.ele).append("</ele>\n")
+        if (ele != null) {
+            sb.append("        <ele>").append(ele).append("</ele>\n")
         }
         if (point.time != null) {
             sb.append("        <time>").append(formatIso8601Utc(point.time)).append("</time>\n")

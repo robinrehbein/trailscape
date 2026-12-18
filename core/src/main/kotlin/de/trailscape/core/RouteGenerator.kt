@@ -628,7 +628,7 @@ suspend fun generateRoutes(
 
         val baseBearing = preferredDirection.centerBearingDeg?.let { center ->
             val spread = if (total == 1) 0.0 else ((i.toDouble() / (total - 1)) - 0.5) * 90.0
-            val jitter = ((roundSeed * GOLDEN_ANGLE_DEG) % 30.0) - 15.0
+            val jitter = (roundSeed * GOLDEN_ANGLE_DEG).mod(30.0) - 15.0
             (center + spread + jitter).mod(360.0)
         } ?: ((i * 360.0 / total) + seedOffset).mod(360.0)
         // 3 oder 4 Via-Punkte, deterministisch wechselnd — aendert die Rundenform.
@@ -692,6 +692,9 @@ suspend fun generateRoutes(
             // vor dem Distanzvergleich, damit der Radius auf die Laenge
             // nachgefuehrt wird, die am Ende wirklich gefahren wird.
             val route = trimSpurs(routed).route
+            if (!route.distanceKm.isFinite() || route.distanceKm <= 0) {
+                break
+            }
 
             val deviation = abs(route.distanceKm - targetKm) / targetKm
             if (best == null || deviation < best.deviation) {

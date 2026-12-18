@@ -1070,9 +1070,13 @@ class CorePathsTapBudgetTest {
         compose.onAllNodesWithText("Feierabendrunde").onFirst().performClick()
         taps++
         settle(500)
+        val rideAgainLabel = string(R.string.rides_detail_ride_again_action)
+        compose.waitUntil(timeoutMillis = 15_000) {
+            compose.onAllNodesWithText(rideAgainLabel).fetchSemanticsNodes().isNotEmpty()
+        }
 
         // Tap 2: "Nochmal fahren"
-        compose.onAllNodesWithText(string(R.string.rides_detail_ride_again_action)).onFirst().performClick()
+        compose.onAllNodesWithText(rideAgainLabel).onFirst().performClick()
         taps++
         settle(500)
 

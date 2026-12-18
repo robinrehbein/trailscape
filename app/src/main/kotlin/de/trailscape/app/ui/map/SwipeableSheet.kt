@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -146,6 +147,7 @@ internal fun SwipeableSheet(
     bottomInset: Dp = 0.dp,
     halfStop: Boolean = false,
     expandedHeight: Dp? = null,
+    maxTotalHeight: Dp? = null,
     onRevealFraction: ((Float) -> Unit)? = null,
     inSidePanel: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
@@ -180,6 +182,15 @@ internal fun SwipeableSheet(
         val head = if (headHeightPx > 0) with(density) { headHeightPx.toDp() } else FallbackHeadHeight
         val foot = if (footHeightPx > 0) with(density) { footHeightPx.toDp() } else 0.dp
         (total - head - foot).coerceAtLeast(0.dp)
+    }
+    val maxBodyHeight = if (fixedBodyHeight == null) {
+        maxTotalHeight?.let { total ->
+            val head = if (headHeightPx > 0) with(density) { headHeightPx.toDp() } else FallbackHeadHeight
+            val foot = if (footHeightPx > 0) with(density) { footHeightPx.toDp() } else 0.dp
+            (total - head - foot).coerceAtLeast(0.dp)
+        }
+    } else {
+        null
     }
     val withHalf = halfStop && with(density) { bodyHeightPx.toDp() } >= MinHalfStopBody
     // Ohne Mittelstufe gibt es sie auch als Zustand nicht: aus „halb" wird
@@ -357,7 +368,13 @@ internal fun SwipeableSheet(
                         // zeigt den Anfang des Koerpers und waechst mit dem
                         // Offset, statt den Inhalt zu stauchen.
                         .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                        .then(if (fixedBodyHeight != null) Modifier.height(fixedBodyHeight) else Modifier)
+                        .then(
+                            when {
+                                fixedBodyHeight != null -> Modifier.height(fixedBodyHeight)
+                                maxBodyHeight != null -> Modifier.heightIn(max = maxBodyHeight)
+                                else -> Modifier
+                            },
+                        )
                         .onSizeChanged { bodyHeightPx = it.height },
                 ) {
                     body()

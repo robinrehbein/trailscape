@@ -59,7 +59,8 @@ class HealthPermissionRequester(activity: ComponentActivity) : DefaultLifecycleO
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
-        HealthPermissionHub.detach(this)
+        val changingConfig = (owner as? android.app.Activity)?.isChangingConfigurations == true
+        HealthPermissionHub.detach(this, keepPending = changingConfig)
     }
 
     /** Zeigt den Dialog. Darf nur vom Main-Thread aufgerufen werden. */
@@ -93,18 +94,22 @@ object HealthPermissionHub {
         synchronized(lock) { requester = value }
     }
 
-    internal fun detach(value: HealthPermissionRequester) {
+    internal fun detach(value: HealthPermissionRequester, keepPending: Boolean = false) {
         val orphaned = synchronized(lock) {
             if (requester !== value) {
                 return
             }
             requester = null
-            val open = pending
-            pending = null
-            open
+            if (keepPending) {
+                null
+            } else {
+                val open = pending
+                pending = null
+                open
+            }
         }
-        // Verschwindet die Activity mit offenem Dialog, darf der wartende
-        // Aufrufer nicht ewig haengen bleiben.
+        // Verschwindet die Activity endgueltig mit offenem Dialog, darf der
+        // wartende Aufrufer nicht ewig haengen bleiben.
         orphaned?.complete(emptySet())
     }
 

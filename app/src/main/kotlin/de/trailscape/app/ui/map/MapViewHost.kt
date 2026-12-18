@@ -528,6 +528,7 @@ internal class MapController {
     }
 
     internal fun detach() {
+        cancelPendingCamera()
         map = null
         style = null
         appliedStyleKey = null

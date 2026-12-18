@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Share
@@ -467,7 +467,7 @@ fun CurrentWeekCard(
                                     onClick = { onStartOutdoorWorkout(fitWorkout) },
                                 ) {
                                     Icon(
-                                        Icons.Filled.DirectionsBike,
+                                        Icons.AutoMirrored.Filled.DirectionsBike,
                                         contentDescription = stringResource(R.string.training_workouts_start_outdoor),
                                         modifier = Modifier.size(18.dp),
                                     )

@@ -65,12 +65,12 @@ object FitEncoder {
      *   und Ziel um diesen Radius gekuerzt ([trimTrackEnds]).
      */
     fun encodeFitActivity(ride: Ride, privacyTrimMeters: Double = 0.0): ByteArray {
-        val rawPoints = if (privacyTrimMeters > 0.0 && !ride.indoor) {
+        // Bei aktiver Privatzone niemals auf die ungekuerzten Heimkoordinaten zurueckfallen.
+        val pts = if (privacyTrimMeters > 0.0 && !ride.indoor) {
             trimTrackEnds(ride.points, radiusM = privacyTrimMeters)
         } else {
             ride.points
         }
-        val pts = if (rawPoints.isNotEmpty()) rawPoints else ride.points
         val startMs = pts.firstOrNull()?.time ?: ride.createdAt
         val endMs = pts.lastOrNull()?.time ?: (startMs + (ride.stats.durationS ?: 0) * 1000L)
         val startFit = toFitTimestamp(startMs)
@@ -461,13 +461,19 @@ object FitEncoder {
     private fun toFitTimestamp(epochMs: Long): Long =
         ((epochMs / 1000L) - FIT_EPOCH_OFFSET_S).coerceAtLeast(0L)
 
-    private fun degToSemicircles(deg: Double): Int =
-        (deg * DEGREES_TO_SEMICIRCLES).roundToLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    private fun degToSemicircles(deg: Double): Int {
+        if (!deg.isFinite()) return 0
+        return (deg * DEGREES_TO_SEMICIRCLES).roundToLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    }
 
     private fun fixedStringBytes(text: String, length: Int): ByteArray {
         val raw = text.toByteArray(Charsets.UTF_8)
         val out = ByteArray(length)
-        val copyLen = minOf(raw.size, length - 1)
+        var copyLen = minOf(raw.size, length - 1)
+        // Keine Mehrbyte-UTF-8-Sequenz (z. B. Umlaute) in der Mitte abschneiden.
+        while (copyLen > 0 && copyLen < raw.size && (raw[copyLen].toInt() and 0xC0) == 0x80) {
+            copyLen--
+        }
         System.arraycopy(raw, 0, out, 0, copyLen)
         return out
     }

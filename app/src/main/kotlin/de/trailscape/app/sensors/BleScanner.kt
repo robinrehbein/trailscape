@@ -43,7 +43,8 @@ data class BleFund(
 // Aufrufe nur nach `hasBluetoothPermissions` (siehe [start]) und zusaetzlich
 // gegen SecurityException gesichert.
 @SuppressLint("MissingPermission")
-class BleScanner(private val context: Context) {
+class BleScanner(context: Context) {
+    private val context: Context = context.applicationContext ?: context
     private val main = Handler(Looper.getMainLooper())
     private val _treffer = MutableStateFlow<List<BleFund>>(emptyList())
     private val _fehler = MutableStateFlow<Int?>(null)

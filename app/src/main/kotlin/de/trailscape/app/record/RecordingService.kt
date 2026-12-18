@@ -426,7 +426,12 @@ class RecordingService : Service() {
         RecordingRepository.detachWatchSampleSink()
         // Dasselbe Netz fuer die Bluetooth-Sensoren (idempotent).
         BleSensors.release(BleNutzer.AUFZEICHNUNG)
-        journal.close()
+        // Journal auf dem recordingThread schliessen, damit ein gerade laufender
+        // Schreibvorgang nicht gegen close() rennt; quitSafely() arbeitet die
+        // Nachricht noch ab.
+        if (!handler.post { runCatching { journal.close() } }) {
+            runCatching { journal.close() }
+        }
         recordingThread.quitSafely()
         super.onDestroy()
     }

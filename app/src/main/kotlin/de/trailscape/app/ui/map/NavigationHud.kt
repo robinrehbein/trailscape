@@ -526,7 +526,7 @@ internal const val NAECHSTE_KURVE_SICHT_M = 1000.0
  * Anzeige und Ansage duerfen sich nicht widersprechen.
  */
 internal fun kurveAbstandKurzText(abstandM: Double): UiText {
-    if (abstandM < ANSAGE_GLEICH_M) return UiText.Res(R.string.map_nav_turn_now_label)
+    if (!abstandM.isFinite() || abstandM < ANSAGE_GLEICH_M) return UiText.Res(R.string.map_nav_turn_now_label)
     val gerundet = ((abstandM / 50.0).roundToInt() * 50).coerceAtLeast(50)
     return UiText.Res(R.string.map_nav_turn_in_label, listOf(gerundet))
 }
@@ -569,7 +569,8 @@ internal const val TEMPO_GLAETTUNG_FAKTOR = 0.3
  * unter [NAV_TEMPO_MIN_KMH]) gilt [ANSAGE_ANNAHME_KMH].
  */
 internal fun restzeitMin(remainingKm: Double, tempoKmh: Double?): Int {
-    val kmh = tempoKmh?.takeIf { it >= NAV_TEMPO_MIN_KMH } ?: ANSAGE_ANNAHME_KMH
+    if (!remainingKm.isFinite() || remainingKm <= 0.0) return 0
+    val kmh = tempoKmh?.takeIf { it.isFinite() && it >= NAV_TEMPO_MIN_KMH } ?: ANSAGE_ANNAHME_KMH
     return ceil(remainingKm / kmh * 60.0).toInt().coerceAtLeast(0)
 }
 

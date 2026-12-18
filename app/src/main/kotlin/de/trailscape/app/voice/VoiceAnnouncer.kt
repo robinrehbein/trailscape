@@ -151,16 +151,28 @@ object VoiceAnnouncer {
             val engine = tts
             if (engine == null) {
                 // Erste Ansage ueberhaupt: Engine bauen, Text bis zum
-                // Init-Callback zurueckstellen.
+                // Init-Callback zurueckstellen. Gegen synchrones onInit vor
+                // Rueckkehr des Konstruktors absichern.
                 wartend.addLast(text)
-                tts = try {
-                    TextToSpeech(appContext) { status -> onInit(status) }
+                var syncInitStatus: Int? = null
+                var assigning = true
+                val created = try {
+                    TextToSpeech(appContext) { status ->
+                        if (assigning) {
+                            syncInitStatus = status
+                        } else {
+                            onInit(status)
+                        }
+                    }
                 } catch (e: Exception) {
                     // Kein TTS-Dienst auf dem Geraet.
                     gescheitert = true
                     wartend.clear()
                     null
                 }
+                tts = created
+                assigning = false
+                syncInitStatus?.let { onInit(it) }
                 return
             }
 

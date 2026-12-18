@@ -87,6 +87,7 @@ object OfflineRoutingFiles {
      * Greift auf das Dateisystem zu und gehoert deshalb nicht auf den
      * Hauptthread.
      */
+    @Synchronized
     fun profileFile(context: Context, profile: RouteProfile): File? {
         val name = offlineBrouterProfile(profile) ?: return null
 
@@ -102,10 +103,16 @@ object OfflineRoutingFiles {
 
         val file = File(dir, name)
         if (name == GRAVEL_PROFILE_NAME) {
-            // Der Blob aus `:core` — eine Zeichenkette, kein Asset.
+            // Der Blob aus `:core` — eine Zeichenkette, kein Asset (atomar schreiben).
             val text = gravelProfileText()
-            if (isStale(file, freshUntilMs) || file.length() != text.toByteArray().size.toLong()) {
-                file.writeText(text)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (isStale(file, freshUntilMs) || file.length() != bytes.size.toLong()) {
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(file)) {
+                    file.writeBytes(bytes)
+                    tmp.delete()
+                }
             }
         } else if (isStale(file, freshUntilMs)) {
             copyAsset(context, name, file)

@@ -230,7 +230,12 @@ class HeartRateBroadcastService : Service() {
 
     private fun registriereBluetoothReceiver() {
         if (btReceiverRegistriert) return
-        registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            bluetoothReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         btReceiverRegistriert = true
     }
 
@@ -240,20 +245,26 @@ class HeartRateBroadcastService : Service() {
         btReceiverRegistriert = false
     }
 
+    private val resLock = Any()
+
     private fun halteeWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
-            setReferenceCounted(false)
-            acquire(MAX_WAKELOCK_MS)
+        synchronized(resLock) {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
+                setReferenceCounted(false)
+                acquire(MAX_WAKELOCK_MS)
+            }
         }
     }
 
     private fun gibWakeLockFrei() {
-        wakeLock?.let { wl ->
-            if (wl.isHeld) runCatching { wl.release() }
+        synchronized(resLock) {
+            wakeLock?.let { wl ->
+                if (wl.isHeld) runCatching { wl.release() }
+            }
+            wakeLock = null
         }
-        wakeLock = null
     }
 
     // --- Vordergrund + Ongoing Activity --------------------------------------

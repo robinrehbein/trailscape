@@ -210,7 +210,7 @@ internal fun ElevationProfile(
                     val endX = (band.endFraction.coerceIn(0f, 1f) * width)
                     val bandWidth = (endX - startX).coerceAtLeast(1f)
                     val color = when (band.surfaceClass) {
-                        SurfaceClass.PAVED -> Color(0xFF475569)
+                        SurfaceClass.PAVED -> labelColor.copy(alpha = 0.72f)
                         SurfaceClass.UNPAVED -> Color(0xFFD97706)
                         SurfaceClass.UNKNOWN -> gridColor
                     }

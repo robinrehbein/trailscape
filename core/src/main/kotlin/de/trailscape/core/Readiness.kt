@@ -129,7 +129,7 @@ fun assessRestingHeartRate(
     val baseline = median(baselineValues)!!
     val sigma = max(madSigma(baselineValues, baseline) ?: 0.0, 1.5)
 
-    val recent = values.filter { dayDifference(ref, it.day) <= 2 }
+    val recent = values.filter { dayDifference(ref, it.day) in 0..2 }
     if (recent.isEmpty()) {
         return RestingHrAssessment.unavailable(
             t.restingHrNoRecent(),
@@ -295,11 +295,11 @@ data class HrvAssessment(
 
     /** Untere Bandgrenze in ms. */
     val bandLowRmssd: Double?
-        get() = baselineLn?.let { exp(it - hrvBandFactor * sigmaLn!!) }
+        get() = if (baselineLn != null && sigmaLn != null) exp(baselineLn - hrvBandFactor * sigmaLn) else null
 
     /** Obere Bandgrenze in ms. */
     val bandHighRmssd: Double?
-        get() = baselineLn?.let { exp(it + hrvBandFactor * sigmaLn!!) }
+        get() = if (baselineLn != null && sigmaLn != null) exp(baselineLn + hrvBandFactor * sigmaLn) else null
 
     /** Abweichung des Rollmittels von der Baseline in Prozent. */
     val deviationPercent: Double?
@@ -997,7 +997,9 @@ fun recommendToday(
         )
     }
     if ((score != null && score < 60) ||
+        sleep == RecoveryFlag.ROT ||
         sleep == RecoveryFlag.ORANGE ||
+        rhr == RecoveryFlag.ORANGE ||
         hrv == RecoveryFlag.ORANGE
     ) {
         return DailyRecommendation(

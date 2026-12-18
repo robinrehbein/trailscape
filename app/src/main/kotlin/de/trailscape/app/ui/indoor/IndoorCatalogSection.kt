@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.Landscape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -94,6 +95,7 @@ internal fun IndoorCatalogList(
     initialDetailId: String? = null,
     equippedBikeId: String? = null,
     onEquipRecommendedBike: ((GarageCatalog.BikeSpec) -> Unit)? = null,
+    completedRoutes: Set<String> = emptySet(),
 ) {
     val formats = LocalAppFormats.current
     val lang = formats.language.tag
@@ -123,6 +125,7 @@ internal fun IndoorCatalogList(
                     selected = selectedKey == "catalog:${row.item.id}",
                     onSelect = onSelect,
                     onDetails = { detailId = row.item.id },
+                    completedRoutes = completedRoutes,
                 )
             }
             // Eine Strecke, die der Filter gerade ausblendet, bleibt im Detail offen.
@@ -156,6 +159,7 @@ internal fun LazyGridScope.indoorCatalogGridItems(
     onSelect: (IndoorRouteOption) -> Unit,
     onOpenDetail: (String) -> Unit,
     initialFilterOpen: Boolean = false,
+    completedRoutes: Set<String> = emptySet(),
 ) {
     when {
         catalog.loading -> item(span = { GridItemSpan(2) }) {
@@ -187,6 +191,7 @@ internal fun LazyGridScope.indoorCatalogGridItems(
                     selected = selectedKey == "catalog:${row.item.id}",
                     onSelect = onSelect,
                     onDetails = { onOpenDetail(row.item.id) },
+                    completedRoutes = completedRoutes,
                 )
             }
         }
@@ -210,6 +215,7 @@ internal fun CatalogCard(
     onSelect: (IndoorRouteOption) -> Unit,
     onDetails: () -> Unit,
     modifier: Modifier = Modifier,
+    completedRoutes: Set<String> = emptySet(),
 ) {
     val item = row.item
     val formats = LocalAppFormats.current
@@ -256,7 +262,26 @@ internal fun CatalogCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        CatalogRiddenPill(row)
+                        val isDarkSurface = MaterialTheme.colorScheme.surface.red * 0.299f +
+                            MaterialTheme.colorScheme.surface.green * 0.587f +
+                            MaterialTheme.colorScheme.surface.blue * 0.114f < 0.5f
+                        when {
+                            row.bestS != null -> CatalogRiddenPill(row)
+                            "catalog:${item.id}" in completedRoutes -> {
+                                val german = formats.language.tag.startsWith("de", ignoreCase = true)
+                                val tierLabel = de.trailscape.core.MasteryTier.BRONZE.label(german)
+                                TagPill(
+                                    text = stringResource(R.string.indoor_app_route_done_badge, tierLabel),
+                                    containerColor = Color(0xFFD97706).copy(alpha = 0.18f),
+                                    contentColor = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                )
+                            }
+                            else -> TagPill(
+                                text = stringResource(R.string.indoor_app_route_new_xp_badge),
+                                containerColor = Color(0xFFFC6719).copy(alpha = 0.16f),
+                                contentColor = if (isDarkSurface) Color(0xFFFB923C) else Color(0xFFEA580C),
+                            )
+                        }
                     }
                     val detailsCd = stringResource(R.string.indoor_i10_details_cd, name)
                     TextButton(onClick = onDetails, modifier = Modifier.semantics { contentDescription = detailsCd }) {

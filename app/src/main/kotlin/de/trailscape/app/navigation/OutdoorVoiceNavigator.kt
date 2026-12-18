@@ -351,13 +351,24 @@ class OutdoorVoiceNavigator(
             val engine = tts
             if (engine == null) {
                 pending.addLast(speech)
-                tts = try {
-                    TextToSpeech(appContext) { status -> onInit(status) }
+                var syncInitStatus: Int? = null
+                var assigning = true
+                val created = try {
+                    TextToSpeech(appContext) { status ->
+                        if (assigning) {
+                            syncInitStatus = status
+                        } else {
+                            onInit(status)
+                        }
+                    }
                 } catch (_: Exception) {
                     failed = true
                     pending.clear()
                     null
                 }
+                tts = created
+                assigning = false
+                syncInitStatus?.let { onInit(it) }
                 return
             }
 

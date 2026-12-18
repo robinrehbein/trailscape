@@ -85,6 +85,7 @@ import de.trailscape.app.ui.theme.DefaultCockpitColors
 import de.trailscape.app.ui.theme.LocalCockpitColors
 import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.indoor.GhostState
+import de.trailscape.core.indoor.IndoorMode
 import de.trailscape.core.indoor.IndoorSessionState
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -157,12 +158,28 @@ internal fun hudStyle(base: TextStyle, color: Color = LocalCockpitColors.current
  * breite Querformate: Leistung (68 sp `tnum`), Tempo, Kadenz, Puls und
  * Steigung/Belag sauber durch 1-dp-Rahmenlinien getrennt.
  */
+/** Coggan-Leistungszone (Z1..Z6) plus Signalfarbe fuer das Power-Feld im HUD. */
+internal fun powerZoneBadge(powerW: Int?, ftpW: Double): Pair<String, Color>? {
+    if (powerW == null || powerW <= 0 || !ftpW.isFinite() || ftpW < 50.0) return null
+    val pct = powerW / ftpW
+    return when {
+        pct < 0.56 -> "Z1" to Color(0xFF94A3B8)
+        pct < 0.76 -> "Z2" to Color(0xFF38BDF8)
+        pct < 0.91 -> "Z3" to Color(0xFF10B981)
+        pct < 1.06 -> "Z4" to Color(0xFFF59E0B)
+        pct < 1.21 -> "Z5" to Color(0xFFFC6719)
+        else -> "Z6" to Color(0xFFF43F5E)
+    }
+}
+
 @Composable
 internal fun WideCockpitMetricsBar(
     session: IndoorSessionState,
     powerColor: Color,
     modifier: Modifier = Modifier,
     compactHeight: Boolean = false,
+    ftpW: Double = 220.0,
+    riderWeightKg: Double = 75.0,
 ) {
     val cockpit = LocalCockpitColors.current
     val formats = LocalAppFormats.current
@@ -172,6 +189,14 @@ internal fun WideCockpitMetricsBar(
     val powerMin = if (compactHeight) 28.sp else 44.sp
     val secondaryMax = if (compactHeight) 28.sp else 38.sp
     val secondaryMin = if (compactHeight) 18.sp else 20.sp
+    val zone = powerZoneBadge(session.powerW, ftpW)
+    val effectivePowerColor = if (session.mode == IndoorMode.SIM && zone != null) zone.second else powerColor
+    val wkgText = if (session.powerW != null && session.powerW!! > 0 && riderWeightKg > 25.0) {
+        "${formats.decimal(session.powerW!! / riderWeightKg, 1)} W/kg"
+    } else {
+        null
+    }
+    val powerBadgeText = listOfNotNull(zone?.first, wkgText).joinToString(" · ").takeIf { it.isNotBlank() }
 
     Surface(
         color = cockpit.hudBar,
@@ -180,18 +205,20 @@ internal fun WideCockpitMetricsBar(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // 1. Leistung (prominent, 64–72 sp tnum auf Tablet)
+            // 1. Leistung (prominent, 64–72 sp tnum auf Tablet) + Zone/Wkg-Pille
             CockpitBarValueCell(
                 label = stringResource(R.string.indoor_app_hud_power),
                 value = formatIndoorInt(session.powerW),
                 unit = stringResource(R.string.indoor_app_unit_watts),
-                valueColor = powerColor,
+                valueColor = effectivePowerColor,
                 baseStyle = (if (compactHeight) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge)
                     .copy(fontWeight = FontWeight.Bold),
                 minFontSize = powerMin,
                 maxFontSize = powerMax,
                 padH = padH,
                 padV = padV,
+                badgeText = powerBadgeText,
+                badgeColor = zone?.second ?: effectivePowerColor,
                 modifier = Modifier.weight(1.45f),
             )
             CockpitVerticalDivider(cockpit.border)
@@ -259,9 +286,20 @@ internal fun CompactCockpitMetrics(
     session: IndoorSessionState,
     powerColor: Color,
     modifier: Modifier = Modifier,
+    ftpW: Double = 220.0,
+    riderWeightKg: Double = 75.0,
 ) {
     val cockpit = LocalCockpitColors.current
     val formats = LocalAppFormats.current
+    val zone = powerZoneBadge(session.powerW, ftpW)
+    val effectivePowerColor = if (session.mode == IndoorMode.SIM && zone != null) zone.second else powerColor
+    val wkgText = if (session.powerW != null && session.powerW!! > 0 && riderWeightKg > 25.0) {
+        "${formats.decimal(session.powerW!! / riderWeightKg, 1)} W/kg"
+    } else {
+        null
+    }
+    val powerBadgeText = listOfNotNull(zone?.first, wkgText).joinToString(" · ").takeIf { it.isNotBlank() }
+
     Surface(
         color = cockpit.hudBar,
         shape = MaterialTheme.shapes.large,
@@ -275,12 +313,14 @@ internal fun CompactCockpitMetrics(
                     label = stringResource(R.string.indoor_app_hud_power),
                     value = formatIndoorInt(session.powerW),
                     unit = stringResource(R.string.indoor_app_unit_watts),
-                    valueColor = powerColor,
+                    valueColor = effectivePowerColor,
                     baseStyle = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
                     minFontSize = 36.sp,
                     maxFontSize = 60.sp,
                     padH = 12.dp,
                     padV = 8.dp,
+                    badgeText = powerBadgeText,
+                    badgeColor = zone?.second ?: effectivePowerColor,
                     modifier = Modifier.weight(1.4f),
                 )
                 CockpitVerticalDivider(cockpit.border)
@@ -342,6 +382,8 @@ private fun CockpitBarValueCell(
     padH: Dp,
     padV: Dp,
     modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    badgeColor: Color = Color.Transparent,
 ) {
     val cockpit = LocalCockpitColors.current
     val cd = stringResource(R.string.indoor_app_hud_metric_cd, label, value, unit)
@@ -352,13 +394,35 @@ private fun CockpitBarValueCell(
             .clearAndSetSemantics { contentDescription = cd },
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = cockpit.inkMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = cockpit.inkMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (badgeText != null) {
+                Surface(
+                    color = badgeColor.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold), badgeColor).tabular(),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
         Row(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(4.dp),

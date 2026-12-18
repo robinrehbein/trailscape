@@ -50,6 +50,8 @@ class StringResourceParityTest {
         "strings_indoor_app.xml" to "indoor_app_",
         "strings_indoor_ble.xml" to "indoor_ble_",
         "strings_indoor_render.xml" to "indoor_render_",
+        // Indoor-Fahrt im Hintergrund (docs/indoor/hintergrund.md).
+        "strings_idee05.xml" to "idee05_",
         "strings_idee10.xml" to "indoor_i10_",
         // Idee 3 „Eine Auswertung für alles": Art-Filter der Tourenliste, FTP-Herkunft.
         "strings_idee03.xml" to "idee03_",

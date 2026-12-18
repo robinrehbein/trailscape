@@ -20,8 +20,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +57,12 @@ internal fun TrainingCalendarCard(
     rides: List<RideInfo>,
     modifier: Modifier = Modifier,
 ) {
-    var month by remember { mutableStateOf(YearMonth.now()) }
+    val today = remember { LocalDate.now() }
+    var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+    val month = remember(today, monthOffset) { YearMonth.from(today).plusMonths(monthOffset.toLong()) }
     val zone = ZoneId.systemDefault()
+    val isGerman = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
+    val locale = if (isGerman) java.util.Locale.GERMAN else java.util.Locale.ENGLISH
 
     val ridesByDay = remember(rides, month) {
         rides.filter { !it.planned }
@@ -67,7 +73,7 @@ internal fun TrainingCalendarCard(
     val monthCount = ridesByDay.values.sumOf { it.size }
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -75,21 +81,31 @@ internal fun TrainingCalendarCard(
             ) {
                 Eyebrow(stringResource(R.string.training_calendar_title))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { month = month.minusMonths(1) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+                    IconButton(onClick = { monthOffset-- }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = if (isGerman) "Vorheriger Monat" else "Previous month",
+                        )
                     }
                     Text(
                         text = "${month.monthValue.toString().padStart(2, '0')}/${month.year}",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
-                    IconButton(onClick = { month = month.plusMonths(1) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    IconButton(onClick = { monthOffset++ }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (isGerman) "Nächster Monat" else "Next month",
+                        )
                     }
                 }
             }
 
-            // Wochentage Mo–So
-            val weekdays = listOf("M", "D", "M", "D", "F", "S", "S")
+            // Wochentage Mo–So (lokalisiert nach App-Sprache)
+            val weekdays = remember(locale) {
+                java.time.DayOfWeek.entries.map {
+                    it.getDisplayName(java.time.format.TextStyle.NARROW, locale)
+                }
+            }
             Row(modifier = Modifier.fillMaxWidth()) {
                 for (w in weekdays) {
                     Text(
@@ -106,7 +122,6 @@ internal fun TrainingCalendarCard(
             val leadingBlanks = (firstDay.dayOfWeek.value - 1).coerceIn(0, 6)
             val totalCells = leadingBlanks + month.lengthOfMonth()
             val rows = (totalCells + 6) / 7
-            val today = LocalDate.now()
 
             for (r in 0 until rows) {
                 Row(

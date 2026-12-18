@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -35,8 +36,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -740,6 +741,7 @@ fun MapScreen(appViewModel: AppViewModel) {
     var activeGhostRideId by rememberSaveable { mutableStateOf<String?>(null) }
     val rerouteController = remember { RerouteController() }
     var reroutingBusy by remember { mutableStateOf(false) }
+    var pendingReroutedAnnouncement by remember { mutableStateOf(false) }
     var liveGhostDelta by remember { mutableStateOf<OutdoorGhostDelta?>(null) }
     var liveSegmentState by remember { mutableStateOf<LiveClimbSegmentState?>(null) }
     val segmentRegistry by appViewModel.segmentRegistry.collectAsStateWithLifecycle()
@@ -1332,6 +1334,10 @@ fun MapScreen(appViewModel: AppViewModel) {
         // Routenwechsel und saubere Deduplizierung je Kurve & Stufe im
         // `OutdoorVoiceNavigator`.
         voiceNavigator.reset()
+        if (pendingReroutedAnnouncement) {
+            pendingReroutedAnnouncement = false
+            voiceNavigator.announceRerouted(!sprachansagenAn)
+        }
 
         val ghostTracker: OutdoorGhostTracker? = withContext(Dispatchers.IO) {
             val ghostId = activeGhostRideId ?: target.rideId
@@ -1452,9 +1458,11 @@ fun MapScreen(appViewModel: AppViewModel) {
                     nowMs = jetztMs,
                 )
 
-                if (ghostTracker != null) {
+                if (ghostTracker != null && isRecording) {
                     val elapsedS = (RecordingRepository.elapsedMs.value / 1000L).toInt()
                     liveGhostDelta = ghostTracker.evaluate(state.doneKm * 1000.0, elapsedS)
+                } else {
+                    liveGhostDelta = null
                 }
                 liveSegmentState = segmentTracker.update(lat, lon, jetztMs)
 
@@ -1475,19 +1483,24 @@ fun MapScreen(appViewModel: AppViewModel) {
                                     )
                                 }
                                 val merged = spliceReroute(detour.route.points, target.points, rejoinIdx)
-                                if (merged.size >= 2 && navTarget === target) {
+                                val stillActive = navTarget === target
+                                if (merged.size >= 2 && stillActive) {
+                                    pendingReroutedAnnouncement = true
                                     navTarget = target.copy(points = merged)
                                     if (target.rideId == null) {
                                         plannedRoute = plannedRoute?.copy(points = merged)
                                     }
-                                    voiceNavigator.announceRerouted(!sprachansagenAn)
                                     appViewModel.showMessage(UiText.Res(R.string.map_nav_rerouted_status))
                                 }
-                                rerouteController.markFinished(success = true, nowMs = System.currentTimeMillis())
+                                if (stillActive) {
+                                    rerouteController.markFinished(success = true, nowMs = System.currentTimeMillis())
+                                }
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (_: Exception) {
-                                rerouteController.markFinished(success = false, nowMs = System.currentTimeMillis())
+                                if (navTarget === target) {
+                                    rerouteController.markFinished(success = false, nowMs = System.currentTimeMillis())
+                                }
                             } finally {
                                 reroutingBusy = false
                             }
@@ -1604,6 +1617,7 @@ fun MapScreen(appViewModel: AppViewModel) {
      * ihrer Route.
      */
     fun stopNavigation() {
+        pendingReroutedAnnouncement = false
         voiceNavigator.reset()
         rerouteController.reset()
         reroutingBusy = false
@@ -3122,6 +3136,8 @@ fun MapScreen(appViewModel: AppViewModel) {
     // ------------------------------------------------------------------ Aufbau
     val density = LocalDensity.current
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    var mapBoxHeightPx by remember { mutableIntStateOf(0) }
+    val availableHeight = if (mapBoxHeightPx > 0) with(density) { mapBoxHeightPx.toDp() } else screenHeight
 
     // Ob die Tastatur steht. Bewusst `WindowInsets.isImeVisible` und nicht
     // `WindowInsets.ime`: Die Huelle (`ui/TrailscapeApp.kt`) hat den
@@ -3168,14 +3184,15 @@ fun MapScreen(appViewModel: AppViewModel) {
     // Unten entweder die Tastatur (die Huelle hat dafuer schon `imePadding`
     // gelegt) oder die Bodenfreiheit der schwebenden Kapsel — nie beides,
     // genau wie im Padding des Stapels weiter unten.
+    val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val overlayBottomInset = if (imeVisible) {
         WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     } else {
-        LocalFloatingNavigationBarSpace.current
+        maxOf(LocalFloatingNavigationBarSpace.current, systemBottomInset)
     }
 
     val overlaySheetBudget = (
-        screenHeight -
+        availableHeight -
             overlayTopInset -
             overlayBottomInset -
             overlayHeaderHeight -
@@ -3188,7 +3205,7 @@ fun MapScreen(appViewModel: AppViewModel) {
     // darueber blenden dabei aus ([exploreReveal]), ihr Platz gehoert dann dem
     // Blatt. Oben bleibt nur der Bildschirmrand frei.
     val exploreExpandedHeight = (
-        screenHeight -
+        availableHeight -
             overlayTopInset -
             overlayBottomInset -
             OverlayScreenPadding -
@@ -3206,7 +3223,7 @@ fun MapScreen(appViewModel: AppViewModel) {
     val generationRest =
         (overlaySheetBudget - GenerationPeekFixedHeight).coerceAtLeast(MinSheetBodyHeight)
 
-    val sheetBottomInset = if (imeVisible) 0.dp else LocalFloatingNavigationBarSpace.current
+    val sheetBottomInset = if (imeVisible) 0.dp else maxOf(LocalFloatingNavigationBarSpace.current, systemBottomInset)
     val ride = selectedRide
     val place = selectedPlace
     val dockedSheet = when {
@@ -3264,6 +3281,7 @@ fun MapScreen(appViewModel: AppViewModel) {
         inSidePanel: Boolean,
         bottomInsetForSheet: Dp,
         planningMaxHeight: Dp,
+        planningTotalMaxHeight: Dp,
         candidatesMaxHeight: Dp,
         bodyMaxHeight: Dp,
     ) {
@@ -3310,6 +3328,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                     busy = planBusy,
                     error = planError,
                     maxHeight = planningMaxHeight,
+                    maxTotalHeight = planningTotalMaxHeight,
                     progress = planProgress,
                     generated = routeFromGenerator,
                     source = routeSource,
@@ -3536,7 +3555,8 @@ fun MapScreen(appViewModel: AppViewModel) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .onSizeChanged { mapBoxHeightPx = it.height },
         ) {
             if (!inlineRideModeActive) {
                 mapPane(Modifier.fillMaxSize())
@@ -3637,7 +3657,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Filled.DirectionsBike,
+                                Icons.AutoMirrored.Filled.DirectionsBike,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(18.dp),
@@ -3798,8 +3818,13 @@ fun MapScreen(appViewModel: AppViewModel) {
                     )
                 }
             } else if (isExpanded) {
+                val sidePanelBottomInset = if (imeVisible) {
+                    WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+                } else {
+                    systemBottomInset
+                }
                 val sidePanelMaxHeight = (
-                    screenHeight - overlayTopInset - OverlayScreenPadding * 2
+                    availableHeight - overlayTopInset - sidePanelBottomInset - OverlayScreenPadding * 2
                     ).coerceAtLeast(MinOverlaySheetBudget)
                 val sidePanelGenRest =
                     (sidePanelMaxHeight - GenerationPeekFixedHeight).coerceAtLeast(MinSheetBodyHeight)
@@ -3811,7 +3836,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                             .padding(
                                 start = OverlayScreenPadding,
                                 top = overlayTopInset + OverlayScreenPadding,
-                                bottom = OverlayScreenPadding,
+                                bottom = sidePanelBottomInset + OverlayScreenPadding,
                             )
                             .width(MapSidePanelWidth)
                             .heightIn(max = sidePanelMaxHeight),
@@ -3841,6 +3866,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                                 bottomInsetForSheet = 0.dp,
                                 planningMaxHeight = (sidePanelMaxHeight - planningFixedHeight)
                                     .coerceAtLeast(MinSheetBodyHeight),
+                                planningTotalMaxHeight = sidePanelMaxHeight,
                                 candidatesMaxHeight = sidePanelGenRest * GENERATION_CANDIDATES_SHARE,
                                 bodyMaxHeight = sidePanelGenRest * GENERATION_BODY_SHARE,
                             )
@@ -4054,6 +4080,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                                     bottomInsetForSheet = sheetBottomInset,
                                     planningMaxHeight = (overlaySheetBudget - planningFixedHeight)
                                         .coerceAtLeast(MinSheetBodyHeight),
+                                    planningTotalMaxHeight = overlaySheetBudget,
                                     candidatesMaxHeight = generationRest * GENERATION_CANDIDATES_SHARE,
                                     bodyMaxHeight = generationRest * GENERATION_BODY_SHARE,
                                 )
@@ -4916,13 +4943,13 @@ private val GenerationPeekFixedHeight = 184.dp
  * (`heightIn(min = 56.dp)` plus 4 dp) — siehe `PlanningHeader` in
  * `PlanningPanel.kt`.
  */
-private val PlanningPeekFixedHeight = 84.dp
+private val PlanningPeekFixedHeight = 120.dp
 
 /**
  * Aktionszeile am Fuss des Planungsblatts (`PlanningActionFooter`, sobald eine
  * Route vorliegt): `PrimaryButtonMinHeight` (52 dp) plus 4 dp oben und 14 dp unten.
  */
-private val PlanningFooterFixedHeight = 70.dp
+private val PlanningFooterFixedHeight = 76.dp
 
 /**
  * Tour-Blatt (`RideCard`): Griff (24), Titelzeile (52), Kennzahlenreihe (~44),

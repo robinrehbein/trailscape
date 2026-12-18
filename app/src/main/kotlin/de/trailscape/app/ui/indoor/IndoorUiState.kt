@@ -510,6 +510,7 @@ data class IndoorRideUi(
     val powerHistoryW: List<Int> = emptyList(),
     val hrHistoryBpm: List<Int?> = emptyList(),
     val ftpW: Double = 220.0,
+    val riderWeightKg: Double = 75.0,
     val rideOnActive: Boolean = false,
     /** ERG-Intervall-Goldsterne & Combo-Zaehler. */
     val ergStar: de.trailscape.core.indoor.ErgStarState = de.trailscape.core.indoor.ErgStarState(),
@@ -521,6 +522,19 @@ data class IndoorRideUi(
     val ergTargetCadenceRpm: Int? = null,
     /** Fahrt laeuft ueber einen reinen BLE-Leistungsmesser (kein steuerbarer Widerstand). */
     val isPowerMeterSource: Boolean = false,
+    /** Naechster vorausfahrender Mitfahrer als greifbares Aufholziel im freien Peloton. */
+    val chaseTarget: de.trailscape.core.indoor.AmbientChaseTarget? = null,
+    /** Live-Zielzeit und -Delta fuer das aktive Segment. */
+    val segmentTargetSec: Int? = null,
+    val segmentDeltaSec: Int? = null,
+    val segmentFinalKick: Boolean = false,
+    val segmentResultBanner: de.trailscape.core.indoor.SegmentFinishResult? = null,
+    val hasKomCrown: Boolean = false,
+    val hasSprintCrown: Boolean = false,
+    val miniChallenge: de.trailscape.core.indoor.ActiveMiniChallenge? = null,
+    val routeBadgeProgress: Float? = null,
+    val routeBadgeUnlockedBanner: String? = null,
+    val powerUpAwardCount: Int = 0,
 )
 
 // ---------------------------------------------------------------------------
@@ -572,6 +586,10 @@ data class IndoorSummaryUi(
     val canShareChallenge: Boolean = false,
     /** Post-Ride RPG-Loot (XP, Drops, Level-Up), falls die Fahrt gewertet wurde. */
     val lootSummary: de.trailscape.core.RideLootSummary? = null,
+    val xpProgressBefore: Float = 0f,
+    val xpProgressAfter: Float = 0f,
+    val routeBadgeUnlockedName: String? = null,
+    val crownsEarned: List<String> = emptyList(),
 )
 
 // ---------------------------------------------------------------------------

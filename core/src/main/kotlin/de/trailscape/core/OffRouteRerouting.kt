@@ -77,7 +77,7 @@ class RerouteController(
     fun shouldReroute(navState: NavState, nowMs: Long, inFlight: Boolean): Boolean {
         if (inFlight) return false
         if (!navState.offRoute) return false
-        if (navState.distanceToRouteM < minDistanceM) return false
+        if (!navState.distanceToRouteM.isFinite() || navState.distanceToRouteM < minDistanceM) return false
         val last = lastAttemptMs ?: return true
         val waitMs = if (lastFailed) errorBackoffMs else cooldownMs
         return nowMs - last >= waitMs

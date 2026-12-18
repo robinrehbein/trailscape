@@ -76,7 +76,7 @@ internal class ReminderWorker(
             }
 
             ReminderScheduler.reschedule(applicationContext, settings, now)
-        }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
 
         Result.success()
     }

@@ -62,18 +62,19 @@ object FtpRampTest {
     internal fun buildOneSecondPowerSeries(points: List<TrackPoint>): DoubleArray {
         val withPower = points.filter { it.power != null }
         if (withPower.isEmpty()) return DoubleArray(0)
-        val firstT = withPower.first().time
-        val lastT = withPower.last().time
+        val timed = withPower.filter { it.time != null }.sortedBy { it.time!! }
+        val firstT = timed.firstOrNull()?.time
+        val lastT = timed.lastOrNull()?.time
         if (firstT == null || lastT == null || lastT <= firstT) {
             return DoubleArray(withPower.size) { withPower[it].power!!.toDouble().coerceAtLeast(0.0) }
         }
         val totalS = ((lastT - firstT) / 1000L).toInt().coerceIn(1, 24 * 3600)
         val out = DoubleArray(totalS + 1)
         var lastIdx = 0
-        var lastVal = withPower.first().power!!.toDouble().coerceAtLeast(0.0)
+        var lastVal = timed.first().power!!.toDouble().coerceAtLeast(0.0)
         out[0] = lastVal
-        for (p in withPower) {
-            val t = p.time ?: continue
+        for (p in timed) {
+            val t = p.time!!
             val idx = ((t - firstT) / 1000L).toInt().coerceIn(0, totalS)
             val v = p.power!!.toDouble().coerceAtLeast(0.0)
             if (idx > lastIdx) {

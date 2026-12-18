@@ -123,6 +123,9 @@ class TodayScreenBehaviorTest {
         compose.waitForIdle()
 
         val cta = compose.activity.getString(R.string.today_offer_action)
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText(cta).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText(cta).assertExists().performClick()
         compose.waitForIdle()
 

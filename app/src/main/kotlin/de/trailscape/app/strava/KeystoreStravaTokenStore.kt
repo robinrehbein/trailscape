@@ -38,6 +38,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class KeystoreStravaTokenStore(private val prefs: SharedPreferences) : StravaTokenStore {
 
+    @Synchronized
     override fun read(): StravaTokens? {
         val stored = prefs.getString(PREFS_KEY, null) ?: return null
         return try {
@@ -48,12 +49,28 @@ class KeystoreStravaTokenStore(private val prefs: SharedPreferences) : StravaTok
             val plain = cipher.doFinal(raw, IV_LENGTH, raw.size - IV_LENGTH)
             StravaTokens.fromJsonStringOrNull(String(plain, Charsets.UTF_8))
                 ?: throw IllegalStateException("unlesbarer Inhalt")
-        } catch (e: Exception) {
+        } catch (e: javax.crypto.AEADBadTagException) {
             clear()
+            null
+        } catch (e: java.security.InvalidKeyException) {
+            clear()
+            null
+        } catch (e: java.security.UnrecoverableKeyException) {
+            clear()
+            null
+        } catch (e: IllegalArgumentException) {
+            clear()
+            null
+        } catch (e: IllegalStateException) {
+            clear()
+            null
+        } catch (_: Exception) {
+            // Voruebergehender Keystore-/Binder-Fehler: Token nicht endgueltig loeschen.
             null
         }
     }
 
+    @Synchronized
     override fun write(tokens: StravaTokens) {
         val encoded = try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -71,6 +88,7 @@ class KeystoreStravaTokenStore(private val prefs: SharedPreferences) : StravaTok
         prefs.edit().putString(PREFS_KEY, encoded).commit()
     }
 
+    @Synchronized
     override fun clear() {
         prefs.edit().remove(PREFS_KEY).commit()
     }

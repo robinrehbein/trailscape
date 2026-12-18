@@ -3,11 +3,15 @@ package de.trailscape.app.ui.today
 import de.trailscape.app.ui.training.fitnessTestWeek
 import de.trailscape.app.ui.training.goalTitleParts
 import de.trailscape.app.ui.training.planSessionTargets
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,26 +19,41 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.R
@@ -331,6 +350,28 @@ fun TodayScreen(appViewModel: AppViewModel) {
     val context = LocalContext.current
     val layoutClass = LocalWindowLayoutClass.current
     val showSettingsInHeader = !useNavigationRail(layoutClass)
+    var showGameHub by rememberSaveable { mutableStateOf(false) }
+    var gameHubRevision by remember { mutableIntStateOf(0) }
+    val gameMetaStore = remember(context) { de.trailscape.app.data.GameMetaStore(context) }
+    val riderProg = remember(gameHubRevision, rides.size) { gameMetaStore.loadProgression() }
+    val readyQuestCount = remember(rides, gameHubRevision, today) {
+        de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
+            date = today,
+            rides = rides,
+            claimedIds = gameMetaStore.claimedQuestIds(),
+        ).count { it.completed && !it.claimed }
+    }
+    val unlockedBadgesCount = remember(rides, riderProg, gameHubRevision) {
+        val crowns = runCatching {
+            de.trailscape.app.indoor.SegmentLeaderboardStore.read(AppServices.keyValueStore).entries.size
+        }.getOrDefault(0)
+        de.trailscape.core.RouteMastery.evaluateBadges(
+            rides = rides,
+            progression = riderProg,
+            totalCrowns = crowns,
+            today = today,
+        ).count { it.unlocked }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(appViewModel) {
@@ -369,6 +410,18 @@ fun TodayScreen(appViewModel: AppViewModel) {
                     hasOffer = offer != null,
                 )
             }
+        }
+
+        item(key = "gamification") {
+            TodayGamificationStrip(
+                level = riderProg.level,
+                levelProgress = riderProg.levelProgress,
+                drops = riderProg.totalDrops,
+                unlockedBadges = unlockedBadgesCount,
+                readyQuests = readyQuestCount,
+                isRestDay = band == ReadinessBand.RUHE || effort == TodayEffort.RUHETAG,
+                onClick = { showGameHub = true },
+            )
         }
 
         item(key = "ort") {
@@ -670,6 +723,106 @@ fun TodayScreen(appViewModel: AppViewModel) {
             ),
             onDismiss = { showWhy = false },
         )
+    }
+
+    if (showGameHub) {
+        de.trailscape.app.ui.components.DailyQuestsAndShopDialog(
+            rides = rides,
+            onDismiss = {
+                showGameHub = false
+                gameHubRevision++
+            },
+            onProgressionChanged = { gameHubRevision++ },
+        )
+    }
+}
+
+@Composable
+private fun TodayGamificationStrip(
+    level: Int,
+    levelProgress: Float,
+    drops: Long,
+    unlockedBadges: Int,
+    readyQuests: Int,
+    isRestDay: Boolean,
+    onClick: () -> Unit,
+) {
+    val openCd = stringResource(R.string.indoor_app_today_gamification_open_cd)
+    val accentOrange = de.trailscape.app.ui.theme.LocalAtlasColors.current.action
+    AtlasCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = openCd, onClick = onClick)
+            .semantics { contentDescription = openCd },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = CardPadding, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = null,
+                        tint = accentOrange,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.indoor_app_today_gamification_meta, level, drops, unlockedBadges),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                when {
+                    readyQuests > 0 -> Surface(
+                        color = accentOrange,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuests),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    isRestDay -> Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.indoor_app_today_rest_calm),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(levelProgress.coerceIn(0.04f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accentOrange),
+                )
+            }
+        }
     }
 }
 

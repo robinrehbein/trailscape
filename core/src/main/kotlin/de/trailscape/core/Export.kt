@@ -63,8 +63,9 @@ fun rideToGpx(ride: Ride): String = buildGpx(ride.name, ride.points, time = ride
  * um [privacyTrimMeters], falls > 0).
  */
 fun rideToGpx(ride: Ride, privacyTrimMeters: Double): String {
+    // Bei aktiver Privatzone niemals auf die ungekuerzten Heimkoordinaten zurueckfallen.
     val pts = if (privacyTrimMeters > 0.0 && !ride.indoor) {
-        trimTrackEnds(ride.points, radiusM = privacyTrimMeters).ifEmpty { ride.points }
+        trimTrackEnds(ride.points, radiusM = privacyTrimMeters)
     } else {
         ride.points
     }

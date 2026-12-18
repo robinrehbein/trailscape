@@ -416,6 +416,13 @@ object BleSensors {
                         verbindungen.remove(typ)
                         zustaende.getValue(typ).blockiert(BleVerbindung.BLUETOOTH_AUS)
                     }
+                    puls = BleKanal.AUS
+                    leistung = BleKanal.AUS
+                    trittfrequenz = BleKanal.AUS
+                    cpLiefertKurbel = false
+                    kurbelCp.zuruecksetzen()
+                    kurbelCsc.zuruecksetzen()
+                    synchronized(lock) { leistungsPuffer.leeren() }
                     veroeffentliche()
                 }
             }

@@ -525,7 +525,7 @@ internal fun GarageGodotInlineViewport(
     }
 }
 
-private enum class StudioCustomizerTab(@StringRes val labelRes: Int) {
+private enum class StudioCustomizerTab(@param:StringRes val labelRes: Int) {
     BIKES(R.string.indoor_app_garage_studio_tab_bikes),
     HELMETS(R.string.indoor_app_garage_studio_tab_helmets),
     KITS(R.string.indoor_app_garage_studio_tab_kits),

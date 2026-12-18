@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -254,8 +255,9 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = ContentMaxWidth),
+                    .fillMaxHeight()
+                    .widthIn(max = ContentMaxWidth)
+                    .fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier
@@ -360,12 +362,18 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     if (pagerState.currentPage > 0) {
-                        TextButton(onClick = ::goBack) { Text(stringResource(R.string.shell_onboarding_back_action)) }
+                        TextButton(onClick = ::goBack) {
+                            Text(
+                                text = stringResource(R.string.shell_onboarding_back_action),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Button(onClick = ::goForward) {
                         Text(
-                            stringResource(
+                            text = stringResource(
                                 when {
                                     pagerState.currentPage != OnboardingPage.entries.lastIndex ->
                                         R.string.shell_onboarding_next_action
@@ -373,6 +381,8 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
                                     else -> R.string.shell_onboarding_finish_action
                                 },
                             ),
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }

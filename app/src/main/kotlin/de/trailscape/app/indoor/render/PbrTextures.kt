@@ -115,9 +115,10 @@ internal class PbrTextures(
         var c: Texture? = null
         val r = runCatching {
             val open = opener ?: error("keine Assets")
-            c = upload(open("${PbrRules.DIR}/${g.color}") ?: error("${g.color} fehlt"), PbrRules.GL_ETC2_SRGBA8, g)
+            val colorTex = upload(open("${PbrRules.DIR}/${g.color}") ?: error("${g.color} fehlt"), PbrRules.GL_ETC2_SRGBA8, g)
+            c = colorTex
             val n = upload(open("${PbrRules.DIR}/${g.normal}") ?: error("${g.normal} fehlt"), PbrRules.GL_EAC_RG11, g)
-            c!! to n
+            colorTex to n
         }.onFailure {
             Log.w(TAG, "PBR-Gruppe $name nicht nutzbar", it)
             c?.let { t -> runCatching { engine.destroyTexture(t) } }

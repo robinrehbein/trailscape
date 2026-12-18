@@ -33,12 +33,13 @@ object WorkoutCodec {
      * keine gueltigen Abschnitte enthalten sind.
      */
     fun parseZwo(xml: String, fallbackName: String = "Imported Workout", id: String = "zwo_${xml.hashCode()}"): LibraryWorkout {
-        val name = extractTagText(xml, "name")?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName
-        val description = extractTagText(xml, "description")?.trim().orEmpty()
+        val cleanedXml = xml.replace(Regex("""<!--[\s\S]*?-->"""), "")
+        val name = extractTagText(cleanedXml, "name")?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName
+        val description = extractTagText(cleanedXml, "description")?.trim().orEmpty()
         val steps = mutableListOf<ErgStep>()
 
         val tagRegex = Regex("""<(Warmup|Cooldown|SteadyState|Ramp|IntervalsT|FreeRide)\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
-        for (match in tagRegex.findAll(xml)) {
+        for (match in tagRegex.findAll(cleanedXml)) {
             val tag = match.groupValues[1].lowercase()
             val attrs = parseXmlAttributes(match.groupValues[2])
             when (tag) {
@@ -332,7 +333,7 @@ object WorkoutCodec {
         }
     }
 
-    private fun clampFraction(v: Double): Double = v.coerceIn(0.25, 2.50)
+    private fun clampFraction(v: Double): Double = if (v.isFinite()) v.coerceIn(0.25, 2.50) else 0.70
 
     private fun extractTagText(xml: String, tag: String): String? {
         val m = Regex("""<$tag\b[^>]*>(.*?)</$tag>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -342,9 +343,10 @@ object WorkoutCodec {
 
     private fun parseXmlAttributes(raw: String): Map<String, String> {
         val out = LinkedHashMap<String, String>()
-        val r = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*"([^"]*)"""")
+        val r = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
         for (m in r.findAll(raw)) {
-            out[m.groupValues[1].lowercase()] = unescapeXml(m.groupValues[2])
+            val value = if (m.groups[2] != null) m.groupValues[2] else m.groupValues[3]
+            out[m.groupValues[1].lowercase()] = unescapeXml(value)
         }
         return out
     }

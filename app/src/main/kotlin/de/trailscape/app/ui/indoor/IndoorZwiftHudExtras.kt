@@ -54,6 +54,8 @@ import de.trailscape.app.indoor.draftingDisplaySavingsW
 import de.trailscape.app.ui.theme.LocalCockpitColors
 import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.core.indoor.ActiveMiniChallenge
+import de.trailscape.core.indoor.AmbientChaseTarget
 import de.trailscape.core.indoor.ErgState
 import de.trailscape.core.indoor.ErgWorkout
 import de.trailscape.core.indoor.NearbyRiderInfo
@@ -110,10 +112,17 @@ internal fun DraftingHudBadge(
 internal fun SegmentProgressPill(
     segment: IndoorActiveSegment,
     modifier: Modifier = Modifier,
+    targetSec: Int? = null,
+    deltaSec: Int? = null,
+    isFinalKick: Boolean = false,
 ) {
     val cockpit = LocalCockpitColors.current
     val formats = LocalAppFormats.current
-    val accent = if (segment.isClimb) Color(0xFFF97316) else Color(0xFF10B981)
+    val accent = when {
+        isFinalKick -> Color(0xFFEF4444)
+        segment.isClimb -> Color(0xFFF97316)
+        else -> Color(0xFF10B981)
+    }
     val distText = if (segment.remainingM >= 995.0) {
         stringResource(R.string.indoor_app_value_km, formats.decimal(segment.remainingM / 1000.0, 1))
     } else {
@@ -135,16 +144,17 @@ internal fun SegmentProgressPill(
         )
     }
     Surface(
-        color = cockpit.hudBar.copy(alpha = 0.90f),
+        color = cockpit.hudBar.copy(alpha = 0.92f),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.68f)),
-        modifier = modifier.widthIn(min = 200.dp, max = 330.dp),
+        border = BorderStroke(if (isFinalKick) 2.dp else 1.dp, accent.copy(alpha = 0.78f)),
+        modifier = modifier.widthIn(min = 210.dp, max = 350.dp),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -160,7 +170,32 @@ internal fun SegmentProgressPill(
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                deltaSec?.let { d ->
+                    val dColor = if (d <= 0) Color(0xFF22C55E) else Color(0xFFF59E0B)
+                    val sign = if (d <= 0) "−" else "+"
+                    Text(
+                        text = "$sign${abs(d)}s",
+                        style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), dColor).tabular(),
+                        maxLines = 1,
+                    )
+                } ?: targetSec?.let { tgt ->
+                    Text(
+                        text = formatIndoorClock(tgt),
+                        style = hudStyle(MaterialTheme.typography.labelSmall, cockpit.inkMuted).tabular(),
+                        maxLines = 1,
+                    )
+                }
+                if (isFinalKick) {
+                    Surface(color = Color(0xFFEF4444), shape = RoundedCornerShape(999.dp)) {
+                        Text(
+                            text = stringResource(R.string.indoor_app_segment_final_kick),
+                            style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.ExtraBold), Color.White),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -178,6 +213,83 @@ internal fun SegmentProgressPill(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun MiniChallengeHudPill(
+    challenge: ActiveMiniChallenge,
+    modifier: Modifier = Modifier,
+) {
+    val german = LocalAppLanguage.current == AppLanguage.DE
+    val accent = Color(challenge.kind.accentHex)
+    val cockpit = LocalCockpitColors.current
+    Surface(
+        color = cockpit.hudBar.copy(alpha = 0.90f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = if (challenge.inZoneNow) 0.95f else 0.55f)),
+        modifier = modifier.widthIn(min = 190.dp, max = 310.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = challenge.title(german),
+                    style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), Color.White).tabular(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "+${challenge.rewardDrops} 💧",
+                    style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), accent),
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(challenge.holdProgress.coerceIn(0.03f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ChaseTargetPill(
+    target: AmbientChaseTarget,
+    modifier: Modifier = Modifier,
+) {
+    val cockpit = LocalCockpitColors.current
+    Surface(
+        color = cockpit.hudBar.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, Color(0xFFFC6719).copy(alpha = 0.65f)),
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.indoor_app_chase_target_pill, target.name, target.gapM.roundToInt().coerceAtLeast(1)),
+            style = hudStyle(MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), Color(0xFFFDBA74)).tabular(),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -225,8 +337,13 @@ internal fun NearbyRidersHudPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    val crownPrefix = buildString {
+                        if (r.hasKomCrown) append("⛰")
+                        if (r.hasSprintCrown) append("⚡")
+                        if (isNotEmpty()) append(" ")
+                    }
                     Text(
-                        text = r.name,
+                        text = "$crownPrefix${r.name}",
                         style = hudStyle(
                             MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (r.isSelf || r.isPacer) FontWeight.Bold else FontWeight.Normal,
@@ -408,7 +525,6 @@ internal fun ErgWorkoutHudBar(
             if (!erg.done) {
                 IconButton(
                     onClick = onSkipStep,
-                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,

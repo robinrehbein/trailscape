@@ -627,7 +627,6 @@ internal fun CustomWorkoutsCard(
                                     Box {
                                         IconButton(
                                             onClick = { exportOpen = true },
-                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 Icons.Filled.Share,
@@ -670,7 +669,6 @@ internal fun CustomWorkoutsCard(
                                     }
                                     IconButton(
                                         onClick = { onEdit(workout) },
-                                        modifier = Modifier.size(32.dp),
                                     ) {
                                         Icon(
                                             Icons.Filled.Edit,
@@ -680,7 +678,6 @@ internal fun CustomWorkoutsCard(
                                     }
                                     IconButton(
                                         onClick = { onDelete(workout.id) },
-                                        modifier = Modifier.size(32.dp),
                                     ) {
                                         Icon(
                                             Icons.Filled.Delete,

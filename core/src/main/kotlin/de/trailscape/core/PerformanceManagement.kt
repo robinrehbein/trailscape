@@ -134,7 +134,6 @@ fun computeFitnessSeries(
         byDay[l.day] = (byDay[l.day] ?: 0.0) + l.load
     }
     val days = byDay.keys.sorted()
-    val first = days.first()
     var last = days.last()
     if (until != null) {
         val end = atMidnight(until)
@@ -142,6 +141,10 @@ fun computeFitnessSeries(
             last = end
         }
     }
+    // Schutz vor OOM bei beschaedigten Import-Daten (z. B. Jahr 1970 oder 2099):
+    // maximal 15 Jahre rueckwaerts ab `last` entfalten.
+    val earliestAllowed = last.minusYears(15)
+    val first = if (days.first().isBefore(earliestAllowed)) earliestAllowed else days.first()
 
     val dayList = mutableListOf<LocalDateTime>()
     var cursor = first
@@ -289,18 +292,20 @@ fun weeklyLoadTarget(
     recentWeeklyMean: Double? = null,
     weeklyHours: Double? = null,
 ): WeeklyLoadTarget {
-    val daily = max(ctl + targetRamp / ctlWeeklyResponse, 0.0)
+    val safeCtl = if (ctl.isFinite()) ctl else 0.0
+    val safeRamp = if (targetRamp.isFinite()) targetRamp else 0.0
+    val daily = max(safeCtl + safeRamp / ctlWeeklyResponse, 0.0)
     var weekly = 7 * daily
     val caps = mutableListOf<WeeklyLoadCap>()
 
-    if (recentWeeklyMean != null && recentWeeklyMean > 0) {
+    if (recentWeeklyMean != null && recentWeeklyMean.isFinite() && recentWeeklyMean > 0) {
         val cap = 1.30 * recentWeeklyMean
         if (weekly > cap) {
             weekly = cap
             caps.add(WeeklyLoadCap.RECENT_WEEKS)
         }
     }
-    if (weeklyHours != null && weeklyHours > 0) {
+    if (weeklyHours != null && weeklyHours.isFinite() && weeklyHours > 0) {
         val cap = weeklyHours * weeklyLoadPerHour
         if (weekly > cap) {
             weekly = cap
@@ -309,7 +314,7 @@ fun weeklyLoadTarget(
     }
 
     return WeeklyLoadTarget(
-        targetRamp = targetRamp,
+        targetRamp = safeRamp,
         dailyLoad = weekly / 7,
         weeklyLoad = weekly,
         caps = caps,

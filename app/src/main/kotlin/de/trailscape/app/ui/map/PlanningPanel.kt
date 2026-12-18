@@ -163,6 +163,7 @@ internal fun PlanningSheet(
      * Stapel dem Blatt lassen kann (`overlaySheetBudget` in `MapScreen.kt`).
      */
     maxHeight: Dp,
+    maxTotalHeight: Dp? = null,
     /**
      * Rueckmeldung waehrend der Berechnung (Etappen oder Rechnen auf dem
      * Geraet, siehe `planProgressText` in `MapScreen.kt`); `null`, wenn es
@@ -232,6 +233,7 @@ internal fun PlanningSheet(
             onExpandedChange(stop != SheetStop.Peek)
         },
         halfStop = true,
+        maxTotalHeight = maxTotalHeight,
         modifier = modifier,
         inSidePanel = inSidePanel,
         footer = if (hasRoute) {

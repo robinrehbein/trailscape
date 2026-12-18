@@ -117,8 +117,9 @@ import kotlinx.coroutines.withContext
  *    ([AppViewModel.requestRideDetail]).
  *
  * ## Lebenszyklus
- * `ON_STOP` → [IndoorViewModel.onAppBackground] (die Fahrt pausiert, es gibt
- * keinen Vordergrunddienst, docs/indoor.md 11.2 Nr. 4), `ON_START` →
+ * `ON_STOP` → [IndoorViewModel.onAppBackground] (mit „Im Hintergrund
+ * weiterfahren" laeuft die Fahrt im Vordergrunddienst weiter, sonst pausiert
+ * sie; docs/indoor/hintergrund.md), `ON_START` →
  * [IndoorViewModel.onAppForeground]. Der Bildschirm bleibt waehrend der Fahrt
  * an (`KeepScreenOn` in [IndoorRideScreen]).
  *
@@ -210,6 +211,9 @@ fun IndoorFlowScreen(
     // Stufe unten zum ersten Mal gelesen wird (sonst blitzte die Startseite
     // auf). Nach einer Drehung steht die Stufe schon richtig.
     remember(vm) {
+        // Fahrt im Hintergrund (docs/indoor/hintergrund.md): eine geparkte Fahrt
+        // wieder zeigen — im Tab und auf der gepushten Seite, nie in den Einstellungen.
+        if (mode != IndoorFlowMode.SETTINGS) vm.adoptBackgroundRide()
         if (mode == IndoorFlowMode.SETTINGS && vm.stage.value == IndoorStage.ROUTE) vm.openSettings()
         true
     }
@@ -418,6 +422,7 @@ private fun PairStage(vm: IndoorViewModel) {
 private fun SettingsStage(vm: IndoorViewModel, onOpenWorlds: () -> Unit, onOpenDiagnostics: () -> Unit) {
     val ui by vm.pair.collectAsStateWithLifecycle()
     val catalog by vm.catalog.collectAsStateWithLifecycle()
+    val backgroundRide by vm.backgroundRide.collectAsStateWithLifecycle()
     val feel by vm.feel.collectAsStateWithLifecycle()
     // Unterseite Fahrprotokolle (kein eigener Ablaufschritt: bleibt in den Einstellungen).
     var showProtocols by rememberSaveable { mutableStateOf(false) }
@@ -440,6 +445,8 @@ private fun SettingsStage(vm: IndoorViewModel, onOpenWorlds: () -> Unit, onOpenD
         onRefreshCatalog = vm::refreshCatalog,
         onOpenDiagnostics = onOpenDiagnostics,
         onBack = vm::closeSubPage,
+        backgroundRide = backgroundRide,
+        onBackgroundRideChange = vm::setBackgroundRide,
         feel = feel,
         onResistanceChange = vm::setFeelResistance,
         onSurfaceStrengthChange = vm::setFeelSurfaceStrength,
@@ -530,6 +537,7 @@ private fun HomeStage(
     val selectedPacer by vm.selectedPacer.collectAsStateWithLifecycle()
     val selectedWorkout by vm.selectedLibraryWorkout.collectAsStateWithLifecycle()
     val riderProgression by vm.riderProgression.collectAsStateWithLifecycle()
+    val rideSummaries by vm.rideSummaries.collectAsStateWithLifecycle()
     val avatar by vm.avatar.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val customStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
@@ -594,6 +602,9 @@ private fun HomeStage(
         onEquipRecommendedBike = vm::equipRecommendedBike,
         familiarGroups = familiarGroups,
         pinnedRideIds = pinnedRideIds,
+        rides = rideSummaries,
+        onProgressionChanged = vm::setInitialProgression,
+        onAvatarChanged = { vm.refreshGaragePreferences() },
     )
     if (showWorkouts) {
         WorkoutLibraryDialog(
@@ -848,7 +859,7 @@ private fun RideStage(vm: IndoorViewModel) {
             // Start gescheitert oder noch nicht da: zurueck zu „Welt laden".
             vm.back()
         } else {
-            val phase = ui?.session?.phase
+            val phase = ui.session.phase
             if (phase == IndoorPhase.RUNNING || phase == IndoorPhase.AUTO_PAUSED || phase == IndoorPhase.READY) {
                 vm.pauseRide()
                 pausedByAsk = true
@@ -962,6 +973,7 @@ private fun SummaryStage(vm: IndoorViewModel, onExit: () -> Unit, onOpenTour: (S
         },
         onDone = onExit,
         onOpenTour = ui.savedRideId?.let { rideId -> { onOpenTour(rideId) } },
+        onProgressionChanged = vm::setInitialProgression,
     )
     if (askDiscard) {
         OneUiDialog(

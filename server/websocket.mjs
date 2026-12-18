@@ -272,7 +272,9 @@ export class WsConnection extends EventEmitter {
   _onFrame({ fin, opcode, payload }) {
     switch (opcode) {
       case OP_PING:
-        if (!this.closing) this.socket.write(encodeFrame(OP_PONG, payload));
+        if (!this.closing && this.socket.writableLength <= this.maxBufferedBytes) {
+          this.socket.write(encodeFrame(OP_PONG, payload));
+        }
         return;
       case OP_PONG:
         this.emit('pong', payload);
@@ -315,6 +317,7 @@ export class WsConnection extends EventEmitter {
         return;
       case OP_CONT:
         if (!this.fragments) return this._fail(1002, 'Fortsetzung ohne Anfang');
+        if (this.fragments.length >= 64) return this._fail(1009, 'Zu viele Fragmente');
         this.fragments.push(payload);
         this.fragmentBytes += payload.length;
         if (fin) {
@@ -355,6 +358,10 @@ export function acceptUpgrade(req, socket, head, options) {
       `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`
   );
   const conn = new WsConnection(socket, options);
-  if (head && head.length > 0) conn._onData(head);
+  if (head && head.length > 0) {
+    queueMicrotask(() => {
+      if (!conn.closed) conn._onData(head);
+    });
+  }
   return conn;
 }

@@ -21,6 +21,7 @@ class GameMetaStore(context: Context) {
 
     fun loadProgression(): RiderProgression = progressionStore.load()
 
+    @Synchronized
     fun addReward(xp: Long, drops: Long): RiderProgression {
         val cur = progressionStore.load()
         val updated = cur.copy(
@@ -33,6 +34,7 @@ class GameMetaStore(context: Context) {
 
     fun claimedQuestIds(): Set<String> = prefs.getStringSet(KEY_CLAIMED_QUESTS, emptySet()).orEmpty()
 
+    @Synchronized
     fun claimQuest(quest: DailyQuest): RiderProgression {
         if (!quest.completed) return loadProgression()
         val claimed = claimedQuestIds().toMutableSet()
@@ -54,20 +56,23 @@ class GameMetaStore(context: Context) {
      * Kauft ein Shop-Item (oder schaltet es kostenlos frei, z. B. Tron-Bike ab
      * 50.000 hm) und ruestet es direkt aus. Gibt `true` bei Erfolg zurueck.
      */
+    @Synchronized
     fun buyOrEquip(item: ShopItem, lifetimeAscentM: Double): Boolean {
         val owned = ownedItemIds().toMutableSet()
         val alreadyOwned = item.id in owned
         val freeUnlock = isUnlockedForFree(item, lifetimeAscentM)
+        var nextProg: RiderProgression? = null
         if (!alreadyOwned && !freeUnlock) {
             val prog = progressionStore.load()
             if (prog.totalDrops < item.priceDrops) return false
-            progressionStore.save(prog.copy(totalDrops = prog.totalDrops - item.priceDrops))
+            nextProg = prog.copy(totalDrops = prog.totalDrops - item.priceDrops)
         }
         owned.add(item.id)
         prefs.edit()
             .putStringSet(KEY_OWNED_ITEMS, owned)
             .putString("equipped_${item.category.name}", item.id)
-            .apply()
+            .commit()
+        nextProg?.let { progressionStore.save(it) }
         return true
     }
 

@@ -46,6 +46,29 @@ interface IndoorTexts {
 
     /** Sprache der Oberflaeche (`de`/`en`), fuer die Namen der Katalogstrecken. */
     fun languageTag(): String = "de"
+
+    fun selfLabel(): String = if (languageTag().startsWith("de", ignoreCase = true)) "Du" else "You"
+
+    fun overtakeToast(name: String, xp: Long, drops: Long): String =
+        if (languageTag().startsWith("de", ignoreCase = true)) {
+            "$name überholt! +$xp XP · +$drops 💧"
+        } else {
+            "Passed $name! +$xp XP · +$drops 💧"
+        }
+
+    fun rideOnReturnToast(name: String, drops: Long): String =
+        if (languageTag().startsWith("de", ignoreCase = true)) {
+            "$name → Ride On! 👍 +$drops 💧"
+        } else {
+            "$name → Ride On! 👍 +$drops 💧"
+        }
+
+    fun miniChallengeDoneToast(xp: Long, drops: Long, combo: Int): String =
+        if (languageTag().startsWith("de", ignoreCase = true)) {
+            "Challenge geschafft! +$xp XP · +$drops 💧 (Kombo ×$combo)"
+        } else {
+            "Challenge complete! +$xp XP · +$drops 💧 (Combo ×$combo)"
+        }
 }
 
 /**
@@ -86,4 +109,13 @@ class ContextIndoorTexts(
     override fun languageTag(): String = language().tag
 
     override fun dayGeneratedName(title: String): String = context().getString(R.string.indoor_app_day_generated_name, title)
+
+    override fun overtakeToast(name: String, xp: Long, drops: Long): String =
+        context().getString(R.string.indoor_app_overtake_toast, name, xp, drops)
+
+    override fun rideOnReturnToast(name: String, drops: Long): String =
+        context().getString(R.string.indoor_app_ride_on_return_toast, name, drops)
+
+    override fun miniChallengeDoneToast(xp: Long, drops: Long, combo: Int): String =
+        context().getString(R.string.indoor_app_mini_challenge_done, xp, drops, combo)
 }
