@@ -85,9 +85,14 @@ object RecordingStatus {
     private val _distanzKm = MutableStateFlow(0.0)
     private val _tempoKmh = MutableStateFlow<Double?>(null)
     private val _letzteHfBpm = MutableStateFlow<Int?>(null)
+    private val _hoehenmeterM = MutableStateFlow(0)
     private val _fehler = MutableStateFlow<String?>(null)
     private val _abschlussZeilen = MutableStateFlow<List<String>>(emptyList())
+    private val _lokaleZusammenfassung = MutableStateFlow<WatchRideSummary?>(null)
     private val _zielSnapshot = MutableStateFlow<ZielSnapshot?>(null)
+
+    @Volatile
+    private var telefonHatMitaufgezeichnet = false
 
     /**
      * Wanduhr-Start (ms seit Epoch) der zuletzt begonnenen Aufzeichnung, `null`
@@ -118,18 +123,18 @@ object RecordingStatus {
     val distanzKm: StateFlow<Double> = _distanzKm.asStateFlow()
     val tempoKmh: StateFlow<Double?> = _tempoKmh.asStateFlow()
     val letzteHfBpm: StateFlow<Int?> = _letzteHfBpm.asStateFlow()
+    val hoehenmeterM: StateFlow<Int> = _hoehenmeterM.asStateFlow()
 
     /** Kurzer Fehlertext fuer den Startbildschirm (fehlende Faehigkeiten, gescheiterte Vorbereitung). */
     val fehler: StateFlow<String?> = _fehler.asStateFlow()
 
-    /**
-     * Was die Tour gebracht hat — hoechstens zwei fertige Zeilen vom Telefon
-     * (`PFAD_ABSCHLUSS`), gezeigt auf dem Abschlussbildschirm. Nur im
-     * Speicher: verschwinden mit [zuruecksetzen], also beim Zurueck zum Start
-     * und beim Start einer neuen Aufzeichnung (und mit dem Prozess). Die
-     * Tour-ID wird bewusst nicht gegen die eigene Aufzeichnung geprueft.
-     */
     val abschlussZeilen: StateFlow<List<String>> = _abschlussZeilen.asStateFlow()
+
+    /** Lokal auf der Uhr gespeicherte Zusammenfassung einer eigenstaendigen Fahrt (ohne Handy). */
+    val lokaleZusammenfassung: StateFlow<WatchRideSummary?> = _lokaleZusammenfassung.asStateFlow()
+
+    /** `true`, sobald waehrend der laufenden Fahrt ein Telefon-Zustand empfangen wurde. */
+    val hatTelefonMitaufgezeichnet: Boolean get() = telefonHatMitaufgezeichnet
 
     /**
      * Wochenziel-Rest und weiteste Tour zum Start der Tour, wie sie das
@@ -237,6 +242,7 @@ object RecordingStatus {
     internal fun wendeTelefonZustandAn(zustand: AufzeichnungsZustand) {
         if (!zustand.laeuft) return
         if (_phase.value == Phase.BEENDET || _phase.value == Phase.FEHLER) return
+        telefonHatMitaufgezeichnet = true
         if (zustand.dauerMs >= 0L) _laufzeitMs.value = zustand.dauerMs
         if (zustand.distanzKm.isFinite() && zustand.distanzKm >= 0.0) {
             _distanzKm.value = zustand.distanzKm
@@ -310,6 +316,14 @@ object RecordingStatus {
         _letzteHfBpm.value = bpm
     }
 
+    internal fun setzeHoehenmeter(meter: Int) {
+        _hoehenmeterM.value = meter.coerceAtLeast(0)
+    }
+
+    internal fun setzeLokaleZusammenfassung(summary: WatchRideSummary?) {
+        _lokaleZusammenfassung.value = summary
+    }
+
     internal fun setzeFehler(text: String?) {
         _fehler.value = text
     }
@@ -320,9 +334,12 @@ object RecordingStatus {
         _distanzKm.value = 0.0
         _tempoKmh.value = null
         _letzteHfBpm.value = null
+        _hoehenmeterM.value = 0
         hfVomTelefonMs = null
+        telefonHatMitaufgezeichnet = false
         _fehler.value = null
         _abschlussZeilen.value = emptyList()
+        _lokaleZusammenfassung.value = null
         _zielSnapshot.value = null
     }
 }

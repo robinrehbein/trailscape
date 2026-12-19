@@ -30,15 +30,23 @@ object HeartRateBroadcastStatus {
     private val _phase = MutableStateFlow(Phase.INAKTIV)
     private val _aktuelleHfBpm = MutableStateFlow<Int?>(null)
     private val _sensorKontakt = MutableStateFlow<Boolean?>(null)
+    private val _sensorVeraltet = MutableStateFlow(false)
     private val _verbundeneGeraeteAnzahl = MutableStateFlow(0)
     private val _verbundenesGeraetName = MutableStateFlow<String?>(null)
+    private val _eigenerGeraeteName = MutableStateFlow<String?>(null)
+    private val _dauerSekunden = MutableStateFlow(0L)
+    private val _akkuProzent = MutableStateFlow<Int?>(null)
     private val _fehler = MutableStateFlow<String?>(null)
 
     val phase: StateFlow<Phase> = _phase.asStateFlow()
     val aktuelleHfBpm: StateFlow<Int?> = _aktuelleHfBpm.asStateFlow()
     val sensorKontakt: StateFlow<Boolean?> = _sensorKontakt.asStateFlow()
+    val sensorVeraltet: StateFlow<Boolean> = _sensorVeraltet.asStateFlow()
     val verbundeneGeraeteAnzahl: StateFlow<Int> = _verbundeneGeraeteAnzahl.asStateFlow()
     val verbundenesGeraetName: StateFlow<String?> = _verbundenesGeraetName.asStateFlow()
+    val eigenerGeraeteName: StateFlow<String?> = _eigenerGeraeteName.asStateFlow()
+    val dauerSekunden: StateFlow<Long> = _dauerSekunden.asStateFlow()
+    val akkuProzent: StateFlow<Int?> = _akkuProzent.asStateFlow()
     val fehler: StateFlow<String?> = _fehler.asStateFlow()
 
     /** Startet den Vordergrunddienst fuer das BLE-Pulssenden. */
@@ -83,9 +91,19 @@ object HeartRateBroadcastStatus {
         _phase.value = phase
     }
 
-    internal fun setzeMesswert(bpm: Int?, kontakt: Boolean?) {
+    internal fun setzeMesswert(bpm: Int?, kontakt: Boolean?, veraltet: Boolean = false) {
         _aktuelleHfBpm.value = bpm
         _sensorKontakt.value = kontakt
+        _sensorVeraltet.value = veraltet
+    }
+
+    internal fun setzeEigenenNamen(name: String?) {
+        _eigenerGeraeteName.value = name?.takeIf { it.isNotBlank() }
+    }
+
+    internal fun setzeLaufzeitUndAkku(dauerSekunden: Long, akkuProzent: Int?) {
+        _dauerSekunden.value = dauerSekunden.coerceAtLeast(0L)
+        _akkuProzent.value = akkuProzent?.coerceIn(0, 100)
     }
 
     internal fun setzeVerbindung(anzahl: Int, ersterGeraeteName: String?) {
@@ -106,8 +124,12 @@ object HeartRateBroadcastStatus {
     internal fun zuruecksetzen() {
         _aktuelleHfBpm.value = null
         _sensorKontakt.value = null
+        _sensorVeraltet.value = false
         _verbundeneGeraeteAnzahl.value = 0
         _verbundenesGeraetName.value = null
+        _eigenerGeraeteName.value = null
+        _dauerSekunden.value = 0L
+        _akkuProzent.value = null
         _fehler.value = null
     }
 }

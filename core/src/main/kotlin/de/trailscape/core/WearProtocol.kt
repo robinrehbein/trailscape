@@ -389,6 +389,36 @@ fun dekodiereAbschlussInfo(bytes: ByteArray): AbschlussInfo? = runCatching {
 }.getOrNull()
 
 // ---------------------------------------------------------------------------
+// Eigenstaendige Uhr-Touren (Uhr → Telefon als DataItem-Asset + Ack)
+// ---------------------------------------------------------------------------
+
+/** Uhr → Telefon: fertige Standalone-Tour als DataItem-Asset (`/trailscape/wear-ride/<id>`). */
+const val PFAD_WEAR_RIDE_PREFIX = "/trailscape/wear-ride/"
+
+/** Telefon → Uhr: Empfangsbestaetigung einer synchronisierten Standalone-Tour. */
+const val PFAD_WEAR_RIDE_ACK = "/trailscape/wear-ride-ack"
+
+/** Schluessel des JSON-Assets im DataMap einer Standalone-Tour. */
+const val WEAR_RIDE_ASSET_KEY = "ride_json"
+
+/** DataItem-Pfad fuer eine einzelne Standalone-Tour der Uhr. */
+fun wearRideDataPath(rideId: String): String = "$PFAD_WEAR_RIDE_PREFIX$rideId"
+
+/** Kodiert eine eigenstaendig auf der Uhr aufgezeichnete [Ride] als UTF-8-JSON. */
+fun kodiereWearRide(ride: Ride): ByteArray = kodiere(ride.toJson())
+
+/** Dekodiert eine von der Uhr synchronisierte [Ride]. Wirft bei ungueltigem JSON. */
+fun dekodiereWearRide(bytes: ByteArray): Ride = Ride.fromJson(dekodiere(bytes))
+
+/** Kodiert die Empfangsbestaetigung einer synchronisierten Uhr-Tour. */
+fun kodiereWearRideAck(rideId: String): ByteArray = kodiere(
+    buildJsonObject { put("rideId", rideId) },
+)
+
+/** Dekodiert die Tour-ID aus einer Empfangsbestaetigung. Wirft bei ungueltigem JSON. */
+fun dekodiereWearRideAck(bytes: ByteArray): String = dekodiere(bytes).requiredString("rideId")
+
+// ---------------------------------------------------------------------------
 // Gemeinsame Kodierhilfen
 // ---------------------------------------------------------------------------
 

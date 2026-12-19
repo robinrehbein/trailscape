@@ -11,11 +11,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 import de.trailscape.wear.MainActivity
@@ -32,16 +35,21 @@ import kotlinx.coroutines.launch
 
 /**
  * Eigenstaendiger Vordergrunddienst fuer das Senden der Herzfrequenz ueber
- * Standard-Bluetooth-LE (`0x180D` / `0x2A37`), z. B. direkt an Zwift auf dem
- * Tablet.
+ * Standard-Bluetooth-LE (`0x180D` / `0x2A37`, `0x180F` Battery Service,
+ * `0x180A` Device Info) — z. B. direkt an Zwift auf dem Tablet.
  *
  * Haelt neben dem BLE-GATT-Server eine schlanke `OngoingActivity` und einen
  * zeitlich begrenzten `PARTIAL_WAKE_LOCK`, damit die Uhr beim Absenken des
- * Handgelenks im 1-Sekunden-Takt weiter sendet.
+ * Handgelenks im 1-Sekunden-Takt weiter sendet. Ueber [HeartRateSignalFilter]
+ * werden kurze Kontakt-Aussetzer abgepuffert, eingefrorene Sensoren erkannt
+ * und bei Bedarf automatisch neu gestartet bzw. auf `MeasureClient` umgestellt.
  */
 class HeartRateBroadcastService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val filterLock = Any()
+    private val signalFilter = HeartRateSignalFilter()
+    private val resLock = Any()
 
     private lateinit var sensorSource: HeartRateSensorSource
     private lateinit var bleServer: BleHeartRateServer
@@ -50,15 +58,14 @@ class HeartRateBroadcastService : Service() {
     private var btReceiverRegistriert = false
     private var startJob: Job? = null
     private var tickerJob: Job? = null
+    private var recoveryJob: Job? = null
+    private var startElapsedMs: Long = 0L
 
     @Volatile
     private var aktiv = false
 
     @Volatile
-    private var letzteHfBpm: Int? = null
-
-    @Volatile
-    private var sensorKontakt: Boolean? = null
+    private var letzteAngezeigteHfBpm: Int? = null
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -78,9 +85,11 @@ class HeartRateBroadcastService : Service() {
         sensorSource = HeartRateSensorSource(applicationContext)
         bleServer = BleHeartRateServer(
             context = applicationContext,
+            firmwareVersion = leseAppVersion(),
             listener = object : BleHeartRateServer.Listener {
-                override fun onAdvertisingAktiv() {
+                override fun onAdvertisingAktiv(geraeteName: String?) {
                     if (!aktiv) return
+                    HeartRateBroadcastStatus.setzeEigenenNamen(geraeteName)
                     val anzahl = HeartRateBroadcastStatus.verbundeneGeraeteAnzahl.value
                     val name = HeartRateBroadcastStatus.verbundenesGeraetName.value
                     HeartRateBroadcastStatus.setzeVerbindung(anzahl, name)
@@ -141,47 +150,79 @@ class HeartRateBroadcastService : Service() {
     }
 
     private suspend fun starteSenden() {
-        letzteHfBpm = null
-        sensorKontakt = null
+        val jetzt = SystemClock.elapsedRealtime()
+        startElapsedMs = jetzt
+        letzteAngezeigteHfBpm = null
+        synchronized(filterLock) {
+            signalFilter.starte(jetzt)
+        }
         HeartRateBroadcastStatus.zuruecksetzen()
         HeartRateBroadcastStatus.setzePhase(HeartRateBroadcastStatus.Phase.STARTET)
+
+        val akku = leseAkkuProzent()
+        HeartRateBroadcastStatus.setzeLaufzeitUndAkku(0L, akku)
 
         registriereBluetoothReceiver()
         halteeWakeLock()
 
-        val sensorBereit = sensorSource.starte { bpm, kontakt ->
-            if (!aktiv) return@starte
-            if (bpm != null) {
-                letzteHfBpm = bpm
-            } else if (kontakt == false) {
-                letzteHfBpm = null
-            }
-            sensorKontakt = kontakt
-            HeartRateBroadcastStatus.setzeMesswert(letzteHfBpm, sensorKontakt)
-        }
+        val sensorBereit = sensorSource.starte(::verarbeiteSensorWert)
         if (!aktiv) return
         if (!sensorBereit) {
             scheitere(localized().getString(R.string.wear_hr_error_no_sensor))
             return
         }
 
-        if (!bleServer.starte()) {
+        if (!bleServer.starte(akkuProzent = akku ?: 100)) {
             return
         }
 
         starteTicker()
     }
 
+    private fun verarbeiteSensorWert(bpm: Int?, kontakt: Boolean?) {
+        if (!aktiv) return
+        val jetzt = SystemClock.elapsedRealtime()
+        val auswertung = synchronized(filterLock) {
+            signalFilter.onMesswert(bpm, kontakt, jetzt)
+            signalFilter.bewerte(jetzt)
+        }
+        letzteAngezeigteHfBpm = auswertung.bpm
+        HeartRateBroadcastStatus.setzeMesswert(auswertung.bpm, auswertung.kontakt, auswertung.veraltet)
+    }
+
     /**
-     * Sendet jede Sekunde den letzten gueltigen Puls per BLE, auch wenn der
-     * optische Sensor bei konstantem Puls gerade kein neues Event liefert.
+     * Sendet jede Sekunde den gefilterten Puls per BLE, aktualisiert Laufzeit
+     * und Akkustand und stoesst bei stummem/eingefrorenem Sensor automatisch
+     * ein Fallback bzw. eine Neuregistrierung an.
      */
     private fun starteTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             var takt = 0
             while (isActive && aktiv) {
-                sendeAktuellenPuls()
+                val jetzt = SystemClock.elapsedRealtime()
+                val auswertung = synchronized(filterLock) { signalFilter.bewerte(jetzt) }
+                letzteAngezeigteHfBpm = auswertung.bpm
+                HeartRateBroadcastStatus.setzeMesswert(auswertung.bpm, auswertung.kontakt, auswertung.veraltet)
+
+                if (auswertung.bleBpm != null) {
+                    bleServer.sendePuls(auswertung.bleBpm, auswertung.bleKontakt)
+                }
+
+                if (auswertung.fallbackAnfordern && sensorSource.aktiveQuelle == HeartRateSensorSource.Quelle.ANDROID_SENSOR) {
+                    stosseRecoveryAn { sensorSource.wechsleAufMeasureClient(::verarbeiteSensorWert) }
+                } else if (auswertung.neustartAnfordern) {
+                    stosseRecoveryAn { sensorSource.neustarteAktiveQuelle(::verarbeiteSensorWert) }
+                }
+
+                val dauerS = ((jetzt - startElapsedMs).coerceAtLeast(0L)) / 1_000L
+                val akku = if (takt % AKKU_ALLE_S == 0) {
+                    leseAkkuProzent()?.also { bleServer.sendeAkkuStand(it) }
+                } else {
+                    HeartRateBroadcastStatus.akkuProzent.value
+                }
+                HeartRateBroadcastStatus.setzeLaufzeitUndAkku(dauerS, akku)
+
                 takt++
                 if (takt % BENACHRICHTIGUNG_ALLE_S == 0) {
                     aktualisiereBenachrichtigung()
@@ -191,12 +232,19 @@ class HeartRateBroadcastService : Service() {
         }
     }
 
+    private fun stosseRecoveryAn(aktion: suspend () -> Boolean) {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = scope.launch {
+            if (!aktiv) return@launch
+            runCatching { aktion() }
+        }
+    }
+
     private fun sendeAktuellenPuls() {
-        val bpm = letzteHfBpm
-        val kontakt = sensorKontakt
-        when {
-            bpm != null && kontakt != false -> bleServer.sendePuls(bpm, kontakt)
-            kontakt == false -> bleServer.sendePuls(0, false)
+        val jetzt = SystemClock.elapsedRealtime()
+        val auswertung = synchronized(filterLock) { signalFilter.bewerte(jetzt) }
+        if (auswertung.bleBpm != null) {
+            bleServer.sendePuls(auswertung.bleBpm, auswertung.bleKontakt)
         }
     }
 
@@ -222,6 +270,8 @@ class HeartRateBroadcastService : Service() {
         startJob = null
         tickerJob?.cancel()
         tickerJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
         runCatching { sensorSource.stoppe() }
         runCatching { bleServer.stoppe() }
         entferneBluetoothReceiver()
@@ -230,11 +280,11 @@ class HeartRateBroadcastService : Service() {
 
     private fun registriereBluetoothReceiver() {
         if (btReceiverRegistriert) return
-        androidx.core.content.ContextCompat.registerReceiver(
+        ContextCompat.registerReceiver(
             this,
             bluetoothReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         btReceiverRegistriert = true
     }
@@ -244,8 +294,6 @@ class HeartRateBroadcastService : Service() {
         runCatching { unregisterReceiver(bluetoothReceiver) }
         btReceiverRegistriert = false
     }
-
-    private val resLock = Any()
 
     private fun halteeWakeLock() {
         synchronized(resLock) {
@@ -266,6 +314,17 @@ class HeartRateBroadcastService : Service() {
             wakeLock = null
         }
     }
+
+    private fun leseAkkuProzent(): Int? = runCatching {
+        val bm = getSystemService(BatteryManager::class.java) ?: return@runCatching null
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        pct.takeIf { it in 0..100 }
+    }.getOrNull()
+
+    private fun leseAppVersion(): String = runCatching {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName?.takeIf { it.isNotBlank() } ?: "2.0"
+    }.getOrDefault("2.0")
 
     // --- Vordergrund + Ongoing Activity --------------------------------------
 
@@ -296,7 +355,7 @@ class HeartRateBroadcastService : Service() {
         )
 
         val texte = localized()
-        val bpm = letzteHfBpm
+        val bpm = letzteAngezeigteHfBpm
         val text = if (bpm != null) {
             texte.getString(R.string.wear_hr_notification_bpm, bpm)
         } else {
@@ -343,6 +402,7 @@ class HeartRateBroadcastService : Service() {
         private const val NOTIFICATION_ID = 2
         private const val SENDE_TAKT_MS = 1_000L
         private const val BENACHRICHTIGUNG_ALLE_S = 5
+        private const val AKKU_ALLE_S = 60
         private const val WAKELOCK_TAG = "trailscape:hr_broadcast"
         private const val MAX_WAKELOCK_MS = 6 * 60 * 60 * 1000L
     }

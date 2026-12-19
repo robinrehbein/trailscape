@@ -21,6 +21,7 @@ import androidx.wear.ongoing.Status
 import de.trailscape.core.Befehl
 import de.trailscape.core.PFAD_BEFEHL_AN_TELEFON
 import de.trailscape.core.SensorSample
+import de.trailscape.core.TrackPoint
 import de.trailscape.core.formatDuration
 import de.trailscape.core.i18n.formatDistanceKm
 import de.trailscape.core.kodiereBefehl
@@ -29,6 +30,7 @@ import de.trailscape.wear.WearLocale
 import de.trailscape.wear.R
 import de.trailscape.wear.comm.PhoneLink
 import de.trailscape.wear.comm.SensorSender
+import de.trailscape.wear.comm.WearRideSync
 import de.trailscape.wear.exercise.ExerciseRecorder
 import de.trailscape.wear.exercise.ermittleFaehigkeiten
 import de.trailscape.wear.localized
@@ -114,6 +116,14 @@ class RecordingService : Service() {
 
     @Volatile
     private var letzteHf: Int? = null
+
+    private val punkteLock = Any()
+    private val aufgezeichnetePunkte = ArrayList<TrackPoint>()
+    private var hfSumme = 0L
+    private var hfAnzahl = 0
+    private var hfMax: Int? = null
+    private var letzteHoeheM: Double? = null
+    private var hoehenmeterM = 0.0
 
     private var beginneJob: Job? = null
     private var ereignisJob: Job? = null
@@ -213,6 +223,14 @@ class RecordingService : Service() {
             pausiertSeitMs = null
             letztesTempoMps = null
             letzteHf = null
+            synchronized(punkteLock) {
+                aufgezeichnetePunkte.clear()
+                hfSumme = 0L
+                hfAnzahl = 0
+                hfMax = null
+                letzteHoeheM = null
+                hoehenmeterM = 0.0
+            }
 
             startMs = System.currentTimeMillis()
             RecordingStatus.setzeStart(startMs)
@@ -326,13 +344,16 @@ class RecordingService : Service() {
 
             when (punkt.dataType) {
                 DataType.HEART_RATE_BPM -> {
-                    letzteHf = wert.toInt()
+                    val bpm = wert.toInt()
+                    letzteHf = bpm
+                    if (bpm in 25..250) {
+                        synchronized(punkteLock) {
+                            hfSumme += bpm
+                            hfAnzahl++
+                            hfMax = maxOf(hfMax ?: bpm, bpm)
+                        }
+                    }
                     RecordingStatus.setzeHf(letzteHf)
-                    // HF-Probe unabhaengig vom naechsten GPS-Fix einreihen:
-                    // Sonst haengt die Frische der Telefon-Anzeige an der
-                    // GPS-Rate, die bei dunklem Display auf ~150 s absackt
-                    // (siehe ExerciseRecorder-KDoc) — die Herzfrequenz soll
-                    // trotzdem zeitnah ankommen.
                     sensorSender.probe(SensorSample(zeitMs = zeitMs, hf = letzteHf))
                 }
 
@@ -381,6 +402,31 @@ class RecordingService : Service() {
                 ?.horizontalPositionErrorMeters
                 ?.takeIf { it.isFinite() && it >= 0.0 }
             val zeitMs = boot.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
+
+            synchronized(punkteLock) {
+                aufgezeichnetePunkte += TrackPoint(
+                    lat = ort.latitude,
+                    lon = ort.longitude,
+                    ele = hoehe,
+                    time = zeitMs,
+                    hr = letzteHf?.takeIf { it in 25..250 },
+                )
+                if (hoehe != null) {
+                    val vorher = letzteHoeheM
+                    if (vorher != null) {
+                        val delta = hoehe - vorher
+                        if (delta >= 2.0 && delta < 50.0) {
+                            hoehenmeterM += delta
+                            letzteHoeheM = hoehe
+                            RecordingStatus.setzeHoehenmeter(hoehenmeterM.toInt())
+                        } else if (delta <= -2.0) {
+                            letzteHoeheM = hoehe
+                        }
+                    } else {
+                        letzteHoeheM = hoehe
+                    }
+                }
+            }
 
             sensorSender.probe(
                 SensorSample(
@@ -449,6 +495,34 @@ class RecordingService : Service() {
 
                 journal?.ende(System.currentTimeMillis(), grund)
                 journal = null
+
+                // Standalone-Speicherung auf der Uhr: immer dann, wenn das Telefon
+                // nicht selbst mitaufgezeichnet hat (z. B. Ausfahrt ohne Handy).
+                if (telefonMelden && !RecordingStatus.hatTelefonMitaufgezeichnet) {
+                    val (punkteKopie, avgHr, maxHr) = synchronized(punkteLock) {
+                        val avg = if (hfAnzahl > 0) (hfSumme / hfAnzahl).toInt() else null
+                        Triple(aufgezeichnetePunkte.toList(), avg, hfMax)
+                    }
+                    val ride = WearRideStore.baueStandaloneRide(
+                        startMs = startMs,
+                        laufzeitMs = RecordingStatus.laufzeitMs.value,
+                        healthDistanzKm = distanzM / 1000.0,
+                        points = punkteKopie,
+                        avgHrFallback = avgHr,
+                        maxHrFallback = maxHr,
+                        namePrefix = localized().getString(R.string.wear_standalone_ride_prefix),
+                    )
+                    if (ride != null) {
+                        val summary = runCatching {
+                            WearRideStore.instance(applicationContext).saveRide(ride, synced = false)
+                        }.getOrNull()
+                        RecordingStatus.setzeLokaleZusammenfassung(summary)
+                        kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                            WearRideSync.synchronisiereAlle(applicationContext)
+                        }
+                    }
+                }
+
                 RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
                 if (telefonMelden) benachrichtigeTelefonSuspend(Befehl.STOPP)
 

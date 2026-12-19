@@ -32,11 +32,17 @@ object BleUuids {
     private fun kurz(hex: String) = "0000$hex-0000-1000-8000-00805f9b34fb"
 
     val DIENST_HERZFREQUENZ = kurz("180d")
+    val DIENST_GERAETE_INFO = kurz("180a")
+    val DIENST_AKKU = kurz("180f")
     val DIENST_CYCLING_POWER = kurz("1818")
     val DIENST_CSC = kurz("1816")
 
     val MESSUNG_HERZFREQUENZ = kurz("2a37")
     val KOERPERPOSITION_SENSOR = kurz("2a38")
+    val AKKUSTAND = kurz("2a19")
+    val MODELL_NUMMER = kurz("2a24")
+    val FIRMWARE_VERSION = kurz("2a26")
+    val HERSTELLER_NAME = kurz("2a29")
     val MESSUNG_CYCLING_POWER = kurz("2a63")
     val MESSUNG_CSC = kurz("2a5b")
 

@@ -4,11 +4,18 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import de.trailscape.core.PFAD_ABSCHLUSS
 import de.trailscape.core.PFAD_BEFEHL_AN_UHR
+import de.trailscape.core.PFAD_WEAR_RIDE_ACK
 import de.trailscape.core.PFAD_ZUSTAND
 import de.trailscape.core.dekodiereAbschlussInfo
 import de.trailscape.core.dekodiereAufzeichnungsZustand
 import de.trailscape.core.dekodiereBefehl
+import de.trailscape.core.dekodiereWearRideAck
 import de.trailscape.wear.record.RecordingStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Empfaengt, was das Telefon an die Uhr schickt: Steuerbefehle
@@ -35,6 +42,13 @@ import de.trailscape.wear.record.RecordingStatus
  */
 class CommandListenerService : WearableListenerService() {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     override fun onMessageReceived(event: MessageEvent) {
         runCatching {
             when (event.path) {
@@ -47,6 +61,11 @@ class CommandListenerService : WearableListenerService() {
                 // Tolerant: eine kaputte Nutzlast ergibt `null` und wird verworfen.
                 PFAD_ABSCHLUSS ->
                     dekodiereAbschlussInfo(event.data)?.let(RecordingStatus::wendeAbschlussAn)
+
+                PFAD_WEAR_RIDE_ACK -> {
+                    val rideId = dekodiereWearRideAck(event.data)
+                    scope.launch { WearRideSync.bestaetigeEmpfang(applicationContext, rideId) }
+                }
             }
         }
     }

@@ -38,12 +38,22 @@ fun benoetigteRechte(): Array<String> = buildList {
  * und ohne Aktivitaetserkennung.
  */
 fun benoetigteBroadcastRechte(): Array<String> = buildList {
+    addAll(zwingendeBroadcastRechte())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}.toTypedArray()
+
+/**
+ * Zwingend erforderliche Rechte fuer das BLE-Pulssenden: Bluetooth und
+ * Herzfrequenzsensor. `POST_NOTIFICATIONS` wird beim ersten Start zwar mit
+ * angefragt (fuer die sichtbare Ongoing Activity), darf das Senden an Zwift
+ * bei Ablehnung aber nicht blockieren.
+ */
+fun zwingendeBroadcastRechte(): Array<String> = buildList {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         add(Manifest.permission.BLUETOOTH_ADVERTISE)
         add(Manifest.permission.BLUETOOTH_CONNECT)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        add(Manifest.permission.POST_NOTIFICATIONS)
     }
     if (Build.VERSION.SDK_INT <= 35) {
         @Suppress("DEPRECATION")

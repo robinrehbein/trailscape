@@ -1,6 +1,7 @@
 package de.trailscape.wear.ui
 
 import android.content.Context
+import android.os.BatteryManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -63,12 +66,18 @@ import de.trailscape.wear.R
 import de.trailscape.wear.broadcast.HeartRateBroadcastStatus
 import de.trailscape.wear.broadcast.HrBroadcastScreen
 import de.trailscape.wear.comm.PhoneLink
+import de.trailscape.wear.comm.WearRideSync
 import de.trailscape.wear.record.RecordingStatus
+import de.trailscape.wear.record.WearRideStore
 import de.trailscape.wear.ui.theme.AccentGreen
 import de.trailscape.wear.ui.theme.LiveActionButtonSize
 import de.trailscape.wear.ui.theme.MutedText
 import de.trailscape.wear.ui.theme.OnAccentGreen
 import de.trailscape.wear.ui.theme.StartButtonSize
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -108,13 +117,14 @@ fun RecordingScreen() {
     }
 
     val benoetigteBroadcastRechte = remember { benoetigteBroadcastRechte() }
+    val zwingendeBroadcastRechte = remember { zwingendeBroadcastRechte() }
     var broadcastRechteVollstaendig by remember {
-        mutableStateOf(alleErteilt(context, benoetigteBroadcastRechte))
+        mutableStateOf(alleErteilt(context, zwingendeBroadcastRechte))
     }
     val broadcastRechteAnfragen = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        broadcastRechteVollstaendig = alleErteilt(context, benoetigteBroadcastRechte)
+        broadcastRechteVollstaendig = alleErteilt(context, zwingendeBroadcastRechte)
         if (broadcastRechteVollstaendig) {
             HeartRateBroadcastStatus.start(context)
         }
@@ -130,7 +140,7 @@ fun RecordingScreen() {
             rechteVollstaendig = aktuell
             scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
         }
-        val aktuellBroadcast = alleErteilt(context, benoetigteBroadcastRechte)
+        val aktuellBroadcast = alleErteilt(context, zwingendeBroadcastRechte)
         if (aktuellBroadcast != broadcastRechteVollstaendig) {
             broadcastRechteVollstaendig = aktuellBroadcast
         }
@@ -142,6 +152,20 @@ fun RecordingScreen() {
     // Rekomposition dieses Bildschirms einen neuen Zuhoerer anmelden.
     val telefonFluss = remember(context) { PhoneLink.verbindungsFluss(context) }
     val telefonVerbunden by telefonFluss.collectAsStateWithLifecycle(initialValue = false)
+
+    val rideStore = remember(context) { WearRideStore.instance(context) }
+    val lokaleTouren by rideStore.summaries.collectAsStateWithLifecycle()
+    var historieOffen by remember { mutableStateOf(false) }
+
+    // Sobald das gekoppelte Telefon wieder erreichbar ist, alle eigenstaendig
+    // auf der Uhr gespeicherten Touren still nachsynchronisieren.
+    LaunchedEffect(telefonVerbunden, lokaleTouren.size) {
+        if (telefonVerbunden && lokaleTouren.any { !it.synced }) {
+            WearRideSync.synchronisiereAlle(context)
+        }
+    }
+
+    val sprache = spracheDerKonfiguration()
 
     Box(
         modifier = Modifier
@@ -159,9 +183,16 @@ fun RecordingScreen() {
 
             broadcastPhase != HeartRateBroadcastStatus.Phase.INAKTIV -> HrBroadcastScreen()
 
+            historieOffen -> WearHistoryScreen(
+                telefonVerbunden = telefonVerbunden,
+                sprache = sprache,
+                onZurueck = { historieOffen = false },
+            )
+
             else -> StartScreen(
                 telefonVerbunden = telefonVerbunden,
                 kannStarten = rechteVollstaendig && bericht?.radfahrenUnterstuetzt == true,
+                tourenAnzahl = lokaleTouren.size,
                 fehler = fehler,
                 onStart = {
                     when {
@@ -177,6 +208,7 @@ fun RecordingScreen() {
                         HeartRateBroadcastStatus.start(context)
                     }
                 },
+                onHistorie = { historieOffen = true },
             )
         }
     }
@@ -198,9 +230,11 @@ fun RecordingScreen() {
 private fun StartScreen(
     telefonVerbunden: Boolean,
     kannStarten: Boolean,
+    tourenAnzahl: Int,
     fehler: String?,
     onStart: () -> Unit,
     onBlePuls: () -> Unit,
+    onHistorie: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -246,29 +280,65 @@ private fun StartScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         val bleCd = stringResource(R.string.wear_hr_button_cd)
+        val historieCd = stringResource(R.string.wear_history_button_cd)
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(MutedText.copy(alpha = 0.16f))
-                .clickable(role = Role.Button, onClick = onBlePuls)
-                .semantics { contentDescription = bleCd }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                imageVector = Icons.Filled.Favorite,
-                contentDescription = null,
-                tint = AccentGreen,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.wear_hr_button_label),
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MutedText.copy(alpha = 0.16f))
+                    .clickable(role = Role.Button, onClick = onBlePuls)
+                    .semantics { contentDescription = bleCd }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Favorite,
+                    contentDescription = null,
+                    tint = AccentGreen,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = stringResource(R.string.wear_hr_button_label),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MutedText.copy(alpha = 0.16f))
+                    .clickable(role = Role.Button, onClick = onHistorie)
+                    .semantics { contentDescription = historieCd }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                val label = stringResource(R.string.wear_history_button_label)
+                Text(
+                    text = if (tourenAnzahl > 0) "$label · $tourenAnzahl" else label,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
         }
 
         fehler?.let {
@@ -311,52 +381,92 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
     val distanzKm by RecordingStatus.distanzKm.collectAsStateWithLifecycle()
     val tempoKmh by RecordingStatus.tempoKmh.collectAsStateWithLifecycle()
     val hf by RecordingStatus.letzteHfBpm.collectAsStateWithLifecycle()
+    val hoehenmeterM by RecordingStatus.hoehenmeterM.collectAsStateWithLifecycle()
     val zielSnapshot by RecordingStatus.zielSnapshot.collectAsStateWithLifecycle()
     val sprache = spracheDerKonfiguration()
     val ziel = remember(zielSnapshot, distanzKm) { zielZeile(zielSnapshot, distanzKm) }
 
+    var stopBestaetigen by remember { mutableStateOf(false) }
+    LaunchedEffect(stopBestaetigen) {
+        if (stopBestaetigen) {
+            delay(3_000L)
+            stopBestaetigen = false
+        }
+    }
+
+    // Uhrzeit + Akku fuer eigenstaendige Ausfahrten ohne Handy im Blick.
+    var uhrzeitUndAkku by remember { mutableStateOf("") }
+    LaunchedEffect(context) {
+        val zeitFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            val akku = runCatching {
+                context.getSystemService(BatteryManager::class.java)
+                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    ?.takeIf { it in 0..100 }
+            }.getOrNull()
+            val zeit = zeitFormat.format(Date())
+            uhrzeitUndAkku = if (akku != null) "$zeit · $akku %" else zeit
+            delay(30_000L)
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
+        if (uhrzeitUndAkku.isNotEmpty()) {
+            Text(
+                text = uhrzeitUndAkku,
+                color = MutedText.copy(alpha = 0.8f),
+                fontSize = 11.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp),
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = 56.dp),
+                .padding(top = 20.dp, bottom = 56.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = hf?.toString() ?: "–",
                 color = AccentGreen,
-                // Mit Ziel-Snapshot eine Stufe kleiner, damit die Zielzeile auf
-                // kleinen runden Displays ueber den Knoepfen noch zweizeilig
-                // Platz hat. Am Snapshot (fest fuer die Tour) und nicht an der
-                // Zeile: Die erscheint mitten in der Fahrt (Bestweite in
-                // Reichweite), und der Puls soll dabei nicht springen.
-                fontSize = if (zielSnapshot != null) 60.sp else 72.sp,
+                fontSize = if (zielSnapshot != null || hoehenmeterM > 0) 58.sp else 68.sp,
                 fontWeight = FontWeight.Bold,
-                // Tabellen-/Versalziffern: der Herzschlag darf beim Wechseln
-                // von "9" auf "10" nicht seitlich wandern.
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = formatDuration((laufzeitMs / 1000).toInt()),
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 Text(
                     text = stringResource(R.string.wear_value_km, formatDistanceKm(distanzKm, sprache)),
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 Text(
                     text = stringResource(R.string.wear_value_kmh, formatTempo(tempoKmh, sprache)),
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+
+            if (hoehenmeterM > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "↑ $hoehenmeterM m",
+                    color = MutedText,
+                    fontSize = 11.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
@@ -369,9 +479,6 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
                     fontSize = 12.sp,
                     lineHeight = 14.sp,
                     textAlign = TextAlign.Center,
-                    // Zwei Zeilen reichen fuer jeden Satz in beiden Sprachen
-                    // (geprueft in WearZielTexteTest); die Kuerzung ist nur
-                    // der Notanker fuer sehr grosse Schrift.
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 24.dp),
@@ -383,49 +490,77 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RundKnopf(
-                durchmesser = LiveActionButtonSize,
-                hintergrund = AccentGreen,
-                onClick = {
-                    if (phase == RecordingStatus.Phase.PAUSIERT) {
-                        RecordingStatus.fortsetzen(context)
-                    } else {
-                        RecordingStatus.pausieren(context)
-                    }
-                },
-            ) {
-                Icon(
-                    imageVector = if (phase == RecordingStatus.Phase.PAUSIERT) {
-                        Icons.Filled.PlayArrow
-                    } else {
-                        Icons.Filled.Pause
-                    },
-                    contentDescription = stringResource(
+            if (!stopBestaetigen) {
+                RundKnopf(
+                    durchmesser = LiveActionButtonSize,
+                    hintergrund = AccentGreen,
+                    onClick = {
                         if (phase == RecordingStatus.Phase.PAUSIERT) {
-                            R.string.wear_resume_cd
+                            RecordingStatus.fortsetzen(context)
                         } else {
-                            R.string.wear_pause_cd
+                            RecordingStatus.pausieren(context)
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (phase == RecordingStatus.Phase.PAUSIERT) {
+                            Icons.Filled.PlayArrow
+                        } else {
+                            Icons.Filled.Pause
                         },
-                    ),
-                    tint = OnAccentGreen,
-                )
-            }
+                        contentDescription = stringResource(
+                            if (phase == RecordingStatus.Phase.PAUSIERT) {
+                                R.string.wear_resume_cd
+                            } else {
+                                R.string.wear_pause_cd
+                            },
+                        ),
+                        tint = OnAccentGreen,
+                    )
+                }
 
-            // Nebenaktion als helle, unauffaellige Flaeche statt einer
-            // zweiten Akzentfarbe — "Beenden" ist mit Bedacht getroffen, kein
-            // gleichrangiger Hauptknopf.
-            RundKnopf(
-                durchmesser = LiveActionButtonSize,
-                hintergrund = MutedText.copy(alpha = 0.18f),
-                onClick = { RecordingStatus.stop(context) },
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Stop,
-                    contentDescription = stringResource(R.string.wear_stop_cd),
-                    tint = MutedText,
-                )
+                RundKnopf(
+                    durchmesser = LiveActionButtonSize,
+                    hintergrund = MutedText.copy(alpha = 0.18f),
+                    onClick = { stopBestaetigen = true },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Stop,
+                        contentDescription = stringResource(R.string.wear_stop_cd),
+                        tint = MutedText,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .height(LiveActionButtonSize)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFFB91C1C))
+                        .clickable(role = Role.Button) {
+                            stopBestaetigen = false
+                            RecordingStatus.stop(context)
+                        }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Stop,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.wear_hr_stop_confirm),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
@@ -462,25 +597,63 @@ private fun EndeScreen() {
     val laufzeitMs by RecordingStatus.laufzeitMs.collectAsStateWithLifecycle()
     val distanzKm by RecordingStatus.distanzKm.collectAsStateWithLifecycle()
     val abschlussZeilen by RecordingStatus.abschlussZeilen.collectAsStateWithLifecycle()
+    val lokal by RecordingStatus.lokaleZusammenfassung.collectAsStateWithLifecycle()
     val sprache = spracheDerKonfiguration()
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = formatDuration((laufzeitMs / 1000).toInt()),
+            text = formatDuration(lokal?.durationS ?: (laufzeitMs / 1000).toInt()),
             color = Color.White,
             fontSize = 24.sp,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
+        val endDistanz = lokal?.distanceKm ?: distanzKm
         Text(
-            text = stringResource(R.string.wear_value_km, formatDistanceKm(distanzKm, sprache)),
+            text = stringResource(R.string.wear_value_km, formatDistanceKm(endDistanz, sprache)),
             color = MutedText,
             fontSize = 15.sp,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
+
+        if (lokal != null) {
+            val detail = buildString {
+                if (lokal!!.avgSpeedKmh > 0.0) {
+                    append(stringResource(R.string.wear_value_kmh, formatDecimal(lokal!!.avgSpeedKmh, 1, sprache)))
+                }
+                if (lokal!!.ascentM > 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append("↑").append(lokal!!.ascentM).append(" m")
+                }
+                if (lokal!!.avgHrBpm != null) {
+                    if (isNotEmpty()) append(" · ")
+                    append("♥ ").append(lokal!!.avgHrBpm)
+                }
+            }
+            if (detail.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = detail,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.wear_saved_on_watch),
+                color = AccentGreen,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
 
         if (abschlussZeilen.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -492,12 +665,11 @@ private fun EndeScreen() {
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(if (abschlussZeilen.isEmpty()) 18.dp else 12.dp))
+        Spacer(modifier = Modifier.height(if (abschlussZeilen.isEmpty() && lokal == null) 18.dp else 10.dp))
 
         RundKnopf(
             durchmesser = LiveActionButtonSize,

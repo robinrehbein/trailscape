@@ -40,6 +40,7 @@ var rider_speed: float = 0.0
 var rider_cadence: float = 0.0
 var standing_blend: float = 0.0
 var aero_blend: float = 0.0
+var smoothed_rider_roll: float = 0.0
 var anim_time: float = 0.0
 
 var player_actor: Dictionary = {}
@@ -554,8 +555,12 @@ func _poll_state(delta: float) -> void:
 	var fwd_vec := Vector3(sin(deg_to_rad(heading_deg)), 0.0, -cos(deg_to_rad(heading_deg)))
 	var p_pos: Vector3 = (rider_world + right_vec * lane_r) - floating_origin
 	var crank_val: float = float(player_actor.get("crank", 0.0))
-	var roll_rad: float = _rider_roll(rider_dist, rider_speed, grade_pct, rider_cadence, crank_val)
-	_place_rig(player_rig, p_pos, heading_deg, grade_pct, roll_rad)
+	var target_roll: float = _rider_roll(rider_dist, rider_speed, grade_pct, rider_cadence, crank_val)
+	if cam_snapped:
+		smoothed_rider_roll = target_roll
+	else:
+		smoothed_rider_roll = lerpf(smoothed_rider_roll, target_roll, 1.0 - exp(-delta / 0.30))
+	_place_rig(player_rig, p_pos, heading_deg, grade_pct, smoothed_rider_roll)
 
 	# Standing climb (Wiegetritt) when climbing steep grades (>= 6.5%)
 	var want_stand := 1.0 if (grade_pct >= 6.5 and rider_speed > 1.0 and not paused) else 0.0
@@ -778,6 +783,7 @@ func _ensure_world_transition_clean() -> void:
 	rider_cadence = 0.0
 	standing_blend = 0.0
 	aero_blend = 0.0
+	smoothed_rider_roll = 0.0
 	prev_rider_dist = 0.0
 	has_prev_rider_dist = false
 	segment_confetti_times.clear()
@@ -911,6 +917,7 @@ func _unload_world() -> void:
 	rider_cadence = 0.0
 	standing_blend = 0.0
 	aero_blend = 0.0
+	smoothed_rider_roll = 0.0
 	floating_origin = Vector3.ZERO
 	if world_root != null and is_instance_valid(world_root):
 		world_root.position = Vector3.ZERO
@@ -2538,35 +2545,51 @@ func _update_birds(_delta: float, anchor_pos: Vector3) -> void:
 # Track Kinematics, Slope-Aware Camera & Cloud Sky Atmosphere
 # ==============================================================================
 
-func _pose_at(dist_m: float) -> Dictionary:
+func _track_point_at(dist_m: float) -> Vector3:
 	var n := track_e.size()
 	if n < 2:
-		return {"pos": Vector3.ZERO, "heading": 0.0, "grade": 0.0}
+		return Vector3.ZERO
 	var d := fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else clampf(dist_m, 0.0, track_length_m)
 	var idx := clampi(int(d / track_step_m), 0, n - 2)
 	var t := clampf((d - idx * track_step_m) / maxf(track_step_m, 0.01), 0.0, 1.0)
 	var e := lerpf(track_e[idx], track_e[idx + 1], t)
 	var nn := lerpf(track_n[idx], track_n[idx + 1], t)
 	var u := lerpf(track_u[idx], track_u[idx + 1], t)
-	var de := track_e[idx + 1] - track_e[idx]
-	var dn := track_n[idx + 1] - track_n[idx]
-	var du := track_u[idx + 1] - track_u[idx]
-	var horiz := maxf(sqrt(de * de + dn * dn), 0.01)
+	return Vector3(e, u, -nn)
+
+func _pose_at(dist_m: float) -> Dictionary:
+	var n := track_e.size()
+	if n < 2:
+		return {"pos": Vector3.ZERO, "heading": 0.0, "grade": 0.0}
+	var pos := _track_point_at(dist_m)
+	var span := minf(3.5, maxf(track_step_m * 0.5, 0.5))
+	var p_prev := _track_point_at(dist_m - span)
+	var p_next := _track_point_at(dist_m + span)
+	var de := p_next.x - p_prev.x
+	var dn := -(p_next.z - p_prev.z)
+	var du := p_next.y - p_prev.y
+	var horiz := sqrt(de * de + dn * dn)
+	if horiz < 0.01:
+		var d := fposmod(dist_m, track_length_m) if (track_loop and track_length_m > 0.0) else clampf(dist_m, 0.0, track_length_m)
+		var idx := clampi(int(d / track_step_m), 0, n - 2)
+		de = track_e[idx + 1] - track_e[idx]
+		dn = track_n[idx + 1] - track_n[idx]
+		du = track_u[idx + 1] - track_u[idx]
+		horiz = maxf(sqrt(de * de + dn * dn), 0.01)
 	var heading := rad_to_deg(atan2(de, dn))
 	var grade := clampf((du / horiz) * 100.0, -25.0, 25.0)
-	return {"pos": Vector3(e, u, -nn), "heading": heading, "grade": grade}
+	return {"pos": pos, "heading": heading, "grade": grade}
 
-func _rider_roll(dist_m: float, speed_mps: float, grade_pct: float, cadence_rpm: float, crank: float) -> float:
-	var p0 := _pose_at(dist_m - 6.0)
-	var p1 := _pose_at(dist_m + 6.0)
+func _rider_roll(dist_m: float, speed_mps: float, _grade_pct: float, cadence_rpm: float, crank: float) -> float:
+	var p0 := _pose_at(dist_m - 12.0)
+	var p1 := _pose_at(dist_m + 12.0)
 	var dh := wrapf(float(p1["heading"]) - float(p0["heading"]), -180.0, 180.0)
-	var kappa := deg_to_rad(dh) / 12.0
+	var kappa := deg_to_rad(dh) / 24.0
 	var v := clampf(speed_mps, 0.0, 25.0)
-	var corner_lean := clampf(-atan(v * v * kappa / 9.81) * 0.55, deg_to_rad(-11.0), deg_to_rad(11.0))
-	var climb_w := clampf((grade_pct - 5.5) / 3.0, 0.0, 1.0)
+	var corner_lean := clampf(-atan(v * v * kappa / 9.81) * 0.28, deg_to_rad(-5.5), deg_to_rad(5.5))
 	var cad_w := 1.0 if (cadence_rpm >= 35.0 and cadence_rpm <= 82.0) else 0.35
-	var rock := sin(crank * TAU) * deg_to_rad(5.8) * climb_w * cad_w
-	return clampf(corner_lean + rock, deg_to_rad(-14.0), deg_to_rad(14.0))
+	var rock := sin(crank * TAU) * deg_to_rad(1.5) * standing_blend * cad_w
+	return clampf(corner_lean + rock, deg_to_rad(-6.5), deg_to_rad(6.5))
 
 func _place_rig(rig: Node3D, pos: Vector3, heading_deg: float, grade_pct: float, roll_rad: float) -> void:
 	rig.position = pos

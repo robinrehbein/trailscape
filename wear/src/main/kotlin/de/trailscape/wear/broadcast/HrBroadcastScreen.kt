@@ -13,13 +13,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,14 +41,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Text
+import de.trailscape.core.formatDuration
 import de.trailscape.wear.R
 import de.trailscape.wear.ui.theme.AccentGreen
 import de.trailscape.wear.ui.theme.LiveActionButtonSize
 import de.trailscape.wear.ui.theme.MutedText
+import kotlinx.coroutines.delay
 
 /**
  * Minimaler Vollbild-Schirm waehrend des eigenstaendigen BLE-Pulssendens:
- * Bluetooth-Status oben, grosser Puls in der Mitte, runder Stop-Knopf unten.
+ * Bluetooth-Status (inkl. Uhrenname im Pairing-Zustand) oben, grosser Puls
+ * samt Laufzeit/Akku in der Mitte, zweistufiger Stop-Knopf unten (Schutz
+ * gegen versehentliche Schweiss-Taps mitten im Zwift-Training).
  */
 @Composable
 fun HrBroadcastScreen() {
@@ -51,7 +60,12 @@ fun HrBroadcastScreen() {
     val phase by HeartRateBroadcastStatus.phase.collectAsStateWithLifecycle()
     val bpm by HeartRateBroadcastStatus.aktuelleHfBpm.collectAsStateWithLifecycle()
     val sensorKontakt by HeartRateBroadcastStatus.sensorKontakt.collectAsStateWithLifecycle()
+    val sensorVeraltet by HeartRateBroadcastStatus.sensorVeraltet.collectAsStateWithLifecycle()
+    val geraeteAnzahl by HeartRateBroadcastStatus.verbundeneGeraeteAnzahl.collectAsStateWithLifecycle()
     val geraetName by HeartRateBroadcastStatus.verbundenesGeraetName.collectAsStateWithLifecycle()
+    val eigenerName by HeartRateBroadcastStatus.eigenerGeraeteName.collectAsStateWithLifecycle()
+    val dauerSekunden by HeartRateBroadcastStatus.dauerSekunden.collectAsStateWithLifecycle()
+    val akkuProzent by HeartRateBroadcastStatus.akkuProzent.collectAsStateWithLifecycle()
     val fehler by HeartRateBroadcastStatus.fehler.collectAsStateWithLifecycle()
 
     if (phase == HeartRateBroadcastStatus.Phase.FEHLER) {
@@ -62,18 +76,41 @@ fun HrBroadcastScreen() {
         return
     }
 
+    var stopBestaetigen by remember { mutableStateOf(false) }
+    LaunchedEffect(stopBestaetigen) {
+        if (stopBestaetigen) {
+            delay(STOP_BESTAETIGUNG_MS)
+            stopBestaetigen = false
+        }
+    }
+
     val verbunden = phase == HeartRateBroadcastStatus.Phase.VERBUNDEN
     val statusText = when (phase) {
         HeartRateBroadcastStatus.Phase.STARTET -> stringResource(R.string.wear_hr_status_starting)
-        HeartRateBroadcastStatus.Phase.VERBUNDEN -> {
-            if (!geraetName.isNullOrBlank()) {
-                stringResource(R.string.wear_hr_status_connected_named, geraetName!!)
-            } else {
-                stringResource(R.string.wear_hr_status_connected)
-            }
+        HeartRateBroadcastStatus.Phase.VERBUNDEN -> when {
+            geraeteAnzahl > 1 -> stringResource(R.string.wear_hr_status_connected_multi, geraeteAnzahl)
+            !geraetName.isNullOrBlank() -> stringResource(R.string.wear_hr_status_connected_named, geraetName!!)
+            else -> stringResource(R.string.wear_hr_status_connected)
         }
 
         else -> stringResource(R.string.wear_hr_status_waiting)
+    }
+
+    val hinweisText = when {
+        sensorVeraltet -> stringResource(R.string.wear_hr_acquiring)
+        sensorKontakt == false -> stringResource(R.string.wear_hr_no_contact)
+        else -> stringResource(R.string.wear_hr_unit_bpm)
+    }
+
+    val metaZeile = buildString {
+        if (dauerSekunden > 0L) {
+            append(formatDuration(dauerSekunden.toInt()))
+        }
+        val akku = akkuProzent
+        if (akku != null) {
+            if (isNotEmpty()) append(" · ")
+            append(akku).append(" %")
+        }
     }
 
     Box(
@@ -84,69 +121,121 @@ fun HrBroadcastScreen() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 18.dp, bottom = 58.dp),
+                .padding(top = 14.dp, bottom = 58.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = 22.dp),
             ) {
                 Icon(
                     imageVector = if (verbunden) Icons.Filled.BluetoothConnected else Icons.Filled.Bluetooth,
                     contentDescription = null,
                     tint = if (verbunden) AccentGreen else MutedText,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = statusText,
                     color = if (verbunden) AccentGreen else MutedText,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (phase == HeartRateBroadcastStatus.Phase.WARTET && !eigenerName.isNullOrBlank()) {
+                Text(
+                    text = eigenerName!!,
+                    color = MutedText.copy(alpha = 0.78f),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 1.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
 
             Text(
                 text = bpm?.toString() ?: "–",
                 color = if (bpm != null) AccentGreen else MutedText,
-                fontSize = 68.sp,
+                fontSize = 64.sp,
                 fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
 
             Text(
-                text = if (sensorKontakt == false) {
-                    stringResource(R.string.wear_hr_no_contact)
-                } else {
-                    stringResource(R.string.wear_hr_unit_bpm)
-                },
-                color = MutedText,
-                fontSize = 13.sp,
+                text = hinweisText,
+                color = if (sensorKontakt == false || sensorVeraltet) Color(0xFFFBBF24) else MutedText,
+                fontSize = 12.sp,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
+
+            if (metaZeile.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = metaZeile,
+                    color = MutedText.copy(alpha = 0.75f),
+                    fontSize = 11.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+            }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp)
-                .size(LiveActionButtonSize)
-                .clip(CircleShape)
-                .background(MutedText.copy(alpha = 0.18f))
-                .clickable(role = Role.Button) { HeartRateBroadcastStatus.stop(context) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Stop,
-                contentDescription = stringResource(R.string.wear_stop_cd),
-                tint = MutedText,
-            )
+        if (stopBestaetigen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .height(LiveActionButtonSize)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFFB91C1C))
+                    .clickable(role = Role.Button) {
+                        stopBestaetigen = false
+                        HeartRateBroadcastStatus.stop(context)
+                    }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Stop,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.wear_hr_stop_confirm),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .size(LiveActionButtonSize)
+                    .clip(CircleShape)
+                    .background(MutedText.copy(alpha = 0.18f))
+                    .clickable(role = Role.Button) { stopBestaetigen = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Stop,
+                    contentDescription = stringResource(R.string.wear_stop_cd),
+                    tint = MutedText,
+                )
+            }
         }
     }
 }
@@ -189,3 +278,5 @@ private fun BroadcastFehlerScreen(
         }
     }
 }
+
+private const val STOP_BESTAETIGUNG_MS = 3_000L

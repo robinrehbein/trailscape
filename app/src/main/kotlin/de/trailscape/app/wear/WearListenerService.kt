@@ -1,15 +1,32 @@
 package de.trailscape.app.wear
 
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.Asset
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import de.trailscape.app.data.AppServices
 import de.trailscape.app.record.RecordingRepository
 import de.trailscape.core.Befehl
 import de.trailscape.core.DiagEvent
 import de.trailscape.core.DiagLog
 import de.trailscape.core.PFAD_BEFEHL_AN_TELEFON
 import de.trailscape.core.PFAD_SENSOR
+import de.trailscape.core.PFAD_WEAR_RIDE_ACK
+import de.trailscape.core.PFAD_WEAR_RIDE_PREFIX
+import de.trailscape.core.WEAR_RIDE_ASSET_KEY
 import de.trailscape.core.dekodiereBefehl
 import de.trailscape.core.dekodiereSensorBatch
+import de.trailscape.core.dekodiereWearRide
+import de.trailscape.core.kodiereWearRideAck
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Empfangsseite der Handy-Bruecke: nimmt entgegen, was die Uhr ueber die
@@ -32,15 +49,64 @@ import de.trailscape.core.dekodiereSensorBatch
  */
 class WearListenerService : WearableListenerService() {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         WearBridge.attach(this)
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         when (messageEvent.path) {
             PFAD_SENSOR -> verarbeiteSensorBatch(messageEvent.data)
             PFAD_BEFEHL_AN_TELEFON -> verarbeiteBefehl(messageEvent.data)
+        }
+    }
+
+    override fun onDataChanged(dataEvents: DataEventBuffer) {
+        for (event in dataEvents) {
+            if (event.type != DataEvent.TYPE_CHANGED) continue
+            val item = event.dataItem
+            val path = item.uri.path ?: continue
+            if (!path.startsWith(PFAD_WEAR_RIDE_PREFIX)) continue
+            val asset = runCatching {
+                DataMapItem.fromDataItem(item).dataMap.getAsset(WEAR_RIDE_ASSET_KEY)
+            }.getOrNull() ?: continue
+            val sourceNodeId = item.uri.host
+            scope.launch {
+                verarbeiteStandaloneTour(asset, sourceNodeId)
+            }
+        }
+    }
+
+    private fun verarbeiteStandaloneTour(
+        asset: Asset,
+        sourceNodeId: String?,
+    ) {
+        try {
+            val fd = Tasks.await(Wearable.getDataClient(applicationContext).getFdForAsset(asset))
+            val bytes = fd.inputStream.use { it.readBytes() }
+            val ride = dekodiereWearRide(bytes)
+            AppServices.init(applicationContext)
+            val storage = AppServices.rideStorage
+            if (storage.loadRide(ride.id) == null) {
+                storage.saveRide(ride)
+            }
+            if (!sourceNodeId.isNullOrBlank()) {
+                runCatching {
+                    Tasks.await(
+                        Wearable.getMessageClient(applicationContext)
+                            .sendMessage(sourceNodeId, PFAD_WEAR_RIDE_ACK, kodiereWearRideAck(ride.id)),
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            DiagLog.shared.log(DiagEvent.WEAR_BAD_SENSOR_PACKET, error = e)
         }
     }
 
