@@ -3535,7 +3535,7 @@ fun MapScreen(appViewModel: AppViewModel) {
     val snackbarBottomSpace = when {
         naviKarteAktiv -> maxOf(LocalFloatingNavigationBarSpace.current, with(density) { naviBottomPx.toDp() })
         !isExpanded && !searchOpen && dockedSheet != null ->
-            maxOf(LocalFloatingNavigationBarSpace.current, with(density) { dockedSheetPx.toDp() })
+            maxOf(LocalFloatingNavigationBarSpace.current, with(density) { (dockedSheetPx + overlayHeaderPx).toDp() })
         else -> LocalFloatingNavigationBarSpace.current
     }
 
@@ -3796,7 +3796,7 @@ fun MapScreen(appViewModel: AppViewModel) {
                         .padding(OverlayScreenPadding)
                         // Dieselbe Bodenfreiheit fuer die schwebende
                         // Navigationskapsel wie beim normalen Stapel.
-                        .padding(bottom = LocalFloatingNavigationBarSpace.current),
+                        .padding(bottom = maxOf(LocalFloatingNavigationBarSpace.current, systemBottomInset)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (!followMe) {

@@ -11,6 +11,7 @@ import de.trailscape.core.dekodiereAufzeichnungsZustand
 import de.trailscape.core.dekodiereBefehl
 import de.trailscape.core.dekodiereWearRideAck
 import de.trailscape.wear.record.RecordingStatus
+import de.trailscape.wear.record.WearRideStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,7 +65,9 @@ class CommandListenerService : WearableListenerService() {
 
                 PFAD_WEAR_RIDE_ACK -> {
                     val rideId = dekodiereWearRideAck(event.data)
-                    scope.launch { WearRideSync.bestaetigeEmpfang(applicationContext, rideId) }
+                    // Persist ACK synchronously so service teardown cannot drop it.
+                    WearRideStore.instance(applicationContext).markSynced(rideId)
+                    scope.launch { WearRideSync.entferneDataItem(applicationContext, rideId) }
                 }
             }
         }

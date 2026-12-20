@@ -51,6 +51,12 @@ object HeartRateBroadcastStatus {
 
     /** Startet den Vordergrunddienst fuer das BLE-Pulssenden. */
     fun start(context: Context) {
+        if (_phase.value == Phase.STARTET ||
+            _phase.value == Phase.WARTET ||
+            _phase.value == Phase.VERBUNDEN
+        ) {
+            return
+        }
         val app = context.applicationContext
         zuruecksetzen()
         _phase.value = Phase.STARTET
@@ -69,11 +75,15 @@ object HeartRateBroadcastStatus {
     /** Beendet den aktiven BLE-Puls-Dienst. */
     fun stop(context: Context) {
         val app = context.applicationContext
-        runCatching {
+        val gesendet = runCatching {
             app.startService(
                 Intent(app, HeartRateBroadcastService::class.java)
                     .setAction(HeartRateBroadcastService.ACTION_STOP),
             )
+        }.isSuccess
+        if (!gesendet) {
+            zuruecksetzen()
+            _phase.value = Phase.INAKTIV
         }
     }
 

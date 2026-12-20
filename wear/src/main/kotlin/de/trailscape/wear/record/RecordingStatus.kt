@@ -154,7 +154,10 @@ object RecordingStatus {
         try {
             val client = HealthServices.getClient(context.applicationContext).exerciseClient
             _bericht.value = ermittleFaehigkeiten(client)
-            if (_phase.value == Phase.UNBEKANNT) _phase.value = Phase.BEREIT
+            if (_phase.value == Phase.UNBEKANNT || _phase.value == Phase.FEHLER) {
+                _fehler.value = null
+                _phase.value = Phase.BEREIT
+            }
         } catch (e: Exception) {
             _fehler.value = context.localized().getString(
                 R.string.wear_error_capabilities,

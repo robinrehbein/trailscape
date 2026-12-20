@@ -45,16 +45,10 @@
         android:theme="@android:style/Theme.DeviceDefault"
         tools:targetApi="33">
 
-        <!-- Ehrlich: Die Uhr-App ist eine BEGLEIT-App. Sie liefert Puls und
-             GPS live ans Telefon, und dort — nicht auf der Uhr — entsteht die
-             gespeicherte Tour (siehe RecordingJournal-KDoc: auf der Uhr
-             bleibt nur ein Ereignisprotokoll). Ohne Telefon in Reichweite ist
-             der vorgesehene Weg: die Fahrt mit Samsung Health auf der Uhr
-             aufzeichnen; Trailscape importiert sie danach ueber Health
-             Connect (mit Historien-Freigabe auch rueckwirkend).
-             `standalone="true"` heisst hier deshalb nur: Die Uhr-App laesst
-             sich ohne Telefon-App installieren und starten (Wear OS 3+
-             erwartet das), nicht „zeichnet ohne Telefon vollstaendig auf". -->
+        <!-- Die Uhr-App funktioniert sowohl als Begleit-App (live Puls + GPS
+             ans Telefon) als auch eigenstaendig: Ohne Telefon werden Fahrten
+             lokal gespeichert (WearRideStore) und spaeter automatisch per
+             DataItem-Asset synchronisiert. -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
             android:value="true" />
@@ -68,6 +62,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:label="@string/app_name"
             android:taskAffinity=""
             android:theme="@android:style/Theme.DeviceDefault">

@@ -102,7 +102,7 @@ class WochenTileService : Material3TileService(allowDynamicTheme = false) {
         /** Abstand der Bogenspur vom Rand, in dp. */
         private const val RAND_DP = 4f
 
-        private val HINTERGRUND_SPUR = argb(0xFF2B3036.toInt())
+        private val HINTERGRUND_SPUR = argb(0xFF3E464F.toInt())
         private val WEISS = argb(0xFFFFFFFF.toInt())
         private val GRAU = argb(MutedText.toArgb())
         private val AKZENT = argb(AccentGreen.toArgb())
@@ -239,7 +239,13 @@ class WochenTileService : Material3TileService(allowDynamicTheme = false) {
             Text.Builder()
                 .setText(text)
                 .setMaxLines(1)
+                .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
                 .setFontStyle(stil(groesseSp, farbe, fett))
+                .setModifiers(
+                    ModifiersBuilders.Modifiers.Builder()
+                        .setPadding(ModifiersBuilders.Padding.Builder().setStart(dp(20f)).setEnd(dp(20f)).build())
+                        .build(),
+                )
                 .build()
 
         private fun stil(

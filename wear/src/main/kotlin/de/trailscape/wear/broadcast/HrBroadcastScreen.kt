@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
@@ -102,14 +104,15 @@ fun HrBroadcastScreen() {
         else -> stringResource(R.string.wear_hr_unit_bpm)
     }
 
+    val akku = akkuProzent
+    val akkuText = akku?.let { stringResource(R.string.wear_battery_pct, it) }
     val metaZeile = buildString {
         if (dauerSekunden > 0L) {
             append(formatDuration(dauerSekunden.toInt()))
         }
-        val akku = akkuProzent
-        if (akku != null) {
+        if (akkuText != null) {
             if (isNotEmpty()) append(" · ")
-            append(akku).append(" %")
+            append(akkuText)
         }
     }
 
@@ -121,14 +124,14 @@ fun HrBroadcastScreen() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 14.dp, bottom = 58.dp),
+                .padding(top = 22.dp, bottom = 64.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 22.dp),
+                modifier = Modifier.padding(horizontal = 30.dp),
             ) {
                 Icon(
                     imageVector = if (verbunden) Icons.Filled.BluetoothConnected else Icons.Filled.Bluetooth,
@@ -193,7 +196,7 @@ fun HrBroadcastScreen() {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 14.dp)
                     .height(LiveActionButtonSize)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xFFB91C1C))
@@ -223,7 +226,7 @@ fun HrBroadcastScreen() {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 14.dp)
                     .size(LiveActionButtonSize)
                     .clip(CircleShape)
                     .background(MutedText.copy(alpha = 0.18f))
@@ -249,7 +252,8 @@ private fun BroadcastFehlerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

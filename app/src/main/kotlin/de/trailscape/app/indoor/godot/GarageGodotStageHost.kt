@@ -82,6 +82,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -251,15 +254,18 @@ internal fun GarageGodotSessionEffect(
         }
     }
 
-    LaunchedEffect(mainActivity, session.autoRotate, session.studioReady, session.studioFailed) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(mainActivity, lifecycleOwner, session.autoRotate, session.studioReady, session.studioFailed) {
         if (!session.autoRotate || !session.studioReady || session.studioFailed) return@LaunchedEffect
-        var lastTickMs = SystemClock.elapsedRealtime()
-        while (isActive) {
-            delay(33L)
-            val nowMs = SystemClock.elapsedRealtime()
-            val dtSec = (nowMs - lastTickMs).coerceIn(0L, 100L) / 1000f
-            lastTickMs = nowMs
-            session.orbitDeg = normalizeStudioAngleDeg(session.orbitDeg + AUTO_ROTATE_DEG_PER_SEC * dtSec)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastTickMs = SystemClock.elapsedRealtime()
+            while (isActive) {
+                delay(50L)
+                val nowMs = SystemClock.elapsedRealtime()
+                val dtSec = (nowMs - lastTickMs).coerceIn(0L, 120L) / 1000f
+                lastTickMs = nowMs
+                session.orbitDeg = normalizeStudioAngleDeg(session.orbitDeg + AUTO_ROTATE_DEG_PER_SEC * dtSec)
+            }
         }
     }
 
@@ -887,7 +893,7 @@ private fun StudioLiveCustomizerDock(
                     contentColor = chromeContent,
                     border = BorderStroke(1.dp, chromeBorder),
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { expanded = !expanded }
                         .semantics { contentDescription = toggleCd },
@@ -918,7 +924,7 @@ private fun StudioLiveCustomizerDock(
                                 contentColor = if (selected) dockOnAccent else chromeContent,
                                 border = if (selected) null else BorderStroke(1.dp, chromeBorder),
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(CircleShape)
                                     .selectable(
                                         selected = selected,

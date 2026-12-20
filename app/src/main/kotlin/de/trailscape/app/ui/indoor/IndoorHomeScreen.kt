@@ -337,6 +337,7 @@ fun IndoorHomeScreen(
                                         trainerIssue = trainerIssue,
                                         readiness = readiness,
                                         showNoRoute = !dayLeads,
+                                        twoPane = true,
                                         onOpenPair = onOpenPair,
                                         onDownload = onCatalogDownload,
                                         onCancel = onCatalogCancel,
@@ -455,6 +456,7 @@ fun IndoorHomeScreen(
                     trainerIssue = trainerIssue,
                     readiness = readiness,
                     showNoRoute = !dayLeads,
+                    twoPane = false,
                     onOpenPair = onOpenPair,
                     onDownload = onCatalogDownload,
                     onCancel = onCatalogCancel,
@@ -685,6 +687,7 @@ private fun ReadinessLines(
     trainerIssue: IndoorTrainerIssue?,
     readiness: IndoorRouteReadiness,
     showNoRoute: Boolean,
+    twoPane: Boolean,
     onOpenPair: () -> Unit,
     onDownload: (String) -> Unit,
     onCancel: (String) -> Unit,
@@ -716,7 +719,13 @@ private fun ReadinessLines(
         }
     }
     when (readiness) {
-        IndoorRouteReadiness.NoRoute -> if (showNoRoute) StatusLine(stringResource(R.string.indoor_app_home_need_route))
+        IndoorRouteReadiness.NoRoute -> if (showNoRoute) {
+            StatusLine(
+                stringResource(
+                    if (twoPane) R.string.indoor_app_home_need_route_side else R.string.indoor_app_home_need_route,
+                ),
+            )
+        }
         is IndoorRouteReadiness.Ready -> {
             val update = readiness.update
             if (update == null) {

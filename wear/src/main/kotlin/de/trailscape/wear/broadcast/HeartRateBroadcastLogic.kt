@@ -39,7 +39,7 @@ internal class HeartRateSignalFilter(
     private var ersterKontaktVerlustMs: Long? = null
     private var hatJeMesswertGeliefert: Boolean = false
     private var fallbackBereitsAngefordert: Boolean = false
-    private var letzterNeustartMs: Long = 0L
+    private var letzterNeustartMs: Long? = null
 
     fun starte(jetztMs: Long) {
         startZeitMs = jetztMs
@@ -48,7 +48,7 @@ internal class HeartRateSignalFilter(
         ersterKontaktVerlustMs = null
         hatJeMesswertGeliefert = false
         fallbackBereitsAngefordert = false
-        letzterNeustartMs = 0L
+        letzterNeustartMs = null
     }
 
     /** Verarbeitet ein eingehendes Sensor-Ereignis (aus `TYPE_HEART_RATE` oder `MeasureClient`). */
@@ -89,7 +89,7 @@ internal class HeartRateSignalFilter(
         if (letzterBpm != null) {
             val alterMs = (jetztMs - letzteGueltigeMessungMs).coerceAtLeast(0L)
             if (alterMs >= staleSchwelleMs) {
-                val darfNeuStarten = (jetztMs - letzterNeustartMs) >= neustartCooldownMs
+                val darfNeuStarten = letzterNeustartMs?.let { (jetztMs - it) >= neustartCooldownMs } ?: true
                 if (darfNeuStarten) {
                     letzterNeustartMs = jetztMs
                 }

@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,9 +162,9 @@ fun OfflineRoutingCardContent(
     // Aktualisierung laeuft aber meist ueber ein Delta von ein bis zwei MB
     // (siehe `SegmentDownloader`). „119 MB" waere dann zwar die ehrliche
     // Obergrenze, aber eine irrefuehrende Erwartung.
-    var pendingIsUpdate by remember { mutableStateOf(false) }
+    var pendingIsUpdate by rememberSaveable { mutableStateOf(false) }
 
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<GeoResult>>(emptyList()) }
 
     LaunchedEffect(reloadToken) {

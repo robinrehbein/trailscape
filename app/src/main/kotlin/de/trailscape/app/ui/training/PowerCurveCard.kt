@@ -285,6 +285,8 @@ private fun PowerDurationPill(
                     style = MaterialTheme.typography.labelMedium,
                     color = theme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (wkgText != null) {
                     Text(

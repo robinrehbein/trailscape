@@ -520,6 +520,8 @@ internal fun ErgWorkoutHudBar(
                 height = 36.dp,
                 activeStepIndex = if (erg.done) null else erg.stepIndex,
                 progressInStep = progressInStep,
+                referenceLineColor = Color.White.copy(alpha = 0.25f),
+                playheadColor = Color.White,
                 modifier = Modifier.weight(1f),
             )
             if (!erg.done) {

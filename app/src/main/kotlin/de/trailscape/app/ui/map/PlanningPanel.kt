@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -393,37 +394,40 @@ private fun PlanningActionFooter(
     onSave: () -> Unit,
     onNavigate: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = CardPadding, end = CardPadding, top = 4.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showSave) {
-            TrailscapeSecondaryButton(
-                onClick = onSave,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.map_planning_save_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.width(8.dp))
-        }
-        TrailscapePrimaryButton(
-            onClick = onNavigate,
-            enabled = enabled,
-            modifier = if (showSave) Modifier.weight(1.4f) else Modifier.fillMaxWidth(),
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = CardPadding, end = CardPadding, top = 10.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.map_planning_start_action),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (showSave) {
+                TrailscapeSecondaryButton(
+                    onClick = onSave,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.map_planning_save_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            TrailscapePrimaryButton(
+                onClick = onNavigate,
+                enabled = enabled,
+                modifier = if (showSave) Modifier.weight(1.4f) else Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.map_planning_start_action),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

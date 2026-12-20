@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
@@ -31,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,13 +111,21 @@ fun RecordingScreen() {
 
     val benoetigteRechte = remember { benoetigteRechte() }
     var rechteVollstaendig by remember { mutableStateOf(alleErteilt(context, benoetigteRechte)) }
+    var startNachRechten by rememberSaveable { mutableStateOf(false) }
     val rechteAnfragen = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         rechteVollstaendig = alleErteilt(context, benoetigteRechte)
+        val sollStarten = startNachRechten
+        startNachRechten = false
         // Die Faehigkeitsabfrage selbst braucht keine Berechtigung, aber
         // Health Services antwortet erst nach der Freigabe zuverlaessig.
-        scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
+        scope.launch {
+            RecordingStatus.ladeFaehigkeiten(context)
+            if (sollStarten && rechteVollstaendig && RecordingStatus.bericht.value?.radfahrenUnterstuetzt == true) {
+                RecordingStatus.start(context)
+            }
+        }
     }
 
     val benoetigteBroadcastRechte = remember { benoetigteBroadcastRechte() }
@@ -155,7 +167,7 @@ fun RecordingScreen() {
 
     val rideStore = remember(context) { WearRideStore.instance(context) }
     val lokaleTouren by rideStore.summaries.collectAsStateWithLifecycle()
-    var historieOffen by remember { mutableStateOf(false) }
+    var historieOffen by rememberSaveable { mutableStateOf(false) }
 
     // Sobald das gekoppelte Telefon wieder erreichbar ist, alle eigenstaendig
     // auf der Uhr gespeicherten Touren still nachsynchronisieren.
@@ -191,12 +203,15 @@ fun RecordingScreen() {
 
             else -> StartScreen(
                 telefonVerbunden = telefonVerbunden,
-                kannStarten = rechteVollstaendig && bericht?.radfahrenUnterstuetzt == true,
+                kannStarten = bericht == null || bericht?.radfahrenUnterstuetzt == true || !rechteVollstaendig,
                 tourenAnzahl = lokaleTouren.size,
                 fehler = fehler,
                 onStart = {
                     when {
-                        !rechteVollstaendig -> rechteAnfragen.launch(benoetigteRechte)
+                        !rechteVollstaendig -> {
+                            startNachRechten = true
+                            rechteAnfragen.launch(benoetigteRechte)
+                        }
                         bericht == null -> scope.launch { RecordingStatus.ladeFaehigkeiten(context) }
                         bericht?.radfahrenUnterstuetzt == true -> RecordingStatus.start(context)
                     }
@@ -237,24 +252,27 @@ private fun StartScreen(
     onHistorie: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 14.dp, bottom = 22.dp, start = 18.dp, end = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         RundKnopf(
-            durchmesser = StartButtonSize,
+            durchmesser = 80.dp,
             hintergrund = if (kannStarten) AccentGreen else MutedText.copy(alpha = 0.25f),
             onClick = onStart,
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = stringResource(R.string.wear_start_cd),
-                tint = if (kannStarten) OnAccentGreen else Color.Black,
-                modifier = Modifier.size(44.dp),
+                tint = if (kannStarten) OnAccentGreen else Color.White,
+                modifier = Modifier.size(40.dp),
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = stringResource(
@@ -273,16 +291,16 @@ private fun StartScreen(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 28.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         val bleCd = stringResource(R.string.wear_hr_button_cd)
         val historieCd = stringResource(R.string.wear_history_button_cd)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -292,7 +310,7 @@ private fun StartScreen(
                     .background(MutedText.copy(alpha = 0.16f))
                     .clickable(role = Role.Button, onClick = onBlePuls)
                     .semantics { contentDescription = bleCd }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -302,7 +320,7 @@ private fun StartScreen(
                     tint = AccentGreen,
                     modifier = Modifier.size(14.dp),
                 )
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = stringResource(R.string.wear_hr_button_label),
                     color = Color.White,
@@ -319,7 +337,7 @@ private fun StartScreen(
                     .background(MutedText.copy(alpha = 0.16f))
                     .clickable(role = Role.Button, onClick = onHistorie)
                     .semantics { contentDescription = historieCd }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
@@ -329,7 +347,7 @@ private fun StartScreen(
                     tint = Color.White,
                     modifier = Modifier.size(14.dp),
                 )
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 val label = stringResource(R.string.wear_history_button_label)
                 Text(
                     text = if (tourenAnzahl > 0) "$label · $tourenAnzahl" else label,
@@ -395,20 +413,26 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
     }
 
     // Uhrzeit + Akku fuer eigenstaendige Ausfahrten ohne Handy im Blick.
-    var uhrzeitUndAkku by remember { mutableStateOf("") }
+    var uhrzeit by remember { mutableStateOf("") }
+    var akkuProzent by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(context) {
         val zeitFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
-            val akku = runCatching {
+            akkuProzent = runCatching {
                 context.getSystemService(BatteryManager::class.java)
                     ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                     ?.takeIf { it in 0..100 }
             }.getOrNull()
-            val zeit = zeitFormat.format(Date())
-            uhrzeitUndAkku = if (akku != null) "$zeit · $akku %" else zeit
+            uhrzeit = zeitFormat.format(Date())
             delay(30_000L)
         }
     }
+    val uhrzeitUndAkku = if (uhrzeit.isNotEmpty() && akkuProzent != null) {
+        "$uhrzeit · ${stringResource(R.string.wear_battery_pct, akkuProzent!!)}"
+    } else {
+        uhrzeit
+    }
+    val pausiert = phase == RecordingStatus.Phase.PAUSIERT
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (uhrzeitUndAkku.isNotEmpty()) {
@@ -417,54 +441,91 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
                 color = MutedText.copy(alpha = 0.8f),
                 fontSize = 11.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 12.dp),
+                    .padding(top = 14.dp, start = 36.dp, end = 36.dp),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 20.dp, bottom = 56.dp),
+                .padding(top = 26.dp, bottom = 64.dp, start = 14.dp, end = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = hf?.toString() ?: "–",
-                color = AccentGreen,
-                fontSize = if (zielSnapshot != null || hoehenmeterM > 0) 58.sp else 68.sp,
-                fontWeight = FontWeight.Bold,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
+            if (pausiert) {
+                Text(
+                    text = stringResource(R.string.wear_paused_label),
+                    color = Color(0xFFFBBF24),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = hf?.toString() ?: "–",
+                    color = if (pausiert) MutedText else AccentGreen,
+                    fontSize = if (zielSnapshot != null || hoehenmeterM > 0 || pausiert) 50.sp else 58.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = null,
+                        tint = if (pausiert) MutedText else AccentGreen,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.wear_hr_unit_bpm),
+                        color = MutedText,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = formatDuration((laufzeitMs / 1000).toInt()),
-                    color = Color.White,
-                    fontSize = 15.sp,
+                    color = if (pausiert) MutedText else Color.White,
+                    fontSize = 14.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
                 )
                 Text(
                     text = stringResource(R.string.wear_value_km, formatDistanceKm(distanzKm, sprache)),
-                    color = Color.White,
-                    fontSize = 15.sp,
+                    color = if (pausiert) MutedText else Color.White,
+                    fontSize = 14.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
                 )
                 Text(
                     text = stringResource(R.string.wear_value_kmh, formatTempo(tempoKmh, sprache)),
-                    color = Color.White,
-                    fontSize = 15.sp,
+                    color = if (pausiert) MutedText else Color.White,
+                    fontSize = 14.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             if (hoehenmeterM > 0) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "↑ $hoehenmeterM m",
+                    text = stringResource(R.string.wear_ascent_value, hoehenmeterM),
                     color = MutedText,
                     fontSize = 11.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
@@ -472,16 +533,16 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
             }
 
             ziel?.let { zeile ->
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = zielText(zeile, sprache),
                     color = AccentGreen,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
         }
@@ -489,7 +550,7 @@ private fun LiveScreen(context: Context, phase: RecordingStatus.Phase) {
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp),
+                .padding(bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -603,7 +664,8 @@ private fun EndeScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(top = 24.dp, bottom = 24.dp, start = 20.dp, end = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -622,29 +684,51 @@ private fun EndeScreen() {
         )
 
         if (lokal != null) {
-            val detail = buildString {
+            val detailParts = buildList {
                 if (lokal!!.avgSpeedKmh > 0.0) {
-                    append(stringResource(R.string.wear_value_kmh, formatDecimal(lokal!!.avgSpeedKmh, 1, sprache)))
+                    add(stringResource(R.string.wear_value_kmh, formatDecimal(lokal!!.avgSpeedKmh, 1, sprache)))
                 }
                 if (lokal!!.ascentM > 0) {
-                    if (isNotEmpty()) append(" · ")
-                    append("↑").append(lokal!!.ascentM).append(" m")
-                }
-                if (lokal!!.avgHrBpm != null) {
-                    if (isNotEmpty()) append(" · ")
-                    append("♥ ").append(lokal!!.avgHrBpm)
+                    add(stringResource(R.string.wear_ascent_value, lokal!!.ascentM))
                 }
             }
-            if (detail.isNotEmpty()) {
+            val avgHr = lokal!!.avgHrBpm
+            if (detailParts.isNotEmpty() || avgHr != null) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = detail,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    if (detailParts.isNotEmpty()) {
+                        Text(
+                            text = detailParts.joinToString(" · "),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (avgHr != null) {
+                        if (detailParts.isNotEmpty()) {
+                            Text(text = " · ", color = MutedText, fontSize = 12.sp)
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = null,
+                            tint = AccentGreen,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = avgHr.toString(),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -677,7 +761,7 @@ private fun EndeScreen() {
             onClick = { RecordingStatus.zurueckZumStart() },
         ) {
             Icon(
-                imageVector = Icons.Filled.PlayArrow,
+                imageVector = Icons.Filled.Check,
                 contentDescription = stringResource(R.string.wear_back_to_start_cd),
                 tint = OnAccentGreen,
             )

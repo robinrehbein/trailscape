@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import de.trailscape.wear.record.WearRideStore
 import de.trailscape.wear.ui.theme.AccentGreen
 import de.trailscape.wear.ui.theme.MutedText
 import de.trailscape.wear.ui.theme.OnAccentGreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -78,7 +80,7 @@ internal fun WearHistoryScreen(
     val scope = rememberCoroutineScope()
     val store = remember(context) { WearRideStore.instance(context) }
     val touren by store.summaries.collectAsStateWithLifecycle()
-    var ausgewaehlteId by remember { mutableStateOf<String?>(null) }
+    var ausgewaehlteId by rememberSaveable { mutableStateOf<String?>(null) }
     var syncing by remember { mutableStateOf(false) }
 
     val ausgewaehlt = remember(touren, ausgewaehlteId) {
@@ -108,8 +110,9 @@ internal fun WearHistoryScreen(
                 }
             },
             onLoeschen = {
-                store.deleteRide(ausgewaehlt.id)
+                val id = ausgewaehlt.id
                 ausgewaehlteId = null
+                scope.launch(Dispatchers.IO) { store.deleteRide(id) }
             },
             onZurueck = { ausgewaehlteId = null },
         )
@@ -122,7 +125,7 @@ internal fun WearHistoryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
-        contentPadding = PaddingValues(top = 22.dp, bottom = 32.dp, start = 14.dp, end = 14.dp),
+        contentPadding = PaddingValues(top = 34.dp, bottom = 44.dp, start = 20.dp, end = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -133,7 +136,7 @@ internal fun WearHistoryScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MutedText.copy(alpha = 0.18f))
                         .clickable(role = Role.Button, onClick = onZurueck),
@@ -143,7 +146,7 @@ internal fun WearHistoryScreen(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.wear_back_to_start_cd),
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Text(
@@ -151,6 +154,8 @@ internal fun WearHistoryScreen(
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -260,7 +265,8 @@ private fun WearRideListCard(
             append(" · ")
             append(formatDuration(tour.durationS))
             if (tour.ascentM > 0) {
-                append(" · ↑").append(tour.ascentM).append(" m")
+                append(" · ")
+                append(stringResource(R.string.wear_ascent_value, tour.ascentM))
             }
         }
         Text(
@@ -295,19 +301,20 @@ private fun WearRideDetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
-        contentPadding = PaddingValues(top = 22.dp, bottom = 32.dp, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(top = 26.dp, bottom = 26.dp, start = 26.dp, end = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item {
             Text(
                 text = tour.name,
                 color = Color.White,
-                fontSize = 13.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp),
             )
         }
 
@@ -315,7 +322,7 @@ private fun WearRideDetailScreen(
             Text(
                 text = stringResource(R.string.wear_value_km, formatDistanceKm(tour.distanceKm, sprache)),
                 color = AccentGreen,
-                fontSize = 26.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
@@ -333,14 +340,14 @@ private fun WearRideDetailScreen(
             if (tour.ascentM > 0) {
                 DetailZeile(
                     label = stringResource(R.string.wear_history_ascent),
-                    wert = "${tour.ascentM} m",
+                    wert = stringResource(R.string.wear_ascent_value, tour.ascentM),
                 )
             }
             if (tour.avgHrBpm != null) {
                 val hrText = if (tour.maxHrBpm != null) {
-                    "${tour.avgHrBpm} / ${tour.maxHrBpm} bpm"
+                    stringResource(R.string.wear_history_hr_avg_max, tour.avgHrBpm, tour.maxHrBpm)
                 } else {
-                    "${tour.avgHrBpm} bpm"
+                    "${tour.avgHrBpm} ${stringResource(R.string.wear_hr_unit_bpm)}"
                 }
                 DetailZeile(
                     label = stringResource(R.string.wear_history_hr),
@@ -397,7 +404,7 @@ private fun WearRideDetailScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MutedText.copy(alpha = 0.18f))
                         .clickable(role = Role.Button, onClick = onZurueck),
@@ -405,7 +412,7 @@ private fun WearRideDetailScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.wear_back_to_start_cd),
+                        contentDescription = stringResource(R.string.wear_back_cd),
                         tint = Color.White,
                         modifier = Modifier.size(18.dp),
                     )
@@ -414,7 +421,7 @@ private fun WearRideDetailScreen(
                 if (loeschenBestaetigen) {
                     Row(
                         modifier = Modifier
-                            .height(40.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFFB91C1C))
                             .clickable(role = Role.Button, onClick = onLoeschen)
@@ -426,12 +433,13 @@ private fun WearRideDetailScreen(
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(MutedText.copy(alpha = 0.18f))
                             .clickable(role = Role.Button) { loeschenBestaetigen = true },
@@ -455,17 +463,26 @@ private fun DetailZeile(label: String, wert: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 1.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, color = MutedText, fontSize = 11.sp)
+        Text(
+            text = label,
+            color = MutedText,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = wert,
             color = Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
         )
     }
 }

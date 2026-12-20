@@ -235,27 +235,25 @@ private fun OutdoorSuggestRouteCard(
         ascentPreference = target.ascentPreference,
     )
     val lines = p.reasons.take(2).map { placeReasonText(it, p, ui.now, formats) }
-    val allBullets = buildList {
+    val allReasons = buildList {
         if (lines.isEmpty() && p.suggested == RidePlace.OUTDOOR) {
-            add("• ${stringResource(R.string.idee02_place_reason_none)}")
+            add(stringResource(R.string.idee02_place_reason_none))
         }
-        lines.forEach { add("• $it") }
+        addAll(lines)
         if (p.chosen) {
             add(
-                "• ${
-                    stringResource(
-                        if (p.suggested == RidePlace.INDOOR) R.string.idee02_place_suggested_was_indoor
-                        else R.string.idee02_place_suggested_was_outdoor,
-                    )
-                }",
+                stringResource(
+                    if (p.suggested == RidePlace.INDOOR) R.string.idee02_place_suggested_was_indoor
+                    else R.string.idee02_place_suggested_was_outdoor,
+                ),
             )
         }
     }
     val title = stringResource(
         if (p.chosen) R.string.idee02_place_title_outdoor_chosen else R.string.idee02_place_title_outdoor,
     )
-    val primaryReason = allBullets.firstOrNull()
-    val extraReasons = allBullets.drop(1)
+    val primaryReason = allReasons.firstOrNull()
+    val extraReasons = allReasons.drop(1).map { "• $it" }
 
     RouteCard(
         title = title,
@@ -327,17 +325,24 @@ private fun SuggestBody(
     )
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val lines = p.reasons.take(2).map { placeReasonText(it, p, ui.now, formats) }
-        if (lines.isEmpty() && p.suggested == RidePlace.OUTDOOR) {
-            ReasonLine(stringResource(R.string.idee02_place_reason_none))
+        val allReasons = buildList {
+            if (lines.isEmpty() && p.suggested == RidePlace.OUTDOOR) {
+                add(stringResource(R.string.idee02_place_reason_none))
+            }
+            addAll(lines)
+            if (p.chosen) {
+                add(
+                    stringResource(
+                        if (p.suggested == RidePlace.INDOOR) R.string.idee02_place_suggested_was_indoor
+                        else R.string.idee02_place_suggested_was_outdoor,
+                    ),
+                )
+            }
         }
-        lines.forEach { ReasonLine(it) }
-        if (p.chosen) {
-            ReasonLine(
-                stringResource(
-                    if (p.suggested == RidePlace.INDOOR) R.string.idee02_place_suggested_was_indoor
-                    else R.string.idee02_place_suggested_was_outdoor,
-                ),
-            )
+        if (allReasons.size == 1) {
+            Text(text = allReasons.first(), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            allReasons.forEach { ReasonLine(it) }
         }
     }
     val target = p.outdoorTarget

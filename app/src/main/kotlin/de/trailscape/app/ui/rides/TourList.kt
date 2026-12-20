@@ -1047,7 +1047,8 @@ fun RideDetailHost(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var renameTarget by remember { mutableStateOf<RideSummary?>(null) }
+    var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val renameTarget = renameTargetId?.let { id -> summary?.takeIf { it.id == id } }
     var shareOpen by rememberSaveable { mutableStateOf(false) }
     // Die Trainingslast kann auf dem Tour-Bild stehen (ohne Puls als vierte Zahl).
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
@@ -1087,7 +1088,7 @@ fun RideDetailHost(
             onBack()
             appViewModel.requestRideAsRoute(loaded.id)
         },
-        onRename = { renameTarget = summary },
+        onRename = { renameTargetId = summary?.id },
         onShare = { shareOpen = true },
         onDelete = { onDelete(loaded.id) },
         // „Indoor fahren" (Blatt „Nochmal fahren", ui/rides/RideAgain.kt): wie „nochmal fahren"
@@ -1105,10 +1106,10 @@ fun RideDetailHost(
     renameTarget?.let { target ->
         RenameDialog(
             ride = target,
-            onDismiss = { renameTarget = null },
+            onDismiss = { renameTargetId = null },
             onConfirm = { newName ->
                 appViewModel.renameRide(target.id, newName)
-                renameTarget = null
+                renameTargetId = null
             },
         )
     }

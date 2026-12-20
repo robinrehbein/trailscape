@@ -57,8 +57,10 @@ import de.trailscape.app.ui.components.PillSegments
 import de.trailscape.app.ui.map.RouteGenerationController
 import de.trailscape.app.ui.map.hasLocationPermission
 import de.trailscape.app.ui.theme.ContentMaxWidth
+import de.trailscape.app.ui.theme.LocalWindowLayoutClass
 import de.trailscape.app.ui.theme.OneUiMotion
 import de.trailscape.app.ui.theme.ScreenPadding
+import de.trailscape.app.ui.theme.WindowLayoutClass
 import de.trailscape.core.FirstRoundDuration
 import de.trailscape.core.HealthSyncException
 import de.trailscape.core.Sex
@@ -124,6 +126,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun OnboardingScreen(appViewModel: AppViewModel) {
     val coreTexts = LocalCoreTexts.current
+    val layoutClass = LocalWindowLayoutClass.current
+    val useRailCopy = layoutClass == WindowLayoutClass.Expanded
     val pagerState = rememberPagerState(pageCount = { OnboardingPage.entries.size })
     val scope = rememberCoroutineScope()
 
@@ -265,8 +269,12 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
                         .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(onClick = { finish(buildRound = false) }) {
-                        Text(stringResource(R.string.shell_onboarding_skip_action))
+                    if (pagerState.currentPage != OnboardingPage.entries.lastIndex) {
+                        TextButton(onClick = { finish(buildRound = false) }) {
+                            Text(stringResource(R.string.shell_onboarding_skip_action))
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(48.dp))
                     }
                 }
 
@@ -282,6 +290,11 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = ScreenPadding, vertical = 8.dp),
+                        verticalArrangement = if (layoutClass != WindowLayoutClass.Compact) {
+                            Arrangement.Center
+                        } else {
+                            Arrangement.Top
+                        },
                     ) {
                         Text(
                             text = onboardingEyebrow(index, OnboardingPage.entries.size).asString(),
@@ -301,8 +314,13 @@ fun OnboardingScreen(appViewModel: AppViewModel) {
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         page.paragraphRes.forEach { paragraph ->
+                            val resolvedParagraph = if (useRailCopy && paragraph == R.string.shell_onboarding_welcome_body_2) {
+                                R.string.shell_onboarding_welcome_body_2_rail
+                            } else {
+                                paragraph
+                            }
                             Text(
-                                text = stringResource(paragraph),
+                                text = stringResource(resolvedParagraph),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -563,6 +581,14 @@ private fun ProfileFields(
             modifier = Modifier.weight(1f),
         )
     }
+    if (error != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(error),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     Spacer(modifier = Modifier.height(12.dp))
 
     OneUiDropdownField(
@@ -572,15 +598,6 @@ private fun ProfileFields(
         onChange = onSexChange,
         modifier = Modifier.fillMaxWidth(),
     )
-
-    if (error != null) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(error),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
 }
 
 /**

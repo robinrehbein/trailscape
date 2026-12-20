@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -201,7 +202,7 @@ private fun ArchiveImportProgressDialog(done: Int, total: Int?) {
 /** Ergebnis-Dialog fuer den Archiv-Import: Zahlen plus aufklappbare Fehlerliste. */
 @Composable
 private fun ArchiveImportResultDialog(result: BulkImportResult, onDismiss: () -> Unit) {
-    var showErrors by remember { mutableStateOf(false) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
 
     OneUiDialog(
         onDismissRequest = onDismiss,

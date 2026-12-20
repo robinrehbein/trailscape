@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +105,7 @@ fun HealthCardContent(appViewModel: AppViewModel) {
 
     var busy by remember { mutableStateOf(false) }
     var lastSyncAt by remember { mutableStateOf<LocalDateTime?>(null) }
-    var showDebugDialog by remember { mutableStateOf(false) }
+    var showDebugDialog by rememberSaveable { mutableStateOf(false) }
 
     suspend fun refreshLastSyncAt() {
         lastSyncAt = withContext(Dispatchers.IO) { appViewModel.healthSync.lastImportAt() }

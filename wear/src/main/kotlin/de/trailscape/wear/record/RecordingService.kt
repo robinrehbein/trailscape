@@ -199,6 +199,7 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        val warAktiv = laeuft
         laeuft = false
         beginneJob?.cancel()
         ereignisJob?.cancel()
@@ -206,6 +207,12 @@ class RecordingService : Service() {
         sensorSender.stoppe()
         runCatching { journal?.ende(System.currentTimeMillis(), "destroy") }
         journal = null
+        if (warAktiv && (RecordingStatus.phase.value == RecordingStatus.Phase.LAEUFT ||
+                RecordingStatus.phase.value == RecordingStatus.Phase.PAUSIERT ||
+                RecordingStatus.phase.value == RecordingStatus.Phase.VORBEREITEN)
+        ) {
+            RecordingStatus.setzePhase(RecordingStatus.Phase.BEREIT)
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -345,16 +352,17 @@ class RecordingService : Service() {
             when (punkt.dataType) {
                 DataType.HEART_RATE_BPM -> {
                     val bpm = wert.toInt()
-                    letzteHf = bpm
-                    if (bpm in 25..250) {
+                    val gueltig = bpm.takeIf { it in 25..250 }
+                    letzteHf = gueltig
+                    if (gueltig != null) {
                         synchronized(punkteLock) {
-                            hfSumme += bpm
+                            hfSumme += gueltig
                             hfAnzahl++
-                            hfMax = maxOf(hfMax ?: bpm, bpm)
+                            hfMax = maxOf(hfMax ?: gueltig, gueltig)
                         }
                     }
-                    RecordingStatus.setzeHf(letzteHf)
-                    sensorSender.probe(SensorSample(zeitMs = zeitMs, hf = letzteHf))
+                    RecordingStatus.setzeHf(gueltig)
+                    sensorSender.probe(SensorSample(zeitMs = zeitMs, hf = gueltig))
                 }
 
                 // Health Services liefert m/s; SensorSample.tempoMps auch,
@@ -403,27 +411,31 @@ class RecordingService : Service() {
                 ?.takeIf { it.isFinite() && it >= 0.0 }
             val zeitMs = boot.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
 
-            synchronized(punkteLock) {
-                aufgezeichnetePunkte += TrackPoint(
-                    lat = ort.latitude,
-                    lon = ort.longitude,
-                    ele = hoehe,
-                    time = zeitMs,
-                    hr = letzteHf?.takeIf { it in 25..250 },
-                )
-                if (hoehe != null) {
-                    val vorher = letzteHoeheM
-                    if (vorher != null) {
-                        val delta = hoehe - vorher
-                        if (delta >= 2.0 && delta < 50.0) {
-                            hoehenmeterM += delta
-                            letzteHoeheM = hoehe
-                            RecordingStatus.setzeHoehenmeter(hoehenmeterM.toInt())
-                        } else if (delta <= -2.0) {
+            val istPausiert = pausiertSeitMs != null || RecordingStatus.phase.value == RecordingStatus.Phase.PAUSIERT
+            val genauigkeitOk = genauigkeit == null || genauigkeit <= 50.0
+            if (!istPausiert && genauigkeitOk) {
+                synchronized(punkteLock) {
+                    aufgezeichnetePunkte += TrackPoint(
+                        lat = ort.latitude,
+                        lon = ort.longitude,
+                        ele = hoehe,
+                        time = zeitMs,
+                        hr = letzteHf?.takeIf { it in 25..250 },
+                    )
+                    if (hoehe != null) {
+                        val vorher = letzteHoeheM
+                        if (vorher != null) {
+                            val delta = hoehe - vorher
+                            if (delta >= 2.0 && delta < 50.0) {
+                                hoehenmeterM += delta
+                                letzteHoeheM = hoehe
+                                RecordingStatus.setzeHoehenmeter(hoehenmeterM.toInt())
+                            } else if (delta <= -2.0) {
+                                letzteHoeheM = hoehe
+                            }
+                        } else {
                             letzteHoeheM = hoehe
                         }
-                    } else {
-                        letzteHoeheM = hoehe
                     }
                 }
             }
@@ -498,14 +510,18 @@ class RecordingService : Service() {
 
                 // Standalone-Speicherung auf der Uhr: immer dann, wenn das Telefon
                 // nicht selbst mitaufgezeichnet hat (z. B. Ausfahrt ohne Handy).
+                var sollSyncStarten = false
                 if (telefonMelden && !RecordingStatus.hatTelefonMitaufgezeichnet) {
                     val (punkteKopie, avgHr, maxHr) = synchronized(punkteLock) {
                         val avg = if (hfAnzahl > 0) (hfSumme / hfAnzahl).toInt() else null
                         Triple(aufgezeichnetePunkte.toList(), avg, hfMax)
                     }
+                    val jetztElapsed = SystemClock.elapsedRealtime()
+                    val laufendPausiert = pausiertSeitMs?.let { (jetztElapsed - it).coerceAtLeast(0L) } ?: 0L
+                    val lokaleLaufzeitMs = (jetztElapsed - startElapsedMs - pausierteMs - laufendPausiert).coerceAtLeast(0L)
                     val ride = WearRideStore.baueStandaloneRide(
                         startMs = startMs,
-                        laufzeitMs = RecordingStatus.laufzeitMs.value,
+                        laufzeitMs = lokaleLaufzeitMs,
                         healthDistanzKm = distanzM / 1000.0,
                         points = punkteKopie,
                         avgHrFallback = avgHr,
@@ -517,14 +533,18 @@ class RecordingService : Service() {
                             WearRideStore.instance(applicationContext).saveRide(ride, synced = false)
                         }.getOrNull()
                         RecordingStatus.setzeLokaleZusammenfassung(summary)
-                        kotlinx.coroutines.withTimeoutOrNull(3_000L) {
-                            WearRideSync.synchronisiereAlle(applicationContext)
-                        }
+                        sollSyncStarten = summary != null
                     }
                 }
 
+                // Transition UI immediately so Stop never blocks waiting on the network.
                 RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
                 if (telefonMelden) benachrichtigeTelefonSuspend(Befehl.STOPP)
+                if (sollSyncStarten) {
+                    kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+                        WearRideSync.synchronisiereAlle(applicationContext)
+                    }
+                }
 
                 ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()

@@ -15,7 +15,7 @@
     <string name="wear_history_button_label">Touren</string>
     <string name="wear_history_button_cd">Gespeicherte Touren auf der Uhr anzeigen</string>
     <string name="wear_history_title">Touren</string>
-    <string name="wear_history_empty">Noch keine Touren auf der Uhr gespeichert</string>
+    <string name="wear_history_empty">Noch keine Touren\nauf der Uhr gespeichert</string>
     <string name="wear_history_sync_action">Sync (%1$d)</string>
     <string name="wear_history_sync_single">Synchronisieren</string>
     <string name="wear_history_syncing">Synchronisiere…</string>
@@ -25,11 +25,16 @@
     <string name="wear_history_speed">Schnitt</string>
     <string name="wear_history_ascent">Höhenmeter</string>
     <string name="wear_history_hr">Puls</string>
+    <string name="wear_history_hr_avg_max">%1$d Ø · %2$d max</string>
+    <string name="wear_ascent_value">↑ %1$d m</string>
+    <string name="wear_battery_pct">%1$d %%</string>
+    <string name="wear_paused_label">Pausiert</string>
     <string name="wear_history_delete_cd">Tour löschen</string>
     <string name="wear_history_delete_confirm">Löschen?</string>
     <string name="wear_resume_cd">Weiter</string>
     <string name="wear_pause_cd">Pause</string>
     <string name="wear_stop_cd">Beenden</string>
+    <string name="wear_back_cd">Zurück</string>
     <string name="wear_back_to_start_cd">Zurück zum Start</string>
     <!-- %1$s = Kilometer mit einer Nachkommastelle im Zahlformat der Sprache -->
     <string name="wear_value_km">%1$s km</string>

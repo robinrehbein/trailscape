@@ -64,6 +64,8 @@ import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.indoor.IndoorGameAudio
 import de.trailscape.app.indoor.SegmentLeaderboardStore
 import de.trailscape.app.indoor.godot.GodotWorldBridge
+import de.trailscape.app.ui.theme.LocalAtlasColors
+import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.DailyQuest
 import de.trailscape.core.EverestProgress
@@ -175,7 +177,7 @@ fun DailyQuestsAndShopDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 340.dp),
+                                .heightIn(max = 300.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(quests, key = { it.id }) { quest ->
@@ -196,7 +198,7 @@ fun DailyQuestsAndShopDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 340.dp),
+                                .heightIn(max = 300.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             item(key = "badges_header") {
@@ -209,7 +211,7 @@ fun DailyQuestsAndShopDialog(
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFC6719),
+                                    color = LocalAtlasColors.current.action,
                                 )
                             }
                             item(key = "everest_progress") {
@@ -224,7 +226,7 @@ fun DailyQuestsAndShopDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 340.dp),
+                                .heightIn(max = 300.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(GameQuestsAndShop.shopCatalog, key = { it.id }) { item ->
@@ -279,10 +281,6 @@ private fun EverestProgressCard(
     german: Boolean,
 ) {
     val ascentInt = progress.lifetimeAscentM.roundToInt()
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val badgePillText = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val crownPillText = if (isDarkSurface) Color(0xFFF87171) else Color(0xFFDC2626)
-    val dropsTextColor = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0284C7)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -342,22 +340,20 @@ private fun BadgeCardRow(
     badge: TrailscapeBadge,
     german: Boolean,
 ) {
-    val accent = if (badge.unlocked) Color(0xFFFC6719) else MaterialTheme.colorScheme.outline
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val badgePillText = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val crownPillText = if (isDarkSurface) Color(0xFFF87171) else Color(0xFFDC2626)
-    val dropsTextColor = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val actionColor = LocalAtlasColors.current.action
+    val goodColor = LocalSignalColors.current.good
+    val accent = if (badge.unlocked) actionColor else MaterialTheme.colorScheme.outline
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (badge.unlocked) {
-                Color(0xFFFC6719).copy(alpha = 0.12f)
+                actionColor.copy(alpha = 0.12f)
             } else {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
             },
         ),
-        border = if (badge.unlocked) BorderStroke(1.dp, Color(0xFFFC6719).copy(alpha = 0.45f)) else null,
+        border = if (badge.unlocked) BorderStroke(1.dp, actionColor.copy(alpha = 0.45f)) else null,
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -388,7 +384,7 @@ private fun BadgeCardRow(
                 Text(
                     text = if (badge.unlocked) stringResource(R.string.indoor_app_game_badge_unlocked) else badge.progressLabel,
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = if (badge.unlocked) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (badge.unlocked) goodColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -417,10 +413,8 @@ private fun QuestCardRow(
     german: Boolean,
     onClaim: () -> Unit,
 ) {
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val badgePillText = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val crownPillText = if (isDarkSurface) Color(0xFFF87171) else Color(0xFFDC2626)
-    val dropsTextColor = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val atlasColors = LocalAtlasColors.current
+    val goodColor = LocalSignalColors.current.good
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -446,9 +440,10 @@ private fun QuestCardRow(
                 Text(
                     text = "+${quest.rewardXp} XP · +${quest.rewardDrops} \uD83D\uDCA7",
                     style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = Color(0xFFFC6719),
+                    color = atlasColors.action,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             LinearProgressIndicator(
@@ -473,20 +468,26 @@ private fun QuestCardRow(
                     quest.claimed -> Text(
                         text = stringResource(R.string.indoor_app_game_quest_claimed),
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF16A34A),
+                        color = goodColor,
                         fontWeight = FontWeight.Bold,
                     )
                     quest.completed -> Button(
                         onClick = onClaim,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC6719)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = atlasColors.action,
+                            contentColor = atlasColors.onAction,
+                        ),
                     ) {
                         Text(stringResource(R.string.indoor_app_game_quest_claim))
                     }
-                    else -> Text(
-                        text = "${(quest.fraction * 100).roundToInt()} %",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    else -> {
+                        val pct = (quest.fraction * 100).roundToInt()
+                        Text(
+                            text = if (german) "$pct %" else "$pct%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -505,10 +506,6 @@ private fun ShopItemCardRow(
 ) {
     val accent = Color(item.accentHex)
     val canAfford = owned || userDrops >= item.priceDrops
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val badgePillText = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309)
-    val crownPillText = if (isDarkSurface) Color(0xFFF87171) else Color(0xFFDC2626)
-    val dropsTextColor = if (isDarkSurface) Color(0xFF38BDF8) else Color(0xFF0284C7)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -571,7 +568,7 @@ private fun ShopItemCardRow(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = Color(0xFF00F0FF),
+                    color = if (item.isTron) Color(0xFF00F0FF) else MaterialTheme.colorScheme.primary,
                     drawStopIndicator = {},
                 )
                 Text(
@@ -581,7 +578,7 @@ private fun ShopItemCardRow(
                         item.freeAtLifetimeAscentM!!.roundToInt(),
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFBAE6FD),
+                    color = if (item.isTron) Color(0xFFBAE6FD) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -598,6 +595,9 @@ private fun ShopItemCardRow(
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (item.isTron) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
                 if (equipped) {
                     OutlinedButton(onClick = onAction) {
@@ -705,13 +705,13 @@ fun PostRideLootCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFC6719).copy(alpha = 0.18f))
+                        .background(LocalAtlasColors.current.action.copy(alpha = 0.18f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.indoor_app_loot_level_up, loot.levelBefore, loot.levelAfter),
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFFFC6719),
+                        color = LocalAtlasColors.current.action,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -785,7 +785,7 @@ fun PostRideLootCard(
                     Text(
                         text = stringResource(R.string.indoor_app_loot_quests_ready),
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFFC6719),
+                        color = LocalAtlasColors.current.action,
                         fontWeight = FontWeight.Bold,
                     )
                     for (q in claimableQuests) {
@@ -801,7 +801,10 @@ fun PostRideLootCard(
                             )
                             Button(
                                 onClick = { onClaimQuest(q) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC6719)),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LocalAtlasColors.current.action,
+                                    contentColor = LocalAtlasColors.current.onAction,
+                                ),
                             ) {
                                 Text(stringResource(R.string.indoor_app_game_quest_claim))
                             }

@@ -556,12 +556,17 @@ private fun HomeStage(
             }
         }
     }
+    var lastSavedProgression by remember(progressionStore) { mutableStateOf<de.trailscape.core.indoor.RiderProgression?>(null) }
     LaunchedEffect(progressionStore) {
-        vm.setInitialProgression(progressionStore.load())
+        val loaded = progressionStore.load()
+        lastSavedProgression = loaded
+        vm.setInitialProgression(loaded)
     }
-    LaunchedEffect(riderProgression) {
-        if (riderProgression.totalXp > 0L || riderProgression.totalDrops > 0L) {
+    LaunchedEffect(riderProgression, lastSavedProgression) {
+        val saved = lastSavedProgression ?: return@LaunchedEffect
+        if (riderProgression != saved && (riderProgression.totalXp > 0L || riderProgression.totalDrops > 0L)) {
             progressionStore.save(riderProgression)
+            lastSavedProgression = riderProgression
         }
     }
     var showWorkouts by rememberSaveable { mutableStateOf(false) }

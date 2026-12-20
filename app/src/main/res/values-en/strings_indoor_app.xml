@@ -408,7 +408,7 @@
     <string name="indoor_app_day_easy_meta">No session planned today – %1$d min easy and flat</string>
     <string name="indoor_app_day_easy_title">Easy spin</string>
     <string name="indoor_app_day_plan_name">New loop from your start point</string>
-    <string name="indoor_app_day_none_found">No route with an elevation profile found. Pick a route yourself below.</string>
+    <string name="indoor_app_day_none_found">No route with an elevation profile found. Pick a route yourself.</string>
     <string name="indoor_app_day_reason_km">%1$s km</string>
     <string name="indoor_app_day_reason_minutes">%1$d min</string>
     <string name="indoor_app_day_reason_minutes_range">%1$d–%2$d min</string>
@@ -529,6 +529,7 @@
     <string name="indoor_app_home_need_bluetooth">Turn on Bluetooth first.</string>
     <string name="indoor_app_home_need_permission">Allow Bluetooth access first.</string>
     <string name="indoor_app_home_need_route">Choose a route above.</string>
+    <string name="indoor_app_home_need_route_side">Choose a route on the right.</string>
     <string name="indoor_app_home_need_download">“%1$s” needs to be downloaded once (%2$s).</string>
     <string name="indoor_app_home_need_download_unknown">“%1$s” needs to be downloaded once.</string>
     <string name="indoor_app_home_downloading">Downloading “%1$s” …</string>
@@ -561,7 +562,7 @@
     <!-- Workout library, builder, pacers & drafting -->
     <string name="indoor_app_workouts_title">Workout Library</string>
     <string name="indoor_app_workouts_create">Create</string>
-    <string name="indoor_app_workouts_import">Import (.zwo/.mrc)</string>
+    <string name="indoor_app_workouts_import">Import</string>
     <string name="indoor_app_workouts_delete_cd">Delete workout</string>
     <string name="indoor_app_workouts_cat_all">All</string>
     <string name="indoor_app_workouts_cat_recovery">Recovery</string>
@@ -575,7 +576,7 @@
     <string name="indoor_app_workouts_cat_custom">Custom</string>
     <string name="indoor_app_workouts_builder_title">Custom Workout</string>
     <string name="indoor_app_workouts_builder_name">Name</string>
-    <string name="indoor_app_workouts_builder_blocks">blocks</string>
+    <string name="indoor_app_workouts_builder_blocks">Blocks</string>
     <string name="indoor_app_workouts_builder_add_block">Add block</string>
     <string name="indoor_app_workouts_edit_cd">Edit workout</string>
     <string name="indoor_app_workouts_duplicate_cd">Duplicate as custom workout</string>
@@ -761,4 +762,9 @@
     <string name="indoor_app_today_quest_ready_pill">%1$d quest ready!</string>
     <string name="indoor_app_today_rest_calm">Recovery counts too</string>
     <string name="indoor_app_today_gamification_open_cd">Open quests, badges and Drops shop</string>
+    <string name="indoor_app_workouts_import_read_error">Could not read file</string>
+    <string name="indoor_app_workouts_import_failed">Import failed</string>
+    <string name="indoor_app_workouts_empty_filtered">No workouts in this category</string>
+    <string name="indoor_app_workouts_builder_ftp_minus_cd">Decrease intensity by 5%</string>
+    <string name="indoor_app_workouts_builder_ftp_plus_cd">Increase intensity by 5%</string>
 </resources>

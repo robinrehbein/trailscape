@@ -91,6 +91,7 @@ internal class BleHeartRateServer(
     private var advertisingAktiv = false
     private var advertisingSchnell = false
     private var versuchOhneScanResponse = false
+    @Volatile
     private var aktuellerAkkuProzent = 100
     private var eigenerAdapterName: String? = null
 
@@ -263,10 +264,13 @@ internal class BleHeartRateServer(
             value: ByteArray?,
         ) {
             val server = synchronized(lock) { gattServer } ?: return
-            if (descriptor.uuid != CCCD_UUID || offset != 0) {
+            if (descriptor.uuid != CCCD_UUID || offset != 0 || preparedWrite) {
                 if (responseNeeded) {
                     runCatching {
-                        val code = if (offset != 0) BluetoothGatt.GATT_INVALID_OFFSET else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
+                        val code = when {
+                            offset != 0 -> BluetoothGatt.GATT_INVALID_OFFSET
+                            else -> BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
+                        }
                         server.sendResponse(device, requestId, code, offset, null)
                     }
                 }
@@ -275,6 +279,20 @@ internal class BleHeartRateServer(
 
             val istNotify = value != null && value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
             val istIndicate = value != null && value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
+            val istDisable = value != null && value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+            if (!istNotify && !istIndicate && !istDisable) {
+                if (responseNeeded) {
+                    runCatching {
+                        val code = if (value == null || value.size != 2) {
+                            BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH
+                        } else {
+                            BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
+                        }
+                        server.sendResponse(device, requestId, code, offset, null)
+                    }
+                }
+                return
+            }
             val aktivieren = istNotify || istIndicate
             val charUuid = descriptor.characteristic?.uuid
 
@@ -355,18 +373,21 @@ internal class BleHeartRateServer(
                 }
                 return
             }
-            val sollOhneNameNochmal = synchronized(lock) {
+            val (sollOhneNameNochmal, aktuelleAbonnenten) = synchronized(lock) {
                 advertisingAktiv = false
                 if (!laeuft) return
                 if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && !versuchOhneScanResponse) {
                     versuchOhneScanResponse = true
-                    true
+                    true to hrAbonnenten.size
                 } else {
-                    false
+                    false to hrAbonnenten.size
                 }
             }
             if (sollOhneNameNochmal) {
-                starteAdvertising(mitScanResponse = false, schnell = BleGattHelpers.nutzeSchnellesAdvertising(0))
+                starteAdvertising(
+                    mitScanResponse = false,
+                    schnell = BleGattHelpers.nutzeSchnellesAdvertising(aktuelleAbonnenten),
+                )
             } else {
                 listener.onFehler(FehlerTyp.ADVERTISING_FEHLER)
             }

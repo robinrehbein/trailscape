@@ -20,6 +20,7 @@
     <string name="shell_onboarding_step_eyebrow">Step %1$d of %2$d</string>
     <string name="shell_onboarding_welcome_body_1">Trailscape tells you what to ride today — and builds you a matching loop over gravel and quiet lanes that ends where it starts.</string>
     <string name="shell_onboarding_welcome_body_2">In a moment you’ll find Today, Map, Indoor and History at the bottom, next to the round Ride button. Everything else is behind the gear.</string>
+    <string name="shell_onboarding_welcome_body_2_rail">In a moment you’ll find Today, Map, Indoor and History on the left, with the round Ride button above. Everything else is behind the gear.</string>
     <string name="shell_onboarding_welcome_body_3">Your data stays on your device. No account, no telemetry.</string>
     <string name="shell_onboarding_data_title">Bring your rides along</string>
     <string name="shell_onboarding_data_body_1">With your past rides, the analysis is meaningful straight away — without them it takes about two weeks.</string>

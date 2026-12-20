@@ -52,6 +52,7 @@ internal object WearRideSync {
         val req = PutDataMapRequest.create(wearRideDataPath(ride.id)).apply {
             dataMap.putString("rideId", ride.id)
             dataMap.putLong("createdAt", ride.createdAt)
+            dataMap.putLong("syncAttemptMs", System.currentTimeMillis())
             dataMap.putAsset(WEAR_RIDE_ASSET_KEY, Asset.createFromBytes(bytes))
         }.asPutDataRequest().setUrgent()
 
@@ -70,7 +71,7 @@ internal object WearRideSync {
         entferneDataItem(app, rideId)
     }
 
-    private suspend fun entferneDataItem(context: Context, rideId: String) {
+    internal suspend fun entferneDataItem(context: Context, rideId: String) {
         runCatching {
             val uri = Uri.Builder()
                 .scheme("wear")

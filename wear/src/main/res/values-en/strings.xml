@@ -14,7 +14,7 @@
     <string name="wear_history_button_label">Rides</string>
     <string name="wear_history_button_cd">Show rides saved on the watch</string>
     <string name="wear_history_title">Rides</string>
-    <string name="wear_history_empty">No rides saved on the watch yet</string>
+    <string name="wear_history_empty">No watch rides\nsaved yet</string>
     <string name="wear_history_sync_action">Sync (%1$d)</string>
     <string name="wear_history_sync_single">Sync now</string>
     <string name="wear_history_syncing">Syncing…</string>
@@ -24,11 +24,16 @@
     <string name="wear_history_speed">Avg speed</string>
     <string name="wear_history_ascent">Ascent</string>
     <string name="wear_history_hr">Heart rate</string>
+    <string name="wear_history_hr_avg_max">%1$d avg · %2$d max</string>
+    <string name="wear_ascent_value">↑ %1$d m</string>
+    <string name="wear_battery_pct">%1$d%%</string>
+    <string name="wear_paused_label">Paused</string>
     <string name="wear_history_delete_cd">Delete ride</string>
     <string name="wear_history_delete_confirm">Delete?</string>
     <string name="wear_resume_cd">Resume</string>
     <string name="wear_pause_cd">Pause</string>
     <string name="wear_stop_cd">Stop</string>
+    <string name="wear_back_cd">Back</string>
     <string name="wear_back_to_start_cd">Back to start</string>
     <!-- %1$s = Kilometer mit einer Nachkommastelle im Zahlformat der Sprache -->
     <string name="wear_value_km">%1$s km</string>

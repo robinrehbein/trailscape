@@ -200,7 +200,7 @@
     <string name="today_week_eyebrow">Diese Woche</string>
     <string name="today_goal_eyebrow">Dein Ziel</string>
     <string name="today_first_ride_title">Noch keine Touren</string>
-    <string name="today_first_ride_offer_body">Bau dir oben eine Runde und fahr los — oder hol deine bisherigen Touren aus Strava, Garmin oder Wahoo. Danach siehst du hier deine Woche.</string>
+    <string name="today_first_ride_offer_body">Bau dir eine Runde und fahr los — oder hol deine bisherigen Touren aus Strava, Garmin oder Wahoo. Danach siehst du hier deine Woche.</string>
     <string name="today_first_ride_body">Sobald die erste Tour gefahren oder importiert ist, siehst du hier deine Woche.</string>
     <string name="today_first_ride_import_action">Touren importieren</string>
     <string name="today_first_ride_record_action">Tour aufzeichnen</string>

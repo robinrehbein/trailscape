@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,7 +85,8 @@ fun ReminderCardContent(appViewModel: AppViewModel) {
     val settings by appViewModel.reminderSettings.collectAsStateWithLifecycle()
 
     // Welche der beiden Uhrzeiten gerade im Dialog steht; `null` = kein Dialog.
-    var editing by remember { mutableStateOf<ReminderTime?>(null) }
+    var editingName by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingName?.let { name -> ReminderTime.entries.firstOrNull { it.name == name } }
 
     // Eigener Zustand statt eines direkten Aufrufs im Rumpf: Die Antwort des
     // Systemdialogs loest von sich aus keine Recomposition aus — ohne diesen
@@ -117,7 +119,7 @@ fun ReminderCardContent(appViewModel: AppViewModel) {
         label = stringResource(R.string.more_reminder_daily_time_label),
         time = settings.dailySessionTime,
         enabled = settings.dailySessionEnabled || settings.nudgeEnabled,
-        onClick = { editing = ReminderTime.DAILY },
+        onClick = { editingName = ReminderTime.DAILY.name },
     )
 
     // Haarlinie zwischen den drei Anlassen (One-UI-Einstellungsliste):
@@ -135,7 +137,7 @@ fun ReminderCardContent(appViewModel: AppViewModel) {
         label = stringResource(R.string.more_reminder_weekly_time_label),
         time = settings.weeklyReviewTime,
         enabled = settings.weeklyReviewEnabled,
-        onClick = { editing = ReminderTime.WEEKLY },
+        onClick = { editingName = ReminderTime.WEEKLY.name },
     )
 
     HorizontalDivider()
@@ -185,9 +187,9 @@ fun ReminderCardContent(appViewModel: AppViewModel) {
         }
         ReminderTimeDialog(
             initial = initial,
-            onDismiss = { editing = null },
+            onDismiss = { editingName = null },
             onConfirm = { picked ->
-                editing = null
+                editingName = null
                 apply(
                     when (target) {
                         ReminderTime.DAILY -> settings.copy(dailySessionTime = picked)

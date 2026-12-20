@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -121,10 +122,7 @@ fun WorkoutBuilderSheet(
     }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val clampedSelected = selectedIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
-    if (clampedSelected != selectedIndex && blocks.isNotEmpty()) {
-        selectedIndex = clampedSelected
-    }
+    val effectiveSelected = selectedIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
 
     val draft = CustomWorkout(
         id = workoutId,
@@ -165,7 +163,8 @@ fun WorkoutBuilderSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
             // Kopfzeile
             Row(
@@ -304,7 +303,7 @@ fun WorkoutBuilderSheet(
                 // Intervall-Bloecke (bearbeiten / duplizieren / loeschen / umsortieren)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     blocks.forEachIndexed { index, block ->
-                        val isSelected = index == selectedIndex
+                        val isSelected = index == effectiveSelected
                         BlockItemCard(
                             index = index,
                             totalCount = blocks.size,
@@ -426,16 +425,18 @@ private fun BlockItemCard(
             width = if (expanded) 1.5.dp else 1.dp,
             color = if (expanded) theme.primary else theme.outlineVariant,
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onSelect),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onSelect)
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -477,52 +478,52 @@ private fun BlockItemCard(
                     )
                 }
 
-                // Aktionsknoepfe: hoch, runter, duplizieren, loeschen
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onMoveUp,
-                        enabled = index > 0,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowUp,
-                            contentDescription = stringResource(R.string.indoor_app_workouts_builder_move_up_cd),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onMoveDown,
-                        enabled = index < totalCount - 1,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.indoor_app_workouts_builder_move_down_cd),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onDuplicate,
-                        enabled = totalCount < CustomWorkoutCodec.MAX_BLOCKS,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.ContentCopy,
-                            contentDescription = stringResource(R.string.indoor_app_workouts_builder_duplicate_block_cd),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        enabled = totalCount > 1,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.indoor_app_workouts_builder_delete_block_cd),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+            }
+            // Eigene Zeile mit vollen 48-dp-Treffflaechen, damit Titel auf schmalen Screens lesbar bleiben.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onMoveUp,
+                    enabled = index > 0,
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.indoor_app_workouts_builder_move_up_cd),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onMoveDown,
+                    enabled = index < totalCount - 1,
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.indoor_app_workouts_builder_move_down_cd),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onDuplicate,
+                    enabled = totalCount < CustomWorkoutCodec.MAX_BLOCKS,
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = stringResource(R.string.indoor_app_workouts_builder_duplicate_block_cd),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    enabled = totalCount > 1,
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.indoor_app_workouts_builder_delete_block_cd),
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
 
@@ -572,9 +573,12 @@ private fun BlockItemCard(
                                         ),
                                     )
                                 },
-                                modifier = Modifier.size(30.dp),
                             ) {
-                                Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Filled.Remove,
+                                    contentDescription = stringResource(R.string.indoor_app_workouts_builder_ftp_minus_cd),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                             IconButton(
                                 onClick = {
@@ -587,9 +591,12 @@ private fun BlockItemCard(
                                         ),
                                     )
                                 },
-                                modifier = Modifier.size(30.dp),
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = stringResource(R.string.indoor_app_workouts_builder_ftp_plus_cd),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -602,7 +609,7 @@ private fun BlockItemCard(
                             )
                             onUpdate(block.copy(ftpPercent = snapped))
                         },
-                        valueRange = 30f..160f,
+                        valueRange = CustomWorkoutCodec.MIN_FTP_PERCENT.toFloat()..CustomWorkoutCodec.MAX_FTP_PERCENT.toFloat(),
                     )
                 }
 

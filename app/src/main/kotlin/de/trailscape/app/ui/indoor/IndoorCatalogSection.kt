@@ -48,8 +48,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -273,13 +277,13 @@ internal fun CatalogCard(
                                 TagPill(
                                     text = stringResource(R.string.indoor_app_route_done_badge, tierLabel),
                                     containerColor = Color(0xFFD97706).copy(alpha = 0.18f),
-                                    contentColor = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                    contentColor = if (isDarkSurface) Color(0xFFFBBF24) else Color(0xFF92400E),
                                 )
                             }
                             else -> TagPill(
                                 text = stringResource(R.string.indoor_app_route_new_xp_badge),
                                 containerColor = Color(0xFFFC6719).copy(alpha = 0.16f),
-                                contentColor = if (isDarkSurface) Color(0xFFFB923C) else Color(0xFFEA580C),
+                                contentColor = if (isDarkSurface) Color(0xFFFB923C) else Color(0xFF9A3412),
                             )
                         }
                     }
@@ -295,13 +299,18 @@ internal fun CatalogCard(
 
 @Composable
 internal fun CatalogRouteMedia(item: IndoorCatalogItemUi, name: String) {
-    val bitmap = remember(item.previewPath) {
-        item.previewPath?.let { path -> runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = item.previewPath) {
+        value = item.previewPath?.let { path ->
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
+        }
     }
+    val currentBitmap = bitmap
     Box(modifier = Modifier.fillMaxSize()) {
         when {
-            bitmap != null -> Image(
-                bitmap = bitmap,
+            currentBitmap != null -> Image(
+                bitmap = currentBitmap,
                 contentDescription = stringResource(R.string.indoor_app_catalog_preview_image, name),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

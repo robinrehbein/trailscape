@@ -2,6 +2,7 @@ package de.trailscape.app
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +38,12 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     private var isGodotGarageMode: Boolean = false
     internal var isGodotVisible by androidx.compose.runtime.mutableStateOf(false)
         private set
+    private var isDarkMode by androidx.compose.runtime.mutableStateOf(false)
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        isDarkMode = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
 
     override fun setRequestedOrientation(requestedOrientation: Int) {
         // Im Garagen-Studio-Modus darf Godot nicht beim ersten Start ins Querformat zwingen.
@@ -169,6 +176,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        isDarkMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         AppLocale.refresh(this)
         showTodayIfRequested(intent)
         importIfRequested(intent)
@@ -185,7 +193,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         godotHostContainer = godotLayer
         val composeLayer = androidx.compose.ui.platform.ComposeView(this).apply {
             setContent {
-                TrailscapeTheme {
+                TrailscapeTheme(darkTheme = isDarkMode) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = if (isGodotVisible) {

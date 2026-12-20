@@ -31,7 +31,11 @@ import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
+import de.trailscape.app.ui.theme.CardPadding
+import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.core.PowerCurve
+import de.trailscape.app.ui.theme.CardPadding
+import de.trailscape.app.ui.theme.LocalSignalColors
 import de.trailscape.core.PowerCurvePoint
 import de.trailscape.core.ZoneBucket
 import de.trailscape.core.i18n.AppLanguage
@@ -59,7 +63,10 @@ internal fun RideZonesAndPowerCard(
     ) {
         if (powerZones.isNotEmpty()) {
             AtlasCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Eyebrow(stringResource(R.string.rides_zones_power_title))
                     ZoneBarsList(zones = powerZones, german = german)
                 }
@@ -67,7 +74,10 @@ internal fun RideZonesAndPowerCard(
         }
         if (hrZones.isNotEmpty()) {
             AtlasCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Eyebrow(stringResource(R.string.rides_zones_hr_title))
                     ZoneBarsList(zones = hrZones, german = german)
                 }
@@ -75,7 +85,10 @@ internal fun RideZonesAndPowerCard(
         }
         if (powerCurve.size >= 2) {
             AtlasCard(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Eyebrow(stringResource(R.string.rides_power_curve_title))
                     PowerCurveChart(points = powerCurve)
                     // Kompakte Bestwert-Zeile (5s · 1m · 5m · 20m)
@@ -91,7 +104,7 @@ internal fun RideZonesAndPowerCard(
                                     Text(
                                         text = PowerCurve.durationLabel(pt.durationS) + if (isPr) " ★" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isPr) de.trailscape.app.ui.theme.LocalSignalColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isPr) LocalSignalColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
                                         text = "${pt.watts} W",
@@ -181,23 +194,26 @@ internal fun PowerCurveChart(
             .fillMaxWidth()
             .height(110.dp),
     ) {
-        fun drawSeries(series: List<PowerCurvePoint>, color: Color, strokeWidth: Float) {
+        val padPx = 6.dp.toPx()
+        val usableHeight = (size.height - padPx * 2f).coerceAtLeast(1f)
+        fun drawSeries(series: List<PowerCurvePoint>, color: Color, strokeWidthPx: Float) {
             if (series.size < 2) return
             val path = Path()
             series.forEachIndexed { idx, pt ->
                 val x = (idx.toFloat() / (series.size - 1)) * size.width
-                val y = size.height - (pt.watts / maxW) * (size.height - 12f) - 6f
+                val y = size.height - (pt.watts / maxW) * usableHeight - padPx
                 if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            drawPath(path, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
+            drawPath(path, color = color, style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round))
         }
 
-        comparisonPoints?.let { drawSeries(it, compareColor, 3f) }
-        drawSeries(points, primaryColor, 5f)
+        comparisonPoints?.let { drawSeries(it, compareColor, 1.5.dp.toPx()) }
+        drawSeries(points, primaryColor, 2.5.dp.toPx())
+        val dotRadius = 2.5.dp.toPx()
         points.forEachIndexed { idx, pt ->
             val x = (idx.toFloat() / (points.size - 1)) * size.width
-            val y = size.height - (pt.watts / maxW) * (size.height - 12f) - 6f
-            drawCircle(color = primaryColor, radius = 4.5f, center = Offset(x, y))
+            val y = size.height - (pt.watts / maxW) * usableHeight - padPx
+            drawCircle(color = primaryColor, radius = dotRadius, center = Offset(x, y))
         }
     }
 }

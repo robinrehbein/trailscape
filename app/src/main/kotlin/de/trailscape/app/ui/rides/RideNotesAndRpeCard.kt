@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +25,7 @@ import de.trailscape.app.R
 import de.trailscape.app.data.RideMeta
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
+import de.trailscape.app.ui.theme.CardPadding
 import de.trailscape.core.BikeGear
 import kotlin.math.roundToInt
 
@@ -41,7 +43,10 @@ internal fun RideNotesAndRpeCard(
     val rpeValue = meta.rpe
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(CardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Eyebrow(stringResource(R.string.rides_meta_title))
 
             // RPE-Regler (1..10)

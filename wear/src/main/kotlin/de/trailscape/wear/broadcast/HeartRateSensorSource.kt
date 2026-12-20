@@ -37,6 +37,7 @@ internal class HeartRateSensorSource(private val context: Context) {
     private var sensorManager: SensorManager? = null
     private var sensorListener: SensorEventListener? = null
     private var measureCallback: MeasureCallback? = null
+    private var generation = 0L
 
     @Volatile
     private var letzteGenauigkeit = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
@@ -82,6 +83,7 @@ internal class HeartRateSensorSource(private val context: Context) {
     /** Beendet alle aktiven Sensor-Registrierungen. */
     fun stoppe() {
         val (manager, listener, callback) = synchronized(lock) {
+            generation++
             val m = sensorManager
             val l = sensorListener
             val c = measureCallback
@@ -160,6 +162,7 @@ internal class HeartRateSensorSource(private val context: Context) {
     private suspend fun starteMeasureClientFallback(
         onMesswert: (bpm: Int?, kontakt: Boolean?) -> Unit,
     ): Boolean {
+        val startGen = synchronized(lock) { generation }
         return try {
             val client = HealthServices.getClient(context.applicationContext).measureClient
             val caps = client.getCapabilities()
@@ -191,9 +194,17 @@ internal class HeartRateSensorSource(private val context: Context) {
                 }
             }
 
-            synchronized(lock) {
-                measureCallback = callback
-                aktiveQuelle = Quelle.MEASURE_CLIENT
+            val uebernommen = synchronized(lock) {
+                if (generation != startGen) {
+                    false
+                } else {
+                    measureCallback = callback
+                    aktiveQuelle = Quelle.MEASURE_CLIENT
+                    true
+                }
+            }
+            if (!uebernommen) {
+                return false
             }
             client.registerMeasureCallback(DataType.HEART_RATE_BPM, callback)
             true

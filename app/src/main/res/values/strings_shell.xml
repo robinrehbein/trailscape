@@ -20,6 +20,7 @@
     <string name="shell_onboarding_step_eyebrow">Schritt %1$d von %2$d</string>
     <string name="shell_onboarding_welcome_body_1">Trailscape sagt dir, was du heute fahren solltest — und baut dir die passende Runde dazu, über Schotter und Nebenwege, die dort endet, wo sie beginnt.</string>
     <string name="shell_onboarding_welcome_body_2">Gleich findest du unten Heute, Karte, Indoor und Verlauf, daneben den runden Fahren-Knopf. Alles Weitere liegt hinter dem Zahnrad.</string>
+    <string name="shell_onboarding_welcome_body_2_rail">Gleich findest du links Heute, Karte, Indoor und Verlauf, darüber den runden Fahren-Knopf. Alles Weitere liegt hinter dem Zahnrad.</string>
     <string name="shell_onboarding_welcome_body_3">Deine Daten liegen auf deinem Gerät. Kein Konto, keine Telemetrie.</string>
     <string name="shell_onboarding_data_title">Bring deine Touren mit</string>
     <string name="shell_onboarding_data_body_1">Mit deinen bisherigen Touren ist die Auswertung sofort aussagekräftig — ohne dauert es rund zwei Wochen.</string>

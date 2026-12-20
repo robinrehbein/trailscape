@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,7 +85,7 @@ fun OfflineMapsCardContent(
     var reloadToken by remember { mutableIntStateOf(0) }
     var busyRegionId by remember { mutableStateOf<Long?>(null) }
     var deleteAllBusy by remember { mutableStateOf(false) }
-    var confirmDeleteAll by remember { mutableStateOf(false) }
+    var confirmDeleteAll by rememberSaveable { mutableStateOf(false) }
     var confirmDeleteRegion by remember { mutableStateOf<OfflineRegionRow?>(null) }
 
     LaunchedEffect(reloadToken) {

@@ -81,7 +81,7 @@
     <string name="indoor_i10_action_cancel">Download abbrechen</string>
     <string name="indoor_i10_action_discard">Angefangenen Download löschen</string>
     <string name="indoor_i10_action_choose">Strecke auswählen</string>
-    <string name="indoor_i10_action_chosen">Strecke ist ausgewählt. Mit „Fahren“ unten auf der Seite geht es weiter.</string>
+    <string name="indoor_i10_action_chosen">Strecke ist ausgewählt. Mit „Fahren“ geht es weiter.</string>
     <string name="indoor_i10_hint_delete_installed">Eine heruntergeladene Strecke löschst du unter Einstellungen → Indoor → Strecken auf dem Gerät: Dort kannst du Strecken löschen und Speicher freigeben.</string>
     <string name="indoor_i10_detail_image_cd">Bild der Strecke %1$s</string>
 </resources>

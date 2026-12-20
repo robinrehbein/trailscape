@@ -73,13 +73,19 @@ internal fun TrainingCalendarCard(
     val monthCount = ridesByDay.values.sumOf { it.size }
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.padding(CardPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Eyebrow(stringResource(R.string.training_calendar_title))
+                Eyebrow(
+                    text = stringResource(R.string.training_calendar_title),
+                    modifier = Modifier.weight(1f),
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { monthOffset-- }) {
                         Icon(
@@ -143,7 +149,7 @@ internal fun TrainingCalendarCard(
                                 val hasOutdoor = dayRides.any { !it.indoor }
                                 val bg = when {
                                     hasOutdoor -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                    hasIndoor -> Color(0xFF3B82F6).copy(alpha = 0.22f)
+                                    hasIndoor -> de.trailscape.app.ui.theme.LocalSignalColors.current.accentBlue.copy(alpha = 0.22f)
                                     date == today -> MaterialTheme.colorScheme.surfaceVariant
                                     else -> Color.Transparent
                                 }

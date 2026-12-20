@@ -200,7 +200,7 @@
     <string name="today_week_eyebrow">This week</string>
     <string name="today_goal_eyebrow">Your goal</string>
     <string name="today_first_ride_title">No rides yet</string>
-    <string name="today_first_ride_offer_body">Build a loop above and head out — or bring in your past rides from Strava, Garmin or Wahoo. Then you’ll see your week here.</string>
+    <string name="today_first_ride_offer_body">Build a loop and head out — or bring in your past rides from Strava, Garmin or Wahoo. Then you’ll see your week here.</string>
     <string name="today_first_ride_body">Once your first ride is recorded or imported, you’ll see your week here.</string>
     <string name="today_first_ride_import_action">Import rides</string>
     <string name="today_first_ride_record_action">Record a ride</string>

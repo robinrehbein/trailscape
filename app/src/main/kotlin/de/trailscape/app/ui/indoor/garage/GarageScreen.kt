@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -205,23 +206,26 @@ fun GarageScreen(
             val isDark = MaterialTheme.colorScheme.surface.red * 0.299f +
                 MaterialTheme.colorScheme.surface.green * 0.587f +
                 MaterialTheme.colorScheme.surface.blue * 0.114f < 0.5f
-            val chipInk = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+            val chipInk = if (isDark) Color(0xFF38BDF8) else Color(0xFF075985)
             val shopLabel = stringResource(R.string.indoor_app_garage_shop_chip, dropsBalance)
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Color(0xFF0EA5E9).copy(alpha = 0.16f),
                 border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.50f)),
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(role = Role.Button, onClickLabel = shopLabel, onClick = onOpenShop),
             ) {
-                Text(
-                    text = shopLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = chipInk,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = shopLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = chipInk,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
             }
         }
     }
@@ -487,6 +491,7 @@ private fun ColumnScope.GarageOptionsContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button) { customColorsExpanded = !customColorsExpanded }
             .semantics { contentDescription = toggleCd }
@@ -564,6 +569,7 @@ private fun BikeModelCard(
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         modifier = Modifier
             .width(178.dp)
+            .heightIn(min = 148.dp)
             .clip(RoundedCornerShape(14.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
     ) {

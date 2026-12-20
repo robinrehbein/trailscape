@@ -16,14 +16,16 @@ class WearStringParityTest {
     @Test
     fun deutschUndEnglischHabenIdentischeSchluessel() {
         val resDir = File("src/main/res")
-        val deFile = File(resDir, "values/strings.xml")
-        val enFile = File(resDir, "values-en/strings.xml")
-        assertTrue("values/strings.xml fehlt: ${deFile.absolutePath}", deFile.isFile)
-        assertTrue("values-en/strings.xml fehlt: ${enFile.absolutePath}", enFile.isFile)
+        for (name in listOf("strings.xml", "strings_idee02.xml")) {
+            val deFile = File(resDir, "values/$name")
+            val enFile = File(resDir, "values-en/$name")
+            assertTrue("values/$name fehlt: ${deFile.absolutePath}", deFile.isFile)
+            assertTrue("values-en/$name fehlt: ${enFile.absolutePath}", enFile.isFile)
 
-        val deKeys = ladeUebersetzbareSchluessel(deFile)
-        val enKeys = ladeUebersetzbareSchluessel(enFile)
-        assertEquals("Fehlende/ueberzaehlige Wear-Strings zwischen DE und EN", deKeys, enKeys)
+            val deKeys = ladeUebersetzbareSchluessel(deFile)
+            val enKeys = ladeUebersetzbareSchluessel(enFile)
+            assertEquals("Fehlende/ueberzaehlige Wear-Strings zwischen DE und EN in $name", deKeys, enKeys)
+        }
     }
 
     private fun ladeUebersetzbareSchluessel(file: File): Set<String> {

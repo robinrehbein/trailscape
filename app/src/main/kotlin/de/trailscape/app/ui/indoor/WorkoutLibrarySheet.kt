@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -43,12 +46,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -61,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.core.i18n.AppLanguage
@@ -98,6 +105,8 @@ internal fun WorkoutProfileGraph(
     height: Dp = 44.dp,
     activeStepIndex: Int? = null,
     progressInStep: Float = 0f,
+    referenceLineColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+    playheadColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     if (steps.isEmpty()) return
     val totalS = steps.sumOf { it.durationS }.coerceAtLeast(1)
@@ -137,7 +146,7 @@ internal fun WorkoutProfileGraph(
         val ftpY = size.height - (1.0f / maxFrac) * size.height
         if (ftpY in 2f..(size.height - 2f)) {
             drawLine(
-                color = Color.White.copy(alpha = 0.25f),
+                color = referenceLineColor,
                 start = Offset(0f, ftpY),
                 end = Offset(size.width, ftpY),
                 strokeWidth = 1f,
@@ -145,7 +154,7 @@ internal fun WorkoutProfileGraph(
         }
         playheadX?.let { px ->
             drawLine(
-                color = Color.White,
+                color = playheadColor,
                 start = Offset(px, 0f),
                 end = Offset(px, size.height),
                 strokeWidth = 2.5f,
@@ -174,30 +183,44 @@ internal fun WorkoutLibraryDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val copySuffix = stringResource(R.string.indoor_app_workouts_builder_copy_suffix)
+    val readErrorText = stringResource(R.string.indoor_app_workouts_import_read_error)
+    val importFailedText = stringResource(R.string.indoor_app_workouts_import_failed)
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
     var editingWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(customWorkouts.isEmpty()) {
+        if (customWorkouts.isEmpty() && selectedCategory == WorkoutCategory.CUSTOM) {
+            selectedCategory = null
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                ?: error("Datei konnte nicht gelesen werden")
-            val name = uri.lastPathSegment ?: "workout.zwo"
-            val parsed = WorkoutCodec.parseAuto(text, fileName = name, ftpW = ftpW)
-            val custom = CustomWorkout.fromLibraryWorkout(
-                workout = parsed,
-                idOverride = "custom_${System.currentTimeMillis()}",
-                german = german,
-                nowMs = System.currentTimeMillis(),
-            )
-            onSaveCustom(custom)
-            importError = null
-        }.onFailure { err ->
-            importError = err.message ?: "Import fehlgeschlagen"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error(readErrorText)
+                    val name = uri.lastPathSegment ?: "workout.zwo"
+                    val parsed = WorkoutCodec.parseAuto(text, fileName = name, ftpW = ftpW)
+                    CustomWorkout.fromLibraryWorkout(
+                        workout = parsed,
+                        idOverride = "custom_${System.currentTimeMillis()}",
+                        german = german,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                }
+            }
+            result.onSuccess { custom ->
+                onSaveCustom(custom)
+                importError = null
+            }.onFailure { err ->
+                importError = err.message ?: importFailedText
+            }
         }
     }
 
@@ -210,6 +233,10 @@ internal fun WorkoutLibraryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .widthIn(max = 520.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.FitnessCenter, contentDescription = null)
@@ -228,6 +255,11 @@ internal fun WorkoutLibraryDialog(
                             editingWorkout = null
                             showBuilder = true
                         },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -236,6 +268,11 @@ internal fun WorkoutLibraryDialog(
                     }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -270,12 +307,24 @@ internal fun WorkoutLibraryDialog(
                 }
 
                 // Workout-Liste
+                val formats = de.trailscape.app.i18n.LocalAppFormats.current
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
+                        .heightIn(max = 360.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (filtered.isEmpty()) {
+                        item(key = "empty") {
+                            Text(
+                                text = stringResource(R.string.indoor_app_workouts_empty_filtered),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
+                    }
                     items(filtered, key = { it.id }) { workout ->
                         val isSelected = workout.id == selectedWorkoutId
                         Surface(
@@ -304,7 +353,7 @@ internal fun WorkoutLibraryDialog(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${formatWorkoutDuration(workout.totalSeconds)} · TSS ${workout.estimatedTss} · IF ${"%.2f".format(workout.intensityFactor)}",
+                                            text = "${formatWorkoutDuration(workout.totalSeconds)} · TSS ${workout.estimatedTss} · IF ${formats.decimal(workout.intensityFactor, 2)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -316,7 +365,6 @@ internal fun WorkoutLibraryDialog(
                                                     editingWorkout = custom
                                                     showBuilder = true
                                                 },
-                                                modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
                                                     Icons.Filled.Edit,
@@ -327,7 +375,6 @@ internal fun WorkoutLibraryDialog(
                                         }
                                         IconButton(
                                             onClick = { onDeleteCustom(workout.id) },
-                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 Icons.Filled.Delete,
@@ -347,7 +394,6 @@ internal fun WorkoutLibraryDialog(
                                                     )
                                                     showBuilder = true
                                                 },
-                                                modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
                                                     Icons.Filled.ContentCopy,
@@ -360,7 +406,6 @@ internal fun WorkoutLibraryDialog(
                                         Box {
                                             IconButton(
                                                 onClick = { shareMenuOpen = true },
-                                                modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
                                                     Icons.Filled.Share,
@@ -436,6 +481,11 @@ internal fun WorkoutLibraryDialog(
                                     Spacer(Modifier.width(4.dp))
                                     OutlinedButton(
                                         onClick = { onStartErg(workout) },
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     ) {
                                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))

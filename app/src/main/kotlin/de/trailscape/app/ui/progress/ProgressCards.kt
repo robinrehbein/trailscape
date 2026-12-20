@@ -476,16 +476,20 @@ internal fun TrendCard(buckets: List<WeekBucket>, trend: RecentTrend, modifier: 
         change > 0 -> signals.good
         else -> signals.caution
     }
+    val formats = LocalAppFormats.current
+    val formatTrendKm: (Double) -> String = { km ->
+        if (km > 0.0 && km < 1.0) formats.decimal(km, 1) else formats.decimal(km, 0)
+    }
     val chartDescription = stringResource(
         R.string.progress_trend_chart_cd,
-        whole(trend.recent.km),
-        whole(peakKm),
+        formatTrendKm(trend.recent.km),
+        formatTrendKm(peakKm),
     )
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(CardPadding)) {
             Text(
-                text = stringResource(R.string.progress_trend_headline, whole(trend.recent.km)),
+                text = stringResource(R.string.progress_trend_headline, formatTrendKm(trend.recent.km)),
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.semantics { heading() },
             )
@@ -522,7 +526,7 @@ internal fun TrendCard(buckets: List<WeekBucket>, trend: RecentTrend, modifier: 
             }
             if (peakKm > 0) {
                 Text(
-                    text = stringResource(R.string.progress_trend_peak, whole(peakKm)),
+                    text = stringResource(R.string.progress_trend_peak, formatTrendKm(peakKm)),
                     style = MaterialTheme.typography.bodySmall,
                     color = theme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),

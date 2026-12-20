@@ -211,12 +211,15 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     var allWeeks by rememberSaveable { mutableStateOf(false) }
     var showWorkoutBuilder by rememberSaveable { mutableStateOf(false) }
     var showWorkoutLibrary by rememberSaveable { mutableStateOf(false) }
-    var editingCustomWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
+    var editingCustomWorkoutId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val german = LocalAppLanguage.current == AppLanguage.DE
     val customWorkoutStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
     val customWorkouts by customWorkoutStore.workouts.collectAsStateWithLifecycle()
+    val editingCustomWorkout = remember(editingCustomWorkoutId, customWorkouts) {
+        editingCustomWorkoutId?.let { id -> customWorkouts.firstOrNull { it.id == id } }
+    }
     val effectiveFtpW = insights.eftp.watts.takeIf { it > 40.0 } ?: insights.profile.eftpW
     LaunchedEffect(customWorkoutStore) {
         withContext(Dispatchers.IO) { customWorkoutStore.loadAll() }
@@ -389,12 +392,12 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             CustomWorkoutsCard(
                 workouts = customWorkouts,
                 onCreate = {
-                    editingCustomWorkout = null
+                    editingCustomWorkoutId = null
                     showWorkoutBuilder = true
                 },
                 onOpenLibrary = { showWorkoutLibrary = true },
                 onEdit = { w ->
-                    editingCustomWorkout = w
+                    editingCustomWorkoutId = w.id
                     showWorkoutBuilder = true
                 },
                 onDelete = { id ->
@@ -513,7 +516,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 scope.launch {
                     withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
                     showWorkoutBuilder = false
-                    editingCustomWorkout = null
+                    editingCustomWorkoutId = null
                     snackbarHostState.showSnackbar(
                         context.getString(R.string.indoor_app_workouts_saved_status, cw.name),
                     )
@@ -523,13 +526,13 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 scope.launch {
                     withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
                     showWorkoutBuilder = false
-                    editingCustomWorkout = null
+                    editingCustomWorkoutId = null
                     appViewModel.requestIndoorWorkout(cw.toLibraryWorkout(), startImmediately = true)
                 }
             },
             onDismiss = {
                 showWorkoutBuilder = false
-                editingCustomWorkout = null
+                editingCustomWorkoutId = null
             },
         )
     }

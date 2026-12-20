@@ -144,7 +144,11 @@ class HeartRateBroadcastService : Service() {
     }
 
     override fun onDestroy() {
+        val warAktiv = aktiv
         bereinigeRessourcen()
+        if (warAktiv && HeartRateBroadcastStatus.phase.value != HeartRateBroadcastStatus.Phase.FEHLER) {
+            HeartRateBroadcastStatus.zuruecksetzen()
+        }
         scope.cancel()
         super.onDestroy()
     }

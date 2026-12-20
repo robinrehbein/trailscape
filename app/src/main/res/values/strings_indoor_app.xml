@@ -408,7 +408,7 @@
     <string name="indoor_app_day_easy_meta">Heute steht keine Einheit im Plan – %1$d min locker und flach</string>
     <string name="indoor_app_day_easy_title">Lockere Runde</string>
     <string name="indoor_app_day_plan_name">Neue Runde ab deinem Startpunkt</string>
-    <string name="indoor_app_day_none_found">Keine Strecke mit Höhenprofil gefunden. Wähle unten selbst eine Strecke.</string>
+    <string name="indoor_app_day_none_found">Keine Strecke mit Höhenprofil gefunden. Wähle selbst eine Strecke aus.</string>
     <string name="indoor_app_day_reason_km">%1$s km</string>
     <string name="indoor_app_day_reason_minutes">%1$d min</string>
     <string name="indoor_app_day_reason_minutes_range">%1$d–%2$d min</string>
@@ -529,6 +529,7 @@
     <string name="indoor_app_home_need_bluetooth">Schalte zuerst Bluetooth ein.</string>
     <string name="indoor_app_home_need_permission">Erlaube zuerst den Bluetooth-Zugriff.</string>
     <string name="indoor_app_home_need_route">Wähle oben eine Strecke.</string>
+    <string name="indoor_app_home_need_route_side">Wähle rechts eine Strecke.</string>
     <string name="indoor_app_home_need_download">„%1$s“ muss einmal heruntergeladen werden (%2$s).</string>
     <string name="indoor_app_home_need_download_unknown">„%1$s“ muss einmal heruntergeladen werden.</string>
     <string name="indoor_app_home_downloading">„%1$s“ wird heruntergeladen …</string>
@@ -561,7 +562,7 @@
     <!-- Workout-Bibliothek, Builder, Tempomacher & Windschatten -->
     <string name="indoor_app_workouts_title">Workout-Bibliothek</string>
     <string name="indoor_app_workouts_create">Erstellen</string>
-    <string name="indoor_app_workouts_import">Importieren (.zwo/.mrc)</string>
+    <string name="indoor_app_workouts_import">Importieren</string>
     <string name="indoor_app_workouts_delete_cd">Workout löschen</string>
     <string name="indoor_app_workouts_cat_all">Alle</string>
     <string name="indoor_app_workouts_cat_recovery">Erholung</string>
@@ -761,4 +762,9 @@
     <string name="indoor_app_today_quest_ready_pill">%1$d Quest bereit!</string>
     <string name="indoor_app_today_rest_calm">Erholung zählt mit</string>
     <string name="indoor_app_today_gamification_open_cd">Quests, Abzeichen und Drops-Shop öffnen</string>
+    <string name="indoor_app_workouts_import_read_error">Datei konnte nicht gelesen werden</string>
+    <string name="indoor_app_workouts_import_failed">Import fehlgeschlagen</string>
+    <string name="indoor_app_workouts_empty_filtered">Keine Workouts in dieser Kategorie</string>
+    <string name="indoor_app_workouts_builder_ftp_minus_cd">Intensität um 5 % verringern</string>
+    <string name="indoor_app_workouts_builder_ftp_plus_cd">Intensität um 5 % erhöhen</string>
 </resources>

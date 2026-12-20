@@ -621,6 +621,9 @@ fun TodayScreen(appViewModel: AppViewModel) {
                         }
                     },
                 )
+                androidx.compose.material3.HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
                 val paneBottomPadding = TabletScreenPadding + LocalFloatingNavigationBarSpace.current
                 TwoPaneLayout(
                     primaryWeight = 0.58f,
@@ -790,7 +793,7 @@ private fun TodayGamificationStrip(
                         Text(
                             text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuests),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
+                            color = de.trailscape.app.ui.theme.LocalAtlasColors.current.onAction,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
@@ -814,13 +817,16 @@ private fun TodayGamificationStrip(
                     .clip(RoundedCornerShape(999.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(levelProgress.coerceIn(0.04f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accentOrange),
-                )
+                val clampedProgress = levelProgress.coerceIn(0f, 1f)
+                if (clampedProgress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(clampedProgress)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accentOrange),
+                    )
+                }
             }
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -126,7 +127,7 @@ fun AboutCardContent(
         }.getOrNull()
     } ?: stringResource(R.string.common_unknown)
 
-    var showProblemDialog by remember { mutableStateOf(false) }
+    var showProblemDialog by rememberSaveable { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<UiText?>(null) }
 
     Text(
@@ -247,7 +248,7 @@ private fun AutoUpdateCheckRow() {
 @Composable
 fun OpenSourceLicensesContent() {
     val uriHandler = LocalUriHandler.current
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     SettingsHint(stringResource(R.string.more_about_licenses_hint))
     TextButton(

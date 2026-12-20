@@ -74,10 +74,9 @@ internal class WearRideStore(private val ridesDir: File) {
         if (synced) syncedIds += ride.id else syncedIds -= ride.id
         speichereSyncedIds(syncedIds)
 
-        bereinigeAlteGesyncteTouren(syncedIds)
-        val liste = ladeAlleZusammenfassungen(syncedIds)
-        _summaries.value = liste
-        liste.first { it.id == ride.id }
+        val alle = bereinigeAlteGesyncteTouren(syncedIds)
+        _summaries.value = alle
+        alle.first { it.id == ride.id }
     }
 
     /** Laedt die vollstaendige [Ride] inkl. Trackpunkten (z. B. fuer den Sync ans Telefon). */
@@ -97,10 +96,9 @@ internal class WearRideStore(private val ridesDir: File) {
         ridesDir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".json") && it.name != SYNC_META_FILE }
             ?.mapNotNull { file ->
-                val id = file.name.removeSuffix(".json")
-                if (id in syncedIds) return@mapNotNull null
                 runCatching {
-                    Ride.fromJson(Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject)
+                    val ride = Ride.fromJson(Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject)
+                    ride.takeUnless { it.id in syncedIds }
                 }.getOrNull()
             }
             ?.sortedBy { it.createdAt }
@@ -197,9 +195,9 @@ internal class WearRideStore(private val ridesDir: File) {
             ?: emptyList()
     }
 
-    private fun bereinigeAlteGesyncteTouren(syncedIds: MutableSet<String>) {
+    private fun bereinigeAlteGesyncteTouren(syncedIds: MutableSet<String>): List<WatchRideSummary> {
         val alle = ladeAlleZusammenfassungen(syncedIds)
-        if (alle.size <= MAX_STORED_RIDES) return
+        if (alle.size <= MAX_STORED_RIDES) return alle
         val ueberhang = alle.size - MAX_STORED_RIDES
         val loeschbar = alle
             .filter { it.synced }
@@ -211,7 +209,10 @@ internal class WearRideStore(private val ridesDir: File) {
         }
         if (loeschbar.isNotEmpty()) {
             speichereSyncedIds(syncedIds)
+            val entfernt = loeschbar.mapTo(HashSet()) { it.id }
+            return alle.filterNot { it.id in entfernt }
         }
+        return alle
     }
 
     companion object {

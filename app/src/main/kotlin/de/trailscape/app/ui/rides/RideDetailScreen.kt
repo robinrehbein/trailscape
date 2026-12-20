@@ -1,5 +1,6 @@
 package de.trailscape.app.ui.rides
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -824,6 +825,7 @@ private fun RideMapCard(ride: Ride, style: MapStyle) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(MapHeight)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .semantics {
                     contentDescription = description
                 },
