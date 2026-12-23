@@ -425,7 +425,6 @@ internal fun ZwiftHomeHubCard(
     modifier: Modifier = Modifier,
     rides: List<RideInfo> = emptyList(),
     familiarGroups: List<FamiliarRouteGroup> = emptyList(),
-    onProgressionChanged: ((RiderProgression) -> Unit)? = null,
     onAvatarChanged: ((RiderAvatar) -> Unit)? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
@@ -553,8 +552,9 @@ internal fun ZwiftHomeHubCard(
             // Tages-Quests & Drops-Shop (inkl. Neon Tron Bike & offene-Quest-Badge)
             var showQuestsShop by rememberSaveable { mutableStateOf(false) }
             val ctx = LocalContext.current
-            val readyQuestCount = remember(rides, progression, showQuestsShop) {
-                val claimed = runCatching { de.trailscape.app.data.GameMetaStore(ctx).claimedQuestIds() }.getOrDefault(emptySet())
+            val gameStore = remember(ctx) { de.trailscape.app.data.GameMetaStore(ctx) }
+            val claimed = de.trailscape.app.ui.components.rememberGameProgress(gameStore).claimedQuestIds
+            val readyQuestCount = remember(rides, claimed) {
                 de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
                     date = java.time.LocalDate.now(),
                     rides = rides,
@@ -608,7 +608,6 @@ internal fun ZwiftHomeHubCard(
                 de.trailscape.app.ui.components.DailyQuestsAndShopDialog(
                     rides = rides,
                     familiarGroups = familiarGroups,
-                    onProgressionChanged = onProgressionChanged,
                     onAvatarChanged = onAvatarChanged,
                     onDismiss = { showQuestsShop = false },
                 )

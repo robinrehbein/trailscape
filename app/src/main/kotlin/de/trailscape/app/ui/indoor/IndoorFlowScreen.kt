@@ -535,7 +535,6 @@ private fun HomeStage(
     val context = LocalContext.current
     val customStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
     val customWorkouts by customStore.workouts.collectAsStateWithLifecycle()
-    val progressionStore = remember(context) { de.trailscape.app.indoor.ProgressionStore(context) }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val german = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
     LaunchedEffect(customStore) {
@@ -547,19 +546,6 @@ private fun HomeStage(
                     legacy.map { de.trailscape.core.indoor.CustomWorkout.fromLibraryWorkout(it, german = german) },
                 )
             }
-        }
-    }
-    var lastSavedProgression by remember(progressionStore) { mutableStateOf<de.trailscape.core.indoor.RiderProgression?>(null) }
-    LaunchedEffect(progressionStore) {
-        val loaded = progressionStore.load()
-        lastSavedProgression = loaded
-        vm.setInitialProgression(loaded)
-    }
-    LaunchedEffect(riderProgression, lastSavedProgression) {
-        val saved = lastSavedProgression ?: return@LaunchedEffect
-        if (riderProgression != saved && (riderProgression.totalXp > 0L || riderProgression.totalDrops > 0L)) {
-            progressionStore.save(riderProgression)
-            lastSavedProgression = riderProgression
         }
     }
     var showWorkouts by rememberSaveable { mutableStateOf(false) }
@@ -601,7 +587,6 @@ private fun HomeStage(
         familiarGroups = familiarGroups,
         pinnedRideIds = pinnedRideIds,
         rides = rideSummaries,
-        onProgressionChanged = vm::setInitialProgression,
         onAvatarChanged = { vm.refreshGaragePreferences() },
     )
     var workoutSaveError by remember { mutableStateOf<String?>(null) }
@@ -980,7 +965,6 @@ private fun SummaryStage(vm: IndoorViewModel, onExit: () -> Unit, onOpenTour: (S
         },
         onDone = onExit,
         onOpenTour = ui.savedRideId?.let { rideId -> { onOpenTour(rideId) } },
-        onProgressionChanged = vm::setInitialProgression,
     )
     if (askDiscard) {
         OneUiDialog(

@@ -32,7 +32,6 @@ import de.trailscape.app.data.trailscapePrefs
 import de.trailscape.app.indoor.IndoorActiveSegment
 import de.trailscape.app.indoor.IndoorGameAudio
 import de.trailscape.app.indoor.IndoorSegment
-import de.trailscape.app.indoor.ProgressionStore
 import de.trailscape.app.indoor.testing.FakeClock
 import de.trailscape.app.indoor.testing.FakeIndoorParts
 import de.trailscape.app.indoor.world.WorldLibrary
@@ -65,7 +64,6 @@ import de.trailscape.core.indoor.NearbyRiderInfo
 import de.trailscape.core.indoor.PowerUpKind
 import de.trailscape.core.indoor.PowerUpState
 import de.trailscape.core.indoor.RideProgressionState
-import de.trailscape.core.indoor.RiderProgression
 import de.trailscape.core.indoor.ShifterConnection
 import de.trailscape.core.indoor.SurfaceKind
 import de.trailscape.core.indoor.TrainerConnection
@@ -435,11 +433,7 @@ class ZwiftGamificationFlowTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val prefs = trailscapePrefs(context)
         prefs.edit().clear().commit()
-        ProgressionStore(context).save(
-            RiderProgression(totalXp = 1_500L, totalDrops = 2_200L, completedRoutes = setOf("Teststrecke")),
-        )
-        context.getSharedPreferences("trailscape.game.meta", android.content.Context.MODE_PRIVATE)
-            .edit().clear().commit()
+        GameMetaStore(context).addReward(1_500L, 2_200L, setOf("Teststrecke"))
 
         val nowMs = System.currentTimeMillis()
         val rides = listOf(
@@ -459,23 +453,20 @@ class ZwiftGamificationFlowTest {
                 indoor = true,
             ),
         )
-        var latestProg: RiderProgression? = null
-
         setUi {
             DailyQuestsAndShopDialog(
                 rides = rides,
                 onDismiss = {},
-                onProgressionChanged = { latestProg = it },
             )
         }
 
         // Tab 0 (Quests): erste erfuellte Quest einloesen -> XP & Drops steigen.
         compose.onAllNodesWithText("Einlösen", substring = true)[0].performClick()
         compose.waitForIdle()
-        val afterClaim = ProgressionStore(context).load()
+        val afterClaim = GameMetaStore(context).loadProgression()
         assertTrue(afterClaim.totalXp > 1_500L, "Quest-Claim muss XP gutschreiben")
         assertTrue(afterClaim.totalDrops > 2_200L, "Quest-Claim muss Drops gutschreiben")
-        assertNotNull(latestProg)
+        compose.onNodeWithText("${afterClaim.totalDrops}", substring = true).assertExists("Kopfzeile folgt dem Speicher")
 
         // Tab 1 (Abzeichen): Everest-Challenge-Karte sichtbar.
         compose.onNodeWithText("Abzeichen").performClick()
@@ -501,7 +492,7 @@ class ZwiftGamificationFlowTest {
     @Test
     fun indoorViewModelPopulatesAmbientPelotonSyncsAudioAndPersistsProgressionOnFinish() {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        ProgressionStore(context).save(RiderProgression(totalXp = 200L, totalDrops = 500L))
+        GameMetaStore(context).addReward(200L, 500L)
         val parts = FakeIndoorParts()
         val vm = IndoorViewModel(
             parts = parts,
@@ -550,13 +541,17 @@ class ZwiftGamificationFlowTest {
             "Freie Fahrt sollte nahe Ambient-Peloton-Mitfahrer liefern, war: ${rideState.nearbyRiders}",
         )
 
-        // Beenden uebernimmt den Fortschritt direkt in ProgressionStore (auch vor Speichern).
+        // Waehrend der Fahrt schreibt ein anderer (Aussenfahrt aus der Benachrichtigung beendet).
+        GameMetaStore(context).addReward(10_000L, 20_000L)
+
+        // Beenden schreibt den Zuwachs direkt gut (auch vor Speichern).
         vm.finishRide()
         assertEquals(IndoorStage.SUMMARY, vm.stage.value)
-        val savedProgression = ProgressionStore(context).load()
+        val savedProgression = GameMetaStore(context).loadProgression()
         assertTrue(
-            savedProgression.totalDrops > 500L || savedProgression.totalXp > 200L,
-            "finishRide muss verdiente XP/Drops direkt in ProgressionStore persistieren: $savedProgression",
+            savedProgression.totalDrops > 20_500L && savedProgression.totalXp >= 10_200L,
+            "finishRide muss den Zuwachs auf den aktuellen Stand gutschreiben: $savedProgression",
         )
+        assertEquals(savedProgression, vm.riderProgression.value)
     }
 }

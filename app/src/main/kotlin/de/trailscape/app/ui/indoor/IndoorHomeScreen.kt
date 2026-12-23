@@ -182,7 +182,6 @@ fun IndoorHomeScreen(
     familiarGroups: List<FamiliarRouteGroup> = emptyList(),
     pinnedRideIds: Set<String> = emptySet(),
     rides: List<de.trailscape.core.RideInfo> = emptyList(),
-    onProgressionChanged: ((de.trailscape.core.indoor.RiderProgression) -> Unit)? = null,
     onAvatarChanged: ((de.trailscape.core.garage.RiderAvatar) -> Unit)? = null,
 ) {
     val lang = LocalAppFormats.current.language.tag
@@ -294,7 +293,6 @@ fun IndoorHomeScreen(
                                         onOpenWorkouts = onOpenWorkoutLibrary,
                                         rides = rides,
                                         familiarGroups = familiarGroups,
-                                        onProgressionChanged = onProgressionChanged,
                                         onAvatarChanged = onAvatarChanged,
                                     )
                                 }
@@ -488,7 +486,6 @@ fun IndoorHomeScreen(
                 onOpenWorkouts = onOpenWorkoutLibrary,
                 rides = rides,
                 familiarGroups = familiarGroups,
-                onProgressionChanged = onProgressionChanged,
                 onAvatarChanged = onAvatarChanged,
             )
         }

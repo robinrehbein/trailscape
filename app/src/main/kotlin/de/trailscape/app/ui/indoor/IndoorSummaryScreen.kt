@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.data.GameMetaStore
+import de.trailscape.app.ui.components.rememberGameProgress
 import de.trailscape.app.i18n.LocalAppFormats
 import de.trailscape.app.indoor.IndoorGameAudio
 import de.trailscape.app.ui.components.AtlasCard
@@ -70,7 +71,6 @@ fun IndoorSummaryScreen(
     onDone: () -> Unit,
     onOpenTour: (() -> Unit)? = null,
     onApplyFtp: ((Int) -> Unit)? = null,
-    onProgressionChanged: ((de.trailscape.core.indoor.RiderProgression) -> Unit)? = null,
 ) {
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val saved = ui.savedRideId != null
@@ -175,9 +175,8 @@ fun IndoorSummaryScreen(
         ui.lootSummary?.let { loot ->
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val metaStore = remember(ctx) { GameMetaStore(ctx) }
-            var questRevision by rememberSaveable { mutableStateOf(0) }
-            val claimable = remember(questRevision, ui.distanceKm, ui.ascentM, ui.movingS) {
-                val claimed = metaStore.claimedQuestIds()
+            val claimed = rememberGameProgress(metaStore).claimedQuestIds
+            val claimable = remember(claimed, ui.distanceKm, ui.ascentM, ui.movingS) {
                 val now = java.time.LocalDate.now()
                 val pseudoRide = de.trailscape.core.RideSummary(
                     id = ui.savedRideId ?: "indoor_summary_preview",
@@ -208,10 +207,8 @@ fun IndoorSummaryScreen(
                 crownsEarned = ui.crownsEarned,
                 claimableQuests = claimable,
                 onClaimQuest = { q ->
-                    val nextProg = metaStore.claimQuest(q)
-                    onProgressionChanged?.invoke(nextProg)
+                    metaStore.claimQuest(q)
                     IndoorGameAudio.playXpChime()
-                    questRevision++
                 },
             )
         }

@@ -47,7 +47,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -179,11 +178,8 @@ object AppServices {
             // Ueber den Announcer des Aufzeichnungsdienstes: keine zweite
             // Engine, und er prueft den Hauptschalter „Sprachansagen" selbst.
             announce = { cue -> VoiceAnnouncer.sagAn(appContext) { workoutCueText(appContext.localized(), cue) } },
-            // Auf dem Main-Thread, wie alle anderen Schreiber des Fortschritts:
-            // Lesen-Aendern-Schreiben ist dort nicht gegeneinander gesperrt.
-            credit = { xp, drops ->
-                appScope.launch(Dispatchers.Main) { GameMetaStore(appContext).addReward(xp, drops) }
-            },
+            // Direkt, nicht nachgelagert: Danach darf der Prozess enden.
+            credit = { xp, drops -> GameMetaStore(appContext).addReward(xp, drops) },
             powerW = { BleSensors.kanaele.value.leistung.let { kanal -> kanal.wert.takeIf { kanal.aktiv } } },
         )
     }

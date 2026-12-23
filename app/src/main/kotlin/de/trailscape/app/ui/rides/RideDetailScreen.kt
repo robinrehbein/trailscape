@@ -581,8 +581,8 @@ internal fun RideDetailScreen(
                             de.trailscape.core.PowerCurve.forRide(ride.points, riderMassKg = trainingProfile.weightKg, rideId = ride.id)
                         }
                         val metaStore = remember(ctx) { de.trailscape.app.data.GameMetaStore(ctx) }
-                        var lootRevision by remember { mutableStateOf(0) }
-                        val progNow = remember(ride.id, lootRevision) { metaStore.loadProgression() }
+                        val game = de.trailscape.app.ui.components.rememberGameProgress(metaStore)
+                        val progNow = game.progression
                         val rideLoot = remember(ride.id) {
                             de.trailscape.core.GameQuestsAndShop.computeRideLoot(
                                 distanceKm = ride.stats.distanceKm,
@@ -591,11 +591,11 @@ internal fun RideDetailScreen(
                                 before = progNow,
                             )
                         }
-                        val claimableQuests = remember(ride.id, lootRevision) {
+                        val claimableQuests = remember(ride.id, game.claimedQuestIds) {
                             de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
                                 date = java.time.LocalDate.now(),
                                 rides = listOf(ride),
-                                claimedIds = metaStore.claimedQuestIds(),
+                                claimedIds = game.claimedQuestIds,
                             ).filter { it.completed && !it.claimed }
                         }
                         de.trailscape.app.ui.components.PostRideLootCard(
@@ -606,7 +606,6 @@ internal fun RideDetailScreen(
                             onClaimQuest = { q ->
                                 metaStore.claimQuest(q)
                                 de.trailscape.app.indoor.IndoorGameAudio.playXpChime()
-                                lootRevision++
                             },
                         )
                         RideZonesAndPowerCard(
