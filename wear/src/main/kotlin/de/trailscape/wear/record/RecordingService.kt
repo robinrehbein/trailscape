@@ -134,8 +134,10 @@ class RecordingService : Service() {
 
     /**
      * Die Uebung laeuft und das Telefon hat von DIESER Aufzeichnung ein
-     * [Befehl.START] bekommen. Vorher darf ein Fehlschlag kein `stopp` senden:
-     * Es beendete eine Fahrt, die auf dem Telefon unabhaengig laeuft.
+     * [Befehl.START] bekommen. Vorher darf weder ein Fehlschlag noch der
+     * Stopp-Knopf ein `stopp` senden: Es beendete eine Fahrt, die auf dem
+     * Telefon unabhaengig laeuft. Wegen dieser Uhr kann dort vorher keine
+     * laufen — nur [Befehl.START] startet sie, Sensordaten nie.
      */
     @Volatile
     private var startGemeldet = false
@@ -556,7 +558,7 @@ class RecordingService : Service() {
      * @param telefonMelden `false` nur, wenn das Ende vom Telefon kommt
      *   ([ACTION_STOP_VOM_TELEFON]): Das Telefon hat dann schon beendet und
      *   gespeichert, ein `stopp` zurueck wuerde dort nur einen zweiten
-     *   Stopp-Durchlauf anstossen.
+     *   Stopp-Durchlauf anstossen. Vor [startGemeldet] wird nie gemeldet.
      */
     private suspend fun beendeVersuch(grund: String, telefonMelden: Boolean = true) {
         withContext(NonCancellable) {
@@ -631,7 +633,7 @@ class RecordingService : Service() {
 
                 // Transition UI immediately so Stop never blocks waiting on the network.
                 RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
-                if (telefonMelden) benachrichtigeTelefonSuspend(Befehl.STOPP)
+                if (telefonMelden && startGemeldet) benachrichtigeTelefonSuspend(Befehl.STOPP)
                 if (sollSyncStarten) {
                     kotlinx.coroutines.withTimeoutOrNull(3_000L) {
                         WearRideSync.synchronisiereAlle(applicationContext)
