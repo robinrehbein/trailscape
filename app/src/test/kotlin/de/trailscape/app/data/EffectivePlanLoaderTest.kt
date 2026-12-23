@@ -27,6 +27,7 @@ import de.trailscape.core.RideStats
 import de.trailscape.core.TrainingPlan
 import de.trailscape.core.TrainingSession
 import de.trailscape.core.assessFitness
+import de.trailscape.core.eventDays
 import de.trailscape.core.generatePlan
 import de.trailscape.core.i18n.CoreTextsDe
 import de.trailscape.core.i18n.sessionTitle
@@ -63,6 +64,7 @@ class EffectivePlanLoaderTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val context get() = ApplicationProvider.getApplicationContext<android.app.Application>()
+    private val viewModels = mutableListOf<ViewModelStore>()
     private val monday = LocalDate.of(2026, 1, 5)
 
     private fun ms(at: LocalDateTime): Long = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -96,6 +98,7 @@ class EffectivePlanLoaderTest {
 
     @After
     fun cleanUp() {
+        viewModels.forEach { it.clear() }
         AppServices.rideStorage.listSummaries().summaries.forEach { AppServices.rideStorage.deleteRide(it.id) }
         AppServices.keyValueStore.remove(PlanOverridesStore.STORAGE_KEY)
         savePlan(AppServices.trainingPlanStore, null)
@@ -132,7 +135,7 @@ class EffectivePlanLoaderTest {
 
     private fun newViewModel(): AppViewModel {
         val factory = viewModelFactory { initializer { AppViewModel() } }
-        val vm = ViewModelProvider(ViewModelStore(), factory)[AppViewModel::class.java]
+        val vm = ViewModelProvider(ViewModelStore().also { viewModels += it }, factory)[AppViewModel::class.java]
         val deadline = System.currentTimeMillis() + 10_000
         while (vm.plan.value == null || vm.ridesLoading.value) {
             check(System.currentTimeMillis() < deadline) { "Zeitueberschreitung" }
@@ -161,6 +164,21 @@ class EffectivePlanLoaderTest {
         assertEquals(true, oldDay?.planRestDay)
         assertEquals(freeDay, newDay?.todaySession?.day)
         assertEquals(session.title, newDay?.todaySession?.title)
+    }
+
+    @Test
+    fun `der Tag des Zielevents laesst sich weder weg- noch hinschieben`() {
+        val vm = newViewModel()
+        val week = plan.weeks.last { it.eventDays().isNotEmpty() }
+        val race = week.eventDays().single()
+        val free = PLAN_WEEK_DAYS.first { it != race }
+
+        vm.movePlanSessionDay(week.index, race, free)
+        vm.movePlanSessionDay(week.index, free, race)
+        assertEquals(emptyList(), vm.planOverrides.value)
+
+        vm.movePlanSessionDay(0, race, free)
+        assertEquals(1, vm.planOverrides.value.size, "andere Wochen sind frei")
     }
 
     @Test

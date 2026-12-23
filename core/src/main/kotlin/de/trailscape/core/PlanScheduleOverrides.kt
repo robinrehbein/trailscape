@@ -62,6 +62,9 @@ fun effectivePlan(
  * dort nach der Anpassung eine andere, zieht diese um; steht dort keine mehr
  * oder gibt es die Woche nicht, passiert nichts. Es aendern sich immer nur
  * Tageskuerzel — keine Einheit geht verloren oder verdoppelt sich.
+ *
+ * Das Zielevent hat ein festes Datum: Verschiebungen von oder auf seinen Tag
+ * ([eventDays]) zaehlen nicht, auch frueher gespeicherte.
  */
 fun applyPlanScheduleOverrides(
     plan: TrainingPlan,
@@ -71,9 +74,10 @@ fun applyPlanScheduleOverrides(
     val byWeek = overrides.groupBy { it.weekIndex }
     val updatedWeeks = plan.weeks.map { week ->
         val weekOverrides = byWeek[week.index] ?: return@map week
+        val eventDays = week.eventDays()
         val sessions = week.sessions.toMutableList()
         for (ov in weekOverrides) {
-            if (ov.fromDay == ov.toDay) continue
+            if (ov.fromDay == ov.toDay || ov.fromDay in eventDays || ov.toDay in eventDays) continue
             val fromIdx = sessions.indexOfFirst { it.day == ov.fromDay }
             if (fromIdx < 0) continue
             val toIdx = sessions.indexOfFirst { it.day == ov.toDay }
@@ -94,6 +98,10 @@ fun applyPlanScheduleOverrides(
     }
     return plan.copy(weeks = updatedWeeks)
 }
+
+/** Wochentage mit dem Zielevent; Einheiten lassen sich dort weder weg- noch hinschieben. */
+fun TrainingWeek.eventDays(): Set<String> =
+    sessions.filter { it.isEvent }.mapTo(LinkedHashSet()) { it.day }
 
 /** Kodiert eine Liste von [PlanDayOverride] als kompaktes JSON-Array. */
 fun encodePlanDayOverrides(overrides: List<PlanDayOverride>): String =

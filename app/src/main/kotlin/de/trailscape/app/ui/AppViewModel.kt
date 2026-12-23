@@ -77,6 +77,7 @@ import de.trailscape.core.collectRouteSignatures
 import de.trailscape.core.compareOnRoute
 import de.trailscape.core.decodeRouteConsentRequests
 import de.trailscape.core.encodeRouteConsentRequests
+import de.trailscape.core.eventDays
 import de.trailscape.core.explorerTilesCacheGaps
 import de.trailscape.core.explorerTilesNewInRide
 import de.trailscape.core.formatDuration
@@ -2991,6 +2992,8 @@ class AppViewModel(
         val today = de.trailscape.core.PLAN_WEEK_DAYS[java.time.LocalDate.now().dayOfWeek.value - 1]
         if (fromDay == today || toDay == today) {
             runCatching { de.trailscape.core.writeShownHeute(keyValueStore, null) }
+        val eventDays = plan.value?.weeks?.firstOrNull { it.index == weekIndex }?.eventDays().orEmpty()
+        if (fromDay in eventDays || toDay in eventDays) return
         }
     }
 

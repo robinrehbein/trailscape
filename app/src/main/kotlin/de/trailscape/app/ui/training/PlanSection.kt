@@ -62,6 +62,7 @@ import de.trailscape.core.TrainingSession
 import de.trailscape.core.TrainingWeek
 import de.trailscape.core.canGenerateRouteFor
 import de.trailscape.core.currentWeekIndex
+import de.trailscape.core.eventDays
 import de.trailscape.core.indoor.ErgWorkout
 import de.trailscape.core.indoor.ergWorkoutFor
 import de.trailscape.core.planWeekPhases
@@ -426,6 +427,13 @@ fun CurrentWeekCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(plainSessionTitle(session, coreTexts), style = MaterialTheme.typography.titleSmall, color = textColor)
                         Text(subline, style = MaterialTheme.typography.bodySmall, color = mutedColor)
+                        if (session.isEvent && !done && onMoveSessionDay != null) {
+                            Text(
+                                stringResource(R.string.training_plan_event_fixed_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = mutedColor,
+                            )
+                        }
                         if (insights != null && !done) {
                             SessionTargetLines(
                                 targets = planSessionTargets(session, insights),
@@ -493,7 +501,7 @@ fun CurrentWeekCard(
                             }
                         }
                     }
-                    if (!done && onMoveSessionDay != null) {
+                    if (!done && !session.isEvent && onMoveSessionDay != null) {
                         val title = plainSessionTitle(session, coreTexts)
                         IconButton(onClick = { movingSession = session }) {
                             Icon(
@@ -510,6 +518,7 @@ fun CurrentWeekCard(
 
     val moving = movingSession
     if (moving != null && onMoveSessionDay != null) {
+        val eventDays = week.eventDays()
         AlertDialog(
             onDismissRequest = { movingSession = null },
             title = { Text(stringResource(R.string.training_plan_move_day_title)) },
@@ -521,11 +530,16 @@ fun CurrentWeekCard(
                                 onMoveSessionDay(moving.day, dayCode)
                                 movingSession = null
                             },
-                            enabled = dayCode != moving.day,
+                            enabled = dayCode != moving.day && dayCode !in eventDays,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
+                            val dayName = coreTexts.format.weekdayLong(dayCode)
                             Text(
-                                text = coreTexts.format.weekdayLong(dayCode),
+                                text = if (dayCode in eventDays) {
+                                    stringResource(R.string.training_plan_move_day_event, dayName)
+                                } else {
+                                    dayName
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
