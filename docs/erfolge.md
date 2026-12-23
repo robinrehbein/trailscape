@@ -191,7 +191,9 @@ Pausen und Stufe sind je Gerät. Ein Endpunkt `PUT /api/state/progress` bleibt K
    beim Ersetzen verschwinden; die Abzeichen hält `earned` fest, die Stufe `keptLevel`. Die
    Punktezahl selbst kann dann sinken, die Stufe nicht.
 5. **Gespeicherter statt angepasster Plan** (`adaptPlan` des Plan-Tabs): Die Anpassung ändert
-   sich mit jeder Fahrt; ein Abzeichen soll nicht davon abhängen, wann man hinsieht. Die
+   sich mit jeder Fahrt; ein Abzeichen soll nicht davon abhängen, wann man hinsieht. Vom Nutzer
+   **verschobene Tage** zählen dagegen mit (`applyPlanScheduleOverrides`): Sie ändern sich nicht
+   von selbst, und sonst gälte eine am neuen Tag gefahrene Einheit hier als verpasst. Die
    Zuordnung der Touren ist dieselbe (`weekSessionProgress`, mit den Tourlasten der Auswertung).
 6. **„Durchgezogen"**: alle Planwochen samt Toleranztag vorbei, ≥ 80 % **aller** Einheiten
    `ERLEDIGT` (das Zielevent zählt als Einheit).

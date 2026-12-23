@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.data.ErfolgeStore
+import de.trailscape.app.data.loadScheduledPlan
 import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.YEAR_GOAL_STORAGE_KEY
 import de.trailscape.app.ui.localOfEpochMs
@@ -26,9 +27,9 @@ import de.trailscape.core.TrainingPlan
 import de.trailscape.core.YearGoal
 import de.trailscape.core.achievementOverview
 import de.trailscape.core.achievementsUnlockedBy
+import de.trailscape.core.applyPlanScheduleOverrides
 import de.trailscape.core.distinctRiddenWaysKm
 import de.trailscape.core.largestExplorerSquare
-import de.trailscape.core.loadPlan
 import de.trailscape.core.planAchievementFacts
 import de.trailscape.core.rideFacts
 import de.trailscape.core.withAchievementHighlight
@@ -51,7 +52,9 @@ import kotlinx.coroutines.withContext
  * Es zaehlt der **gespeicherte** Plan, nicht der angepasste Anzeige-Plan des
  * Plan-Tabs (`adaptPlan`): Die Anpassung skaliert nur kuenftige Wochen und
  * aendert sich mit jeder Fahrt; ein Abzeichen soll nicht davon abhaengen, wann
- * man hinsieht.
+ * man hinsieht. Vom Nutzer verschobene Tage zaehlen mit
+ * (`applyPlanScheduleOverrides`), sonst gaelte eine am neuen Tag gefahrene
+ * Einheit hier als verpasst.
  *
  * ## Teure Quellen
  * Runden, Entdeckt-Kacheln und gefahrene Wege brauchen die Punkte aller
@@ -103,7 +106,10 @@ internal fun rememberErfolge(
     val progress by store.state.collectAsStateWithLifecycle()
     val enabled = active && !progress.hidden
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
-    val plan by appViewModel.plan.collectAsStateWithLifecycle()
+    val savedPlan by appViewModel.plan.collectAsStateWithLifecycle()
+    val planOverrides by appViewModel.planOverrides.collectAsStateWithLifecycle()
+    // Mit den verschobenen Tagen, aber ohne Anpassung (Entscheidung 5 im Dokument).
+    val plan = remember(savedPlan, planOverrides) { savedPlan?.let { applyPlanScheduleOverrides(it, planOverrides) } }
     val yearGoal by appViewModel.yearGoal.collectAsStateWithLifecycle()
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
     val now = rememberNow()
@@ -206,7 +212,7 @@ internal fun withErfolgeOutsideUi(
         achievementOverview(
             erfolgeInput(
                 rides = rides,
-                plan = runCatching { loadPlan(AppServices.trainingPlanStore) }.getOrNull(),
+                plan = runCatching { loadScheduledPlan() }.getOrNull(),
                 yearGoal = YearGoal.decode(
                     runCatching { AppServices.keyValueStore.getString(YEAR_GOAL_STORAGE_KEY) }.getOrNull(),
                 ),
