@@ -259,6 +259,7 @@ fun MoreScreen(
                         ) {
                             key(activePage) {
                                 SettingsPageContent(
+                                    snackbarHostState = snackbarHostState,
                                     page = activePage,
                                     appViewModel = appViewModel,
                                     modifier = Modifier
@@ -340,6 +341,7 @@ fun MoreScreen(
                                 )
                             } else {
                                 SettingsPageContent(
+                                    snackbarHostState = snackbarHostState,
                                     page = current,
                                     appViewModel = appViewModel,
                                     onOfflineChanged = { offlineRefreshTick++ },
@@ -664,6 +666,7 @@ private fun SettingsList(
 private fun SettingsPageContent(
     page: SettingsPage,
     appViewModel: AppViewModel,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = screenContentPadding(),
     onOfflineChanged: () -> Unit = {},
@@ -679,7 +682,7 @@ private fun SettingsPageContent(
             SettingsPage.PROFILE -> {
                 val allRides by appViewModel.rides.collectAsStateWithLifecycle()
                 SettingsSection { ProfileCardContent(appViewModel) }
-                GearSectionCard(rides = allRides)
+                GearSectionCard(rides = allRides, snackbarHostState = snackbarHostState)
             }
             SettingsPage.HEALTH -> SettingsSection { HealthCardContent(appViewModel) }
             SettingsPage.SENSORS -> SettingsSection { SensorsCardContent() }

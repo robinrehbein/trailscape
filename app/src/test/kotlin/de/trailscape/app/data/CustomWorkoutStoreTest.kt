@@ -90,4 +90,27 @@ class CustomWorkoutStoreTest {
         assertEquals("Keep My Name", store.getById("cw_1")?.name)
         assertEquals("Imported Legacy", store.getById("cw_legacy")?.name)
     }
+
+    @Test
+    fun restoreBringsBackDeletedWorkoutAtItsOldPosition() {
+        val store = CustomWorkoutStore(dir)
+        store.save(workout("cw_1", "Eins"))
+        store.save(workout("cw_2", "Zwei"))
+        store.save(workout("cw_3", "Drei"))
+        val before = store.loadAll()
+        val removed = before[1]
+
+        store.delete(removed.id)
+        store.restore(removed, 1)
+        store.restore(removed, 1) // doppeltes „Rueckgaengig" bleibt folgenlos
+
+        assertEquals(before, CustomWorkoutStore(dir).loadAll())
+    }
+
+    @Test
+    fun trySaveReportsInvalidWorkoutInsteadOfThrowing() {
+        val store = CustomWorkoutStore(dir)
+        assertEquals(false, store.trySave(workout("cw_bad", "x".repeat(200))))
+        assertTrue(store.loadAll().isEmpty())
+    }
 }
