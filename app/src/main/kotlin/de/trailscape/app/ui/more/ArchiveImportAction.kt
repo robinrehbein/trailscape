@@ -34,6 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalCoreTexts
+import de.trailscape.app.i18n.UiText
 import de.trailscape.app.ui.AppViewModel
 import de.trailscape.app.ui.UNREADABLE_FILE_MESSAGE
 import de.trailscape.app.ui.components.OneUiDialog
@@ -128,14 +129,21 @@ fun rememberArchiveImportAction(appViewModel: AppViewModel): ArchiveImportAction
                     } ?: throw FormatException(UNREADABLE_FILE_MESSAGE)
                 }
 
-                if (result.rides.isNotEmpty()) appViewModel.addRides(result.rides)
-                archiveResult = result
+                // Erst speichern, dann berichten: Der Dialog nennt nur, was liegt.
+                val save = appViewModel.addRides(result.rides)
+                if (save.error == null) {
+                    archiveResult = result
+                } else {
+                    appViewModel.showMessage(archiveSaveFailedMessage(save.saved))
+                }
             } catch (e: FormatException) {
                 appViewModel.showMessage(e.message ?: UNREADABLE_FILE_MESSAGE)
             } catch (e: Exception) {
                 appViewModel.showMessage(
                     withCause(context.getString(R.string.more_backup_archive_read_error), e),
                 )
+            } catch (e: OutOfMemoryError) {
+                appViewModel.showMessage(UiText.Res(R.string.more_backup_memory_error))
             } finally {
                 archiveBusy = false
             }
@@ -169,6 +177,14 @@ private fun tryScanArchiveTotal(context: Context, uri: Uri, texts: CoreTexts): I
         context.contentResolver.openInputStream(uri)?.use { scanArchive(it, texts).size }
     } catch (e: Exception) {
         null
+    }
+
+/** Die Meldung, wenn das Speichern nach [saved] Touren scheiterte (etwa voller Speicher). */
+internal fun archiveSaveFailedMessage(saved: Int): UiText =
+    if (saved > 0) {
+        UiText.Plural(R.plurals.more_backup_archive_partial_save_count, saved)
+    } else {
+        UiText.Res(R.string.more_backup_save_error)
     }
 
 /** Nicht schliessbarer Fortschritts-Dialog fuer den Archiv-Import — siehe Karten-KDoc. */

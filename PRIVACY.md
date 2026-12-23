@@ -71,6 +71,8 @@ können es nicht lesen; beim Deinstallieren verschwindet es vollständig.
 | Trainingsprofil und -plan | SharedPreferences (`trailscape.*`) | Alter, Geschlecht, Gewicht, FTP/Schwellenwerte, Zielsetzung, Wochenplan |
 | Vitalhistorie | SharedPreferences (`trailscape.vitals.v1`) | Tageswerte der letzten 400 Tage: Ruhepuls, HRV, Schlafstunden, VO₂max — lokal gehalten, weil Health Connect Daten nach 30 Tagen löscht und die Baselines längere Fenster brauchen (`core/…/VitalsHistory.kt`) |
 | Gekoppelte Sensoren | SharedPreferences (`trailscape.ble.sensors`) | je Messwert Typ, Bluetooth-Adresse und Name des Sensors |
+| Notizen, Anstrengung und Räder | SharedPreferences, eigene Datei `trailscape.gear_and_notes` | je Tour deine Notiz, die gefühlte Anstrengung (1–10) und das zugeordnete Rad; deine Räder mit Kilometerstand und Verschleißteilen. Vom Android-Backup ausgenommen, im manuellen Backup-Export enthalten |
+| Eigene Workouts | `<filesDir>/workouts/custom_workouts.json`, ältere in den SharedPreferences (`trailscape.indoor.workouts`) | Name, Beschreibung und Intervalle selbst erstellter oder importierter Workouts |
 | Kartenstil-Auswahl | SharedPreferences (`trailscape.mapstyle`) | ID des gewählten Kachelstils |
 | Sprachwahl | unter Android 13: SharedPreferences (`trailscape_locale`); ab Android 13 speichert das System die Wahl selbst | System, Deutsch oder Englisch — nur, wenn du unter *Mehr → Sprache* etwas gewählt hast |
 | Teilen-Einstellung | SharedPreferences (`trailscape.share.hideEnds`) | Ja/Nein: Start und Ziel im Tour-Bild ausblenden |
@@ -317,8 +319,8 @@ privaten App-Verzeichnis (`<filesDir>/diag/`, zwei Dateien zu je höchstens
 ## 7. Android-Backup
 
 Die App erlaubt Androids **Auto Backup** (`android:allowBackup="true"`) —
-aber nur für die **Touren**. Das bedeutet: Android kann die Tourdateien unter
-`rides/` im Rahmen des Systembackups in dein Google-Konto sichern und auf
+im Kern für die **Touren**. Das bedeutet: Android kann die Tourdateien unter
+`rides/` (dazu kleine Dateien wie eigene Workouts und Challenges) im Rahmen des Systembackups in dein Google-Konto sichern und auf
 einem neuen Gerät wiederherstellen. Das ist absichtlich so — es gibt keine
 Trailscape-Cloud, aus der sich bei einem Gerätewechsel etwas nachladen ließe.
 
@@ -329,14 +331,15 @@ Was du dazu wissen solltest:
   Android-Version ab (bei den meisten aktuellen Geräten mit Bildschirmsperre:
   ja, mit einem aus der Sperre abgeleiteten Schlüssel).
 - **Ausgeschlossen sind die gesamten SharedPreferences**
-  (`trailscape_prefs.xml`) — und damit das Sync-Zugangstoken (das dort im
-  Klartext liegt) und die Vitalhistorie mit 400 Tagen
-  Ruhepuls/HRV/Schlaf/VO₂max. Beides bleibt auf dem Gerät und geht weder ins
+  (`trailscape_prefs.xml` und alle weiteren Prefs-Dateien der App) — und damit
+  das Sync-Zugangstoken (das dort im Klartext liegt), die Vitalhistorie mit
+  400 Tagen Ruhepuls/HRV/Schlaf/VO₂max sowie deine Tour-Notizen,
+  Anstrengungswerte und Räder. All das bleibt auf dem Gerät und geht weder ins
   Google-Backup noch in den direkten Gerätewechsel-Transfer. Die Kehrseite,
-  bewusst in Kauf genommen: Einstellungen und Trainingsprofil wandern beim
-  Gerätewechsel **nicht** automatisch mit — dafür ist der manuelle
-  Backup-Export da (*Mehr → Daten & Backup*). Auch der **Strava-Zugang**
-  geht beim Gerätewechsel nicht mit — auf dem neuen Gerät Strava einfach neu
+  bewusst in Kauf genommen: Einstellungen, Trainingsprofil, Notizen und Räder
+  wandern beim Gerätewechsel **nicht** automatisch mit — für Profil, Notizen
+  und Räder ist der manuelle Backup-Export da (*Mehr → Daten & Backup*).
+  Auch der **Strava-Zugang** geht beim Gerätewechsel nicht mit — auf dem neuen Gerät Strava einfach neu
   verbinden.
 - Ebenfalls ausgenommen sind die laufende Aufzeichnung, die heruntergeladenen
   Offline-Karten und -Routing-Kacheln, die Absturzberichte und das
@@ -350,9 +353,10 @@ Was du dazu wissen solltest:
   Backup-Export denken (*Mehr → Daten & Backup*).
 - Der **manuelle Backup-Export** schreibt eine unverschlüsselte
   Klartext-JSON-Datei mit allen Touren (jeder GPS-Punkt, mit Zeitstempeln und
-  ggf. Puls) und dem Trainingsprofil (Alter, Geschlecht, Gewicht, Ruhepuls,
-  LTHR, FTP). Wo sie liegt und wem du sie gibst, entscheidest du — die App
-  weist an der Export-Stelle darauf hin. Bei Weitergabe über Mail oder Cloud
+  ggf. Puls), dem Trainingsprofil (Alter, Geschlecht, Gewicht, Ruhepuls,
+  LTHR, FTP), deinen Tour-Notizen samt Anstrengung, deinen Rädern mit
+  Verschleißteilen und deinen eigenen Workouts. Wo sie liegt und wem du sie
+  gibst, entscheidest du — die App weist an der Export-Stelle darauf hin. Bei Weitergabe über Mail oder Cloud
   entsprechend vertraulich behandeln.
 
 ---
@@ -363,9 +367,9 @@ Da keine Daten bei einem Anbieter liegen, brauchst du für nichts davon eine
 Anfrage an jemanden:
 
 - **Auskunft und Datenübertragbarkeit** — *Mehr → Daten & Backup → Backup
-  exportieren* schreibt alle Touren und das Trainingsprofil in eine lesbare
-  JSON-Datei. Einzelne Touren lassen sich zusätzlich als GPX oder als Bild
-  teilen. Ein Tour-Bild entsteht vollständig auf dem Gerät; es zeigt die Form
+  exportieren* schreibt alle Touren, das Trainingsprofil, Notizen, Räder und
+  eigene Workouts in eine lesbare JSON-Datei. Einzelne Touren lassen sich
+  zusätzlich als GPX oder als Bild teilen. Ein Tour-Bild entsteht vollständig auf dem Gerät; es zeigt die Form
   der Strecke ohne Karte. Ab Werk blendet es Start und Ziel aus: Die Linie
   beginnt und endet erst 300 m Luftlinie von beiden entfernt, Start- und
   Zielmarke entfallen, und ist die Tour dafür zu kurz, zeigt das Bild nur die
