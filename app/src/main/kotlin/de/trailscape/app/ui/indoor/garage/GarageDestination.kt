@@ -3,7 +3,6 @@ package de.trailscape.app.ui.indoor.garage
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -11,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.data.GameMetaStore
+import de.trailscape.app.ui.components.rememberGameProgress
 import de.trailscape.app.data.PrefsKeyValueStore
 import de.trailscape.app.data.trailscapePrefs
 import de.trailscape.app.indoor.render.RenderGuard
@@ -35,7 +35,7 @@ fun GarageDestination(onBack: () -> Unit) {
     val metaStore = remember(appCtx) { GameMetaStore(appCtx) }
     var avatar by remember { mutableStateOf(store.load()) }
     var realisticBikePhysics by remember { mutableStateOf(BikePhysicsPrefs.read(kv)) }
-    var dropsBalance by remember { mutableLongStateOf(metaStore.loadProgression().totalDrops) }
+    val dropsBalance = rememberGameProgress(metaStore).progression.totalDrops
     var shopOpen by rememberSaveable { mutableStateOf(false) }
     var rides by remember { mutableStateOf<List<RideSummary>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -66,7 +66,6 @@ fun GarageDestination(onBack: () -> Unit) {
             rides = rides,
             onDismiss = { shopOpen = false },
             initialTab = 2,
-            onProgressionChanged = { dropsBalance = it.totalDrops },
             onAvatarChanged = { updated ->
                 avatar = updated
                 store.save(updated)

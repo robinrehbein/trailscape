@@ -55,10 +55,10 @@ data class RideMeta(
 
 /**
  * Die Teile der Sicherung, die weder Tour noch Profil sind und nur auf diesem
- * Geraet liegen: Raeder samt Verschleiss, Notizen/Anstrengung/Rad je Tour und
- * eigene Workouts.
+ * Geraet liegen: Raeder samt Verschleiss, Notizen/Anstrengung/Rad je Tour,
+ * eigene Workouts und der Spielstand.
  *
- * Im Backup drei optionale Felder (`bikes`, `rideMeta`, `customWorkouts`),
+ * Im Backup vier optionale Felder (`bikes`, `rideMeta`, `customWorkouts`, `game`),
  * geschrieben nur, wenn sie etwas enthalten. Rein additiv wie `yearGoal`:
  * aeltere App-Versionen ueberlesen sie, alte Backups haben sie nicht.
  */
@@ -67,6 +67,8 @@ data class BackupExtras(
     /** Tour-ID → Metadaten. */
     val rideMeta: Map<String, RideMeta> = emptyMap(),
     val customWorkouts: List<CustomWorkout> = emptyList(),
+    /** XP, Drops, Quests und Shop-Teile; zusammengefuehrt mit [GameProgress.mergedWith]. */
+    val game: GameProgress = GameProgress(),
 ) {
     internal fun writeTo(builder: JsonObjectBuilder) {
         if (bikes.isNotEmpty()) {
@@ -79,10 +81,11 @@ data class BackupExtras(
         if (customWorkouts.isNotEmpty()) {
             builder.put("customWorkouts", Json.parseToJsonElement(CustomWorkoutCodec.encodeList(customWorkouts)))
         }
+        if (game != GameProgress()) builder.put("game", game.toJson())
     }
 
     companion object {
-        internal val keys = setOf("bikes", "rideMeta", "customWorkouts")
+        internal val keys = setOf("bikes", "rideMeta", "customWorkouts", "game")
 
         /** Tolerant gelesen: ein kaputter Eintrag fehlt, macht aber nie das Backup ungueltig. */
         internal fun fromHead(head: Map<String, JsonElement>): BackupExtras = BackupExtras(
@@ -96,6 +99,7 @@ data class BackupExtras(
             customWorkouts = head["customWorkouts"]
                 ?.let { runCatching { CustomWorkoutCodec.decodeList(it.toString()) }.getOrNull() }
                 .orEmpty(),
+            game = GameProgress.fromJson(head["game"]),
         )
     }
 }

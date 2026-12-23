@@ -43,6 +43,26 @@ class PlanScheduleOverridesTest {
     }
 
     @Test
+    fun ignoresStoredOverridesThatTouchTheEventDay() {
+        val base = samplePlan()
+        val race = TrainingSession(day = "So", title = "Zielevent", description = "", targetKm = 100, isEvent = true)
+        val week = base.weeks.first()
+        val plan = base.copy(weeks = listOf(week.copy(sessions = week.sessions + race)))
+        assertEquals(setOf("So"), plan.weeks.first().eventDays())
+
+        val stored = listOf(
+            PlanDayOverride(0, "So", "Fr"), // Rennen auf einen freien Tag
+            PlanDayOverride(0, "Di", "So"), // Einheit auf den Renntag getauscht
+            PlanDayOverride(0, "So", "Do"), // Rennen gegen eine Einheit getauscht
+        )
+        assertEquals(plan, applyPlanScheduleOverrides(plan, stored))
+
+        // Andere Tage derselben Woche bleiben verschiebbar.
+        val moved = applyPlanScheduleOverrides(plan, stored + PlanDayOverride(0, "Di", "Mi")).weeks.first().sessions
+        assertEquals(listOf("Mi" to "Intervalle", "Do" to "Tempo", "So" to "Zielevent"), moved.map { it.day to it.title })
+    }
+
+    @Test
     fun jsonRoundTripPreservesValidOverrides() {
         val list = listOf(
             PlanDayOverride(0, "Di", "Mi"),

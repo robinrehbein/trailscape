@@ -54,7 +54,8 @@
       Touren unter `rides/` bleiben im Auto Backup enthalten.
     * alle uebrigen SharedPreferences-Dateien — `PRIVACY.md` (Abschnitt 7)
       nimmt sie ohne Ausnahme aus. Darunter Tour-Notizen, Anstrengung und
-      Raeder (`trailscape.gear_and_notes`); die stehen dafuer im manuellen
+      Raeder (`trailscape.gear_and_notes`) und der Spielstand
+      (`trailscape.indoor.progression`); die stehen dafuer im manuellen
       Backup-Export. `MapboxSharedPreferences` legt MapLibre an. Eine neue
       Prefs-Datei gehoert in ALLE drei Abschnitte (hier und zweimal in
       data_extraction_rules.xml) — `BackupRulesTest` prueft das.

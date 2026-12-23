@@ -308,5 +308,7 @@
     <!-- Move plan day & outdoor workout (WP5) -->
     <string name="training_plan_move_day_cd">Move “%1$s” to another day</string>
     <string name="training_plan_move_day_title">Move session to which day?</string>
+    <string name="training_plan_event_fixed_note">Goal event: fixed date, can’t be moved</string>
+    <string name="training_plan_move_day_event">%1$s: goal event, fixed date</string>
     <string name="training_workouts_start_outdoor">Ride outdoors</string>
 </resources>

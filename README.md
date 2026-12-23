@@ -114,9 +114,13 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
   Verbindung geht nichts an Strava. Nur in Builds mit hinterlegten
   Strava-App-Zugangsdaten sichtbar
 - Backup: alle Touren, Trainingsprofil, Jahresziel, Tour-Notizen, Räder samt
-  Verschleiß und eigene Workouts als eine JSON-Datei exportieren und wieder
-  importieren. Vorhandene Touren, Notizen, Räder und Workouts bleiben dabei
-  unverändert; Profil, Jahresziel und Avatar kommen aus der Datei
+  Verschleiß, eigene Workouts und Spielstand (XP, Drops, Quests, Shop-Teile) als
+  eine JSON-Datei exportieren und wieder importieren. Vorhandene Touren, Notizen,
+  Räder und Workouts bleiben dabei unverändert; Profil, Jahresziel und Avatar
+  kommen aus der Datei. Der Spielstand wird zusammengeführt: Gezählt wird je
+  Gerät, XP und Drops anderer Geräte kommen zu den hiesigen dazu, werden nie
+  weniger und zählen auch bei doppeltem Import nur einmal; ausgegebene Drops
+  bringt ein älteres Backup nicht zurück
 
 **Karte & Planung**
 - MapLibre-Karte mit sechs Kartenstilen zur Auswahl (Straßenkarte, CyclOSM,
@@ -415,8 +419,7 @@ die alte Version. Einmalig ist eine Neuinstallation nötig:
 4. **Mehr → Daten & Backup → Backup importieren**, die Datei auswählen
 
 Damit sind alle Touren, das Trainingsprofil und das Jahresziel übernommen. Nicht im Backup
-enthalten sind heruntergeladene Offline-Karten — die lädt man neu — und der
-Spielstand des Indoor-Trainings (XP, Drops, Shop).
+enthalten sind heruntergeladene Offline-Karten — die lädt man neu.
 
 Ab Version 2.x sind Updates wieder normale Installationen über die
 bestehende App; der Schlüssel bleibt jetzt stabil.

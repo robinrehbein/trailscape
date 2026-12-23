@@ -205,6 +205,13 @@ class BackupReaderTest {
                 blocks = listOf(CustomWorkoutBlock("b1", CustomBlockType.entries.first(), ftpPercent = 90, durationS = 480)),
             ),
         ),
+        game = GameProgress(
+            credits = mapOf("geraet" to GameCredit(xp = 1_500, dropsEarned = 2_200, dropsSpent = 2_000)),
+            completedRoutes = setOf("r1"),
+            claimedQuestIds = setOf("q_dist_2026-01-05"),
+            ownedItemIds = setOf("kit_neon_pro"),
+            equippedItemIds = mapOf(ShopCategory.KIT to "kit_neon_pro"),
+        ),
     )
 
     @Test
@@ -222,19 +229,24 @@ class BackupReaderTest {
     @Test
     fun `ohne Zusatzdaten bleibt die Sicherung byteidentisch zum bisherigen Format`() {
         val text = buildBackupJson(listOf(ride("a")), profile, exportedAtMs = 1L)
-        assertTrue(listOf("bikes", "rideMeta", "customWorkouts").none { "\"$it\"" in text })
+        assertTrue(listOf("bikes", "rideMeta", "customWorkouts", "game").none { "\"$it\"" in text })
     }
 
     @Test
     fun `kaputte Zusatzfelder machen das Backup nicht ungueltig`() {
         val (rides, result) = read(
             """{"app":"trailscape","backupVersion":1,"bikes":[{"id":{},"name":"x"},{"id":"ok","name":"Rad"},4],
-            "rideMeta":{"a":3,"b":{"rpe":99,"notes":5}},"customWorkouts":"nix","rides":[${ride("a").toJson()}]}""",
+            "rideMeta":{"a":3,"b":{"rpe":99,"notes":5}},"customWorkouts":"nix",
+            "game":{"credits":{"a":{"xp":-5,"dropsEarned":"viel"},"b":7},"ownedItems":[3,"ok"],"equippedItems":{"HUT":"x"}},"rides":[${ride("a").toJson()}]}""",
         )
         assertEquals(1, rides.size)
         assertEquals(listOf("ok"), result.data.extras.bikes.map { it.id })
         assertEquals(mapOf("b" to RideMeta(rpe = 10)), result.data.extras.rideMeta)
         assertTrue(result.data.extras.customWorkouts.isEmpty())
+        assertEquals(
+            GameProgress(credits = mapOf("a" to GameCredit()), ownedItemIds = setOf("ok")),
+            result.data.extras.game,
+        )
     }
 
     @Test

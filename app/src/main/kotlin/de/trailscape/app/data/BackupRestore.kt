@@ -4,6 +4,7 @@ import android.content.Context
 import de.trailscape.app.indoor.WorkoutStore
 import de.trailscape.core.BackupData
 import de.trailscape.core.BackupExtras
+import de.trailscape.core.GameProgress
 import de.trailscape.core.Ride
 import de.trailscape.core.RideMeta
 import de.trailscape.core.i18n.AppLanguage
@@ -149,12 +150,14 @@ class BackupRestorer(
 class BackupExtrasStore(
     private val gear: GearAndNotesStore,
     private val customWorkouts: CustomWorkoutStore,
+    private val game: GameMetaStore,
     /** Workouts aus dem aelteren Speicher, die noch nicht uebernommen sind. */
     private val legacyWorkouts: () -> List<CustomWorkout> = { emptyList() },
 ) {
     constructor(context: Context, language: AppLanguage) : this(
         gear = GearAndNotesStore(context),
         customWorkouts = AppServices.customWorkoutStoreFor(context),
+        game = GameMetaStore(context),
         legacyWorkouts = {
             WorkoutStore(context).loadCustom()
                 .map { CustomWorkout.fromLibraryWorkout(it, german = language == AppLanguage.DE) }
@@ -169,13 +172,15 @@ class BackupExtrasStore(
             bikes = gear.loadBikes(),
             rideMeta = rideIds.associateWith { gear.loadRideMeta(it) }.filterValues { !it.isEmpty },
             customWorkouts = workouts + legacyWorkouts().filter { it.id !in knownIds },
+            game = game.load(),
         )
     }
 
     /**
      * Fuehrt [extras] mit dem lokalen Stand zusammen, ohne Vorhandenes zu
      * ueberschreiben: Raeder und Workouts nur mit unbekannter ID, je Tour nur
-     * die leeren Felder.
+     * die leeren Felder. Der Spielstand wird nie kleiner und zaehlt auch bei
+     * wiederholtem Import nur einmal ([GameProgress.mergedWith]).
      */
     fun restore(extras: BackupExtras, rideIds: Set<String>) {
         val localBikes = gear.loadBikes()
@@ -193,5 +198,6 @@ class BackupExtrasStore(
         }
 
         customWorkouts.saveAllIfAbsent(extras.customWorkouts)
+        game.restore(extras.game)
     }
 }

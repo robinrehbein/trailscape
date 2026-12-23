@@ -77,6 +77,7 @@ import de.trailscape.core.collectRouteSignatures
 import de.trailscape.core.compareOnRoute
 import de.trailscape.core.decodeRouteConsentRequests
 import de.trailscape.core.encodeRouteConsentRequests
+import de.trailscape.core.eventDays
 import de.trailscape.core.explorerTilesCacheGaps
 import de.trailscape.core.explorerTilesNewInRide
 import de.trailscape.core.formatDuration
@@ -1064,7 +1065,7 @@ class AppViewModel(
                 progress = de.trailscape.app.data.ErfolgeStore.shared.value,
                 // Garage: nur, wenn je etwas gewaehlt wurde (sonst bleibt das Backup wie bisher).
                 avatar = runCatching { RiderAvatarStore(keyValueStore).takeIf { it.hasSaved() }?.load() }.getOrNull(),
-                // Raeder, Notizen je Tour und eigene Workouts.
+                // Raeder, Notizen je Tour, eigene Workouts und Spielstand.
                 extras = backupExtrasStore().collect(summaries.map { it.id }),
             )
         }
@@ -1097,7 +1098,7 @@ class AppViewModel(
         }
     }.await()
 
-    /** Uebernimmt Raeder, Notizen und Workouts einer Sicherung; Vorhandenes bleibt (siehe [BackupExtrasStore]). */
+    /** Uebernimmt Raeder, Notizen, Workouts und Spielstand einer Sicherung; Vorhandenes bleibt (siehe [BackupExtrasStore]). */
     suspend fun restoreBackupExtras(extras: BackupExtras) {
         val rideIds = allSummaries.mapTo(HashSet()) { it.id }
         withContext(io) { backupExtrasStore().restore(extras, rideIds) }
@@ -1186,7 +1187,8 @@ class AppViewModel(
      * die Aenderung per Last-Write-Wins propagiert (siehe [Ride.updatedAt]).
      * Bewusst NICHT beim Speichern gepullter Touren in [syncNow] — die
      * behalten den `updatedAt` des Servers, sonst entstuende ein Push-Loop —
-     * und nicht beim Einspielen einer Sicherung (siehe [BackupRestorer]).
+     * und weder beim Einspielen einer Sicherung (siehe [BackupRestorer]) noch
+     * bei neuen Touren aus Health Connect (siehe [runHealthImport]).
      */
     private fun Ride.touchedNow(): Ride = copy(updatedAt = System.currentTimeMillis())
 
@@ -1955,11 +1957,16 @@ class AppViewModel(
                                 .mapTo(HashSet()) { it.id },
                             persist = { slice ->
                                 try {
-                                    // touchedNow(): Auch die HF-Anreicherung
-                                    // bestehender Touren ist eine Bearbeitung,
-                                    // die der Selfhost-Sync per Last-Write-Wins
-                                    // zum Server tragen soll.
-                                    rideStorage.saveRides(slice.imported.map { it.touchedNow() })
+                                    // Ein Import ist keine Bearbeitung: Mit dem
+                                    // Fahrtbeginn als Stempel verliert er gegen jede
+                                    // Bearbeitung oder Loeschung auf dem Server. Sonst
+                                    // ueberschriebe der erste Import nach einer
+                                    // Neuinstallation (feste IDs) neuere Fassungen.
+                                    // Dem Server Unbekanntes laedt planSync trotzdem hoch.
+                                    rideStorage.saveRides(slice.imported.map { it.copy(updatedAt = it.createdAt) })
+                                    // touchedNow(): Die HF-Anreicherung bestehender
+                                    // Touren ist dagegen eine Bearbeitung, die der
+                                    // Sync per Last-Write-Wins zum Server tragen soll.
                                     rideStorage.saveRides(slice.mergedRides.map { it.touchedNow() })
                                 } catch (e: Exception) {
                                     throw HealthSaveFailedException(e)
@@ -2983,7 +2990,10 @@ class AppViewModel(
     /** Flexible Tagesverschiebungen/-tausche fuer den aktuellen Trainingsplan. */
     val planOverrides: StateFlow<List<de.trailscape.core.PlanDayOverride>> = planOverridesStore.overrides
 
+    /** Verschiebt bzw. tauscht einen Tag des Plans; vom oder auf den Tag des Zielevents geht das nicht. */
     fun movePlanSessionDay(weekIndex: Int, fromDay: String, toDay: String) {
+        val eventDays = plan.value?.weeks?.firstOrNull { it.index == weekIndex }?.eventDays().orEmpty()
+        if (fromDay in eventDays || toDay in eventDays) return
         planOverridesStore.moveDay(weekIndex = weekIndex, fromDay = fromDay, toDay = toDay)
         // Betrifft es heute, stimmt der fuer die Uhr gemerkte Vorschlag nicht
         // mehr; „Heute" schreibt beim naechsten Anzeigen einen neuen. Widget

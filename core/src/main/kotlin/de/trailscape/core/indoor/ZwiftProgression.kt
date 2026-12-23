@@ -64,6 +64,9 @@ object ZwiftLevels {
     }
 }
 
+/** Zuwachs an XP und Drops einer Fahrt, siehe [RideProgressionTracker.earned]. */
+data class RideEarnings(val xp: Long, val drops: Long)
+
 /** Aktueller Live-Stand von XP, Level, Drops und Pacer-Multiplikator waehrend einer Fahrt. */
 data class RideProgressionState(
     val totalXp: Long,
@@ -185,11 +188,20 @@ class RideProgressionTracker(
         )
     }
 
-    fun snapshot(completedRouteId: String? = null, previousCompleted: Set<String> = emptySet()): RiderProgression {
+    /**
+     * Was die Fahrt eingebracht hat — nur der Zuwachs. Zum Gutschreiben: Der
+     * Stand vom Fahrtbeginn ist bis dahin womoeglich ueberholt.
+     */
+    fun earned(completedRouteId: String? = null, previousCompleted: Set<String> = emptySet()): RideEarnings {
         val bonus = if (completedRouteId != null && completedRouteId !in previousCompleted) 250L else 0L
+        return RideEarnings(xp = sessionXp + bonus, drops = sessionDropsAcc.roundToLong())
+    }
+
+    fun snapshot(completedRouteId: String? = null, previousCompleted: Set<String> = emptySet()): RiderProgression {
+        val earned = earned(completedRouteId, previousCompleted)
         return RiderProgression(
-            totalXp = baseXp + sessionXp + bonus,
-            totalDrops = baseDrops + sessionDropsAcc.roundToLong(),
+            totalXp = baseXp + earned.xp,
+            totalDrops = baseDrops + earned.drops,
             completedRoutes = if (completedRouteId != null) previousCompleted + completedRouteId else previousCompleted,
         )
     }

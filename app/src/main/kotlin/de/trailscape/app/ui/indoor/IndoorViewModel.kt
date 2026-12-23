@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.data.RideStorage
 import de.trailscape.app.indoor.catalog.CatalogDownloader
 import de.trailscape.app.indoor.catalog.CatalogStore
@@ -614,16 +615,14 @@ class IndoorViewModel(
     private val _rideSummaries = MutableStateFlow<List<de.trailscape.core.RideSummary>>(emptyList())
     val rideSummaries: StateFlow<List<de.trailscape.core.RideSummary>> = _rideSummaries.asStateFlow()
 
+    private val gameStore = appContext?.let(::GameMetaStore)
     private val _riderProgression = MutableStateFlow(
-        appContext?.let { ctx ->
-            runCatching { de.trailscape.app.indoor.ProgressionStore(ctx).load() }.getOrNull()
-        } ?: de.trailscape.core.indoor.RiderProgression(),
+        gameStore?.let { runCatching { it.loadProgression() }.getOrNull() }
+            ?: de.trailscape.core.indoor.RiderProgression(),
     )
-    val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
 
-    fun setInitialProgression(prog: de.trailscape.core.indoor.RiderProgression) {
-        _riderProgression.value = prog
-    }
+    /** XP, Drops und Strecken — folgt dem [GameMetaStore], hier wird nichts zurueckgeschrieben. */
+    val riderProgression: StateFlow<de.trailscape.core.indoor.RiderProgression> = _riderProgression.asStateFlow()
 
     fun activatePowerUp() {
         val ctrl = powerUpController ?: return
@@ -2698,6 +2697,25 @@ class IndoorViewModel(
             shareRef = shareRef,
             challengeOpponent = challengeOpponent,
         )
+        // Nur Werte, kein `this` (siehe [registerBackgroundRide]).
+        val game = gameStore
+        val tracker = progressionTracker
+        val badgeKey = st.routeKey.takeIf { routeBadgeUnlockedThisRide && it.isNotBlank() }
+        ride.creditParked = if (game == null || tracker == null) {
+            null
+        } else {
+            { last ->
+                // Kilometer seit dem Parken nachzaehlen; Drops zaehlen nur mit Oberflaeche.
+                last?.let {
+                    tracker.step(
+                        nowMs = it.nowMs, dtS = 0.0, riddenM = it.totals.distanceM, powerW = null,
+                        gradePct = 0.0, ergStepIndex = null, pacerGapM = null,
+                    )
+                }
+                val earned = tracker.earned(badgeKey, game.loadProgression().completedRoutes)
+                game.addReward(earned.xp, earned.drops, setOfNotNull(badgeKey))
+            }
+        }
         rideHost?.detachUi(finishFromHost)
         hostRide = null
         activeRuntime = null
@@ -2716,6 +2734,7 @@ class IndoorViewModel(
         val parked = ride.parked as? ParkedRide ?: return
         if (ride.closing || ride.runtime.state.value.finished) return
         ride.parked = null
+        ride.creditParked = null
         val runtime = ride.runtime
         hostRide = ride
         activeRuntime = runtime
@@ -3562,28 +3581,30 @@ class IndoorViewModel(
             java.time.Instant.ofEpochMilli(it.startedAtEpochMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
         }
         val totals = record?.totals ?: rs.session?.totals
-        val progBefore = _riderProgression.value
+        val progBefore = gameStore?.let { runCatching { it.loadProgression() }.getOrNull() } ?: _riderProgression.value
         val badgeKey = if (routeBadgeUnlockedThisRide) {
             st?.routeKey?.takeIf { it.isNotBlank() } ?: record?.routeId?.takeIf { it.isNotBlank() }
         } else {
             null
         }
         progressionTracker?.let { tracker ->
-            val snap = tracker.snapshot(
-                completedRouteId = badgeKey,
-                previousCompleted = _riderProgression.value.completedRoutes,
-            )
-            val extraKeys = buildSet {
-                addAll(snap.completedRoutes)
+            // Genau einmal gutschreiben, und nur den Zuwachs dieser Fahrt.
+            progressionTracker = null
+            val earned = tracker.earned(completedRouteId = badgeKey, previousCompleted = progBefore.completedRoutes)
+            val newRoutes = buildSet {
+                badgeKey?.let(::add)
                 if (routeBadgeUnlockedThisRide && st?.routeKey?.isNotBlank() == true) add(st.routeKey)
                 record?.routeId?.takeIf { routeBadgeUnlockedThisRide && it.isNotBlank() }?.let(::add)
             }
-            _riderProgression.value = snap.copy(completedRoutes = extraKeys)
+            _riderProgression.value = gameStore
+                ?.let { runCatching { it.addReward(earned.xp, earned.drops, newRoutes) }.getOrNull() }
+                ?: progBefore.copy(
+                    totalXp = progBefore.totalXp + earned.xp,
+                    totalDrops = progBefore.totalDrops + earned.drops,
+                    completedRoutes = progBefore.completedRoutes + newRoutes,
+                )
         }
         val progAfter = _riderProgression.value
-        appContext?.let { ctx ->
-            runCatching { de.trailscape.app.indoor.ProgressionStore(ctx).save(progAfter) }
-        }
         val movingS = totals?.movingS ?: 0
         val distanceM = totals?.distanceM ?: 0.0
         val finalDistKm = record?.stats?.distanceKm ?: (distanceM / 1000.0)
@@ -3947,6 +3968,9 @@ class IndoorViewModel(
     init {
         // Am Ende der Klasse, damit alle Felder schon belegt sind.
         _backgroundRide.value = readBackgroundRide()
+        gameStore?.let { game ->
+            this.scope.launch { game.progress.collect { _riderProgression.value = it.progression } }
+        }
     }
 
     companion object {

@@ -47,6 +47,12 @@ class IndoorRideHost {
         @Volatile var parked: Any? = null
 
         /**
+         * Schreibt XP und Drops der geparkten Fahrt gut, falls sie ohne
+         * Oberflaeche endet; sonst tut das die Auswertung.
+         */
+        @Volatile var creditParked: ((IndoorSessionState?) -> Unit)? = null
+
+        /**
          * Der Dienst kam nicht in den Vordergrund (z. B. ab Android 14 ohne
          * `BLUETOOTH_CONNECT`): Dann pausiert das Verlassen der App die Fahrt
          * wie frueher, und die Oberflaeche verwirft sie beim Aufraeumen.
@@ -116,6 +122,10 @@ class IndoorRideHost {
         }
         current.closing = true
         val record = current.runtime.finish()
+        current.creditParked?.let { credit ->
+            current.creditParked = null
+            runCatching { credit(current.runtime.state.value.session) }
+        }
         // Erst speichern, dann abmelden: Bis dahin bleibt der Dienst im Vordergrund.
         val outcome = try {
             current.closer.complete(record, current.runtime.state.value.session)

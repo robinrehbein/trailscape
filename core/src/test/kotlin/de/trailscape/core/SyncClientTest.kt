@@ -393,6 +393,34 @@ class SyncClientTest {
         assertEquals(plan(), result)
     }
 
+    /**
+     * Neue Touren aus Health Connect tragen den Fahrtbeginn als `updatedAt`:
+     * Nach einer Neuinstallation (gleiche IDs) gewinnt immer der Server.
+     */
+    @Test
+    fun `planSync - frisch importierte Health-Tour verliert gegen Bearbeitung und Loeschung, neue wird gepusht`() {
+        val start = 1_000L
+        val fresh = listOf("bearbeitet", "geloescht", "gleich", "neu").map { LocalRideSummary("hc-$it", updatedAt = start) }
+        val result = planSync(
+            local = fresh,
+            remote = listOf(
+                RemoteRideSummary("hc-bearbeitet", name = "Umbenannt", updatedAt = start + 5_000),
+                RemoteRideSummary("hc-geloescht", deleted = true, deletedAt = start + 5_000),
+                RemoteRideSummary("hc-gleich", name = "Gleich", updatedAt = start),
+            ),
+            tombstones = emptyList(),
+        )
+        assertEquals(
+            plan(
+                pushNew = listOf("hc-neu"),
+                pullUpdated = listOf("hc-bearbeitet"),
+                deleteLocal = listOf("hc-geloescht"),
+                tombstonesAfterSync = listOf(RideTombstone("hc-geloescht", deletedAt = start + 5_000)),
+            ),
+            result,
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Tombstone-Serialisierung
     // -------------------------------------------------------------------------

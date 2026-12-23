@@ -181,7 +181,7 @@
     <string name="more_backup_memory_error">There isn’t enough memory for this file. Close other apps and try again.</string>
     <string name="more_backup_read_error">The backup file couldn’t be read. Choose the JSON file Trailscape created with “Export backup”.</string>
     <string name="more_backup_archive_read_error">The archive couldn’t be read. Trailscape expects a ZIP file with GPX or FIT files inside, such as a Strava or Garmin export.</string>
-    <string name="more_backup_hint">Save your rides, profile, notes, bikes and custom workouts to one file and restore them from it. Import rides from GPX, FIT or ZIP in History via “+”.</string>
+    <string name="more_backup_hint">Save your rides, profile, notes, bikes, custom workouts and game progress (XP, drops, shop) to one file and restore them from it. Import rides from GPX, FIT or ZIP in History via “+”.</string>
     <string name="more_backup_privacy_hint">The backup is unencrypted and contains every GPS point, your notes and your health data — only share it with people you trust.</string>
     <string name="more_backup_export_action">Export backup</string>
     <string name="more_backup_import_action">Import backup</string>

@@ -222,7 +222,7 @@ private suspend fun restoreBesidesRides(appViewModel: AppViewModel, data: Backup
     // Erfolge: zusammengefuehrt, nie ueberschrieben (`docs/erfolge.md`).
     data.progress?.let { ErfolgeStore.shared.restore(it) }
     data.avatar?.let { appViewModel.restoreAvatar(it) }
-    // Raeder, Notizen, eigene Workouts: fuellt nur, was hier fehlt.
+    // Raeder, Notizen, eigene Workouts, Spielstand: fuellt nur, was hier fehlt.
     appViewModel.restoreBackupExtras(data.extras)
 }
 

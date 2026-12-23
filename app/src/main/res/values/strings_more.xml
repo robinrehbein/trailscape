@@ -182,7 +182,7 @@
     <string name="more_backup_memory_error">Der Arbeitsspeicher reicht für diese Datei nicht aus. Schließe andere Apps und versuche es noch einmal.</string>
     <string name="more_backup_read_error">Die Backup-Datei konnte nicht gelesen werden. Wähle die JSON-Datei aus, die Trailscape unter „Backup exportieren“ angelegt hat.</string>
     <string name="more_backup_archive_read_error">Das Archiv konnte nicht gelesen werden. Erwartet wird eine ZIP-Datei mit GPX- oder FIT-Dateien darin, etwa der Strava- oder Garmin-Export.</string>
-    <string name="more_backup_hint">Sichere Touren, Profil, Notizen, Räder und eigene Workouts in einer Datei und hole sie daraus zurück. Touren aus GPX, FIT oder ZIP importierst du im Verlauf über „+“.</string>
+    <string name="more_backup_hint">Sichere Touren, Profil, Notizen, Räder, eigene Workouts und deinen Spielstand (XP, Drops, Shop) in einer Datei und hole sie daraus zurück. Touren aus GPX, FIT oder ZIP importierst du im Verlauf über „+“.</string>
     <string name="more_backup_privacy_hint">Das Backup ist unverschlüsselt und enthält jeden GPS-Punkt, deine Notizen und Gesundheitsdaten — gib es nur vertraulich weiter.</string>
     <string name="more_backup_export_action">Backup exportieren</string>
     <string name="more_backup_import_action">Backup importieren</string>

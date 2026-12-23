@@ -2,6 +2,7 @@ package de.trailscape.app.ui.indoor
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.data.RideStorage
 import de.trailscape.app.indoor.background.IndoorRideHost
 import de.trailscape.app.indoor.background.IndoorRideJournal
@@ -63,7 +64,7 @@ class IndoorBackgroundFlowTest {
         tmp.deleteRecursively()
     }
 
-    private fun viewModel(parts: FakeIndoorParts) = IndoorViewModel(
+    private fun viewModel(parts: FakeIndoorParts, appContext: Application? = null) = IndoorViewModel(
         parts = parts,
         rideStorage = rideStorage,
         worlds = worlds,
@@ -87,6 +88,7 @@ class IndoorBackgroundFlowTest {
             serviceStarts++
             serviceWorks
         },
+        appContext = appContext,
     ).also { viewModels += it }
 
     private fun IndoorViewModel.startDemoRide(withWorld: Boolean) {
@@ -184,6 +186,25 @@ class IndoorBackgroundFlowTest {
         assertFalse(journal.exists())
         // Ein neues ViewModel beginnt wieder auf der Startseite.
         assertEquals(IndoorStage.ROUTE, viewModel(parts).also { it.adoptBackgroundRide() }.stage.value)
+    }
+
+    @Test
+    fun beendenOhneOberflaecheSchreibtXpUndDropsGenauEinmalGut() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val game = GameMetaStore(context)
+        val vm = viewModel(FakeIndoorParts(), appContext = context)
+        vm.startDemoRide(withWorld = false)
+        ride(90)
+        vm.release()
+        game.addReward(xp = 1_000, drops = 1_000)
+
+        kotlinx.coroutines.runBlocking { host.finishFromNotification() }
+
+        val after = game.loadProgression()
+        assertTrue(after.totalDrops > 1_000, "die Drops der Fahrt kommen dazu: $after")
+        assertTrue(after.totalXp >= 1_000)
+        assertNull(kotlinx.coroutines.runBlocking { host.finishFromNotification() })
+        assertEquals(after, game.loadProgression())
     }
 
     @Test
