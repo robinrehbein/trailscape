@@ -14,6 +14,7 @@ import de.trailscape.app.data.RouteSignatureCacheStore
 import de.trailscape.app.data.SegmentStore
 import de.trailscape.app.data.TombstoneStore
 import de.trailscape.app.i18n.UiText
+import de.trailscape.app.record.ActiveOutdoorWorkout
 import de.trailscape.app.record.RecordingRepository
 import de.trailscape.app.reminder.ReminderStore
 import de.trailscape.app.routing.RoutingServerSettings
@@ -500,26 +501,23 @@ class AppViewModel(
     fun consumeIndoorWorkoutRequest(): PendingIndoorWorkout? =
         _pendingIndoorWorkout.value?.also { _pendingIndoorWorkout.value = null }
 
-    /** Strukturiertes Workout fuer die Live-Fuehrung draussen (WP5). */
-    data class ActiveOutdoorWorkout(
-        val workout: de.trailscape.core.indoor.ErgWorkout,
-        val ftpW: Double,
-    )
-
-    private val _activeOutdoorWorkout = MutableStateFlow<ActiveOutdoorWorkout?>(null)
-    val activeOutdoorWorkout: StateFlow<ActiveOutdoorWorkout?> = _activeOutdoorWorkout.asStateFlow()
+    /**
+     * Strukturiertes Workout fuer die Live-Fuehrung draussen (WP5). Gehoert dem
+     * Prozess und nicht diesem ViewModel, siehe
+     * [de.trailscape.app.record.OutdoorRideCompanion].
+     */
+    val activeOutdoorWorkout: StateFlow<ActiveOutdoorWorkout?>
+        get() = AppServices.outdoorRideCompanion.workout
 
     fun startOutdoorWorkout(
         workout: de.trailscape.core.indoor.ErgWorkout,
         ftpW: Double,
     ) {
-        _activeOutdoorWorkout.value = ActiveOutdoorWorkout(workout = workout, ftpW = ftpW)
+        AppServices.outdoorRideCompanion.startWorkout(workout, ftpW)
         requestTab(AppTab.MAP)
     }
 
-    fun clearOutdoorWorkout() {
-        _activeOutdoorWorkout.value = null
-    }
+    fun clearOutdoorWorkout() = AppServices.outdoorRideCompanion.clearWorkout()
 
     /**
      * Oeffnet die gespeicherten Herausforderungen: Tab „Indoor", Segment

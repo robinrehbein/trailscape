@@ -19,6 +19,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,8 +55,14 @@ fun OutdoorGameOverlay(
     state: OutdoorGameState,
     modifier: Modifier = Modifier,
 ) {
+    // Der Zustand ueberlebt den Tab-Wechsel: Was beim Erscheinen schon gezaehlt
+    // war, ist erklungen und darf bei der Rueckkehr nicht noch einmal klingen.
+    var gehoerterToast by remember { mutableIntStateOf(state.toastCounter) }
     LaunchedEffect(state.toastCounter) {
-        if (state.toastCounter > 0) {
+        val neu = state.toastCounter > gehoerterToast
+        gehoerterToast = state.toastCounter
+        // Ohne sichtbaren Toast (nachgerechnete Punkte) kein Ton.
+        if (neu && state.toastEvent != null) {
             IndoorGameAudio.playTileConqueredChime()
         }
     }

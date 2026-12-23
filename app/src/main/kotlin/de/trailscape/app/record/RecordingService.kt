@@ -529,6 +529,7 @@ class RecordingService : Service() {
         BleSensors.acquire(this, BleNutzer.AUFZEICHNUNG)
         meldeLebenszeichen(journal.touchHeartbeat(now))
         RecordingRepository.clearHeartRate()
+        AppServices.outdoorRideCompanion.onRecordingStarted(id)
         RecordingRepository.publishStarted(now, emptyList(), paused = false)
         ladeZielSnapshot(id, now)
         // Bestaetigung, dass wirklich aufgezeichnet wird — das Telefon steckt
@@ -624,6 +625,7 @@ class RecordingService : Service() {
         stromSeitMs = now
         letzterResubscribeMs = now
         meldeLebenszeichen(journal.touchHeartbeat(now))
+        AppServices.outdoorRideCompanion.onRecordingStarted(snapshot.id, snapshot.points)
         RecordingRepository.publishStarted(
             startedAtMs = snapshot.startedAtMs,
             points = snapshot.points,
@@ -826,6 +828,9 @@ class RecordingService : Service() {
             journal.discard()
         }
 
+        // Erst nach dem Verwerfen des Journals: Stirbt der Prozess davor, gibt
+        // es lieber keine Gutschrift als eine doppelte.
+        AppServices.outdoorRideCompanion.onRecordingEnded()
         RecordingRepository.publishStopped(savedId)
         sendeZustandAnUhr()
         stopSelfSafely()
@@ -1108,6 +1113,8 @@ class RecordingService : Service() {
         lastRecordedPoint?.let { vorheriger -> distanceM += haversineM(vorheriger, point) }
         lastRecordedPoint = point
         RecordingRepository.publishPoint(point, distanceM / 1000, filter.currentSpeedKmh)
+        val jetzt = System.currentTimeMillis()
+        AppServices.outdoorRideCompanion.onPoint(point, distanceM / 1000, elapsedMs(jetzt), jetzt)
         // Der Zaehler wandert auch bei ausgeschaltetem Unterschalter weiter
         // (siehe [MeilensteinAnsagen.pruefe]) — nur gesprochen wird dann nicht.
         val meilensteinKm = meilensteine.pruefe(distanceM / 1000)
@@ -1235,6 +1242,7 @@ class RecordingService : Service() {
         override fun run() {
             if (!active) return
             val now = System.currentTimeMillis()
+            AppServices.outdoorRideCompanion.onTick(elapsedMs(now))
             RecordingRepository.publishTick(
                 elapsedMs = elapsedMs(now),
                 speedKmh = filter.currentSpeedKmh,
@@ -1649,6 +1657,9 @@ class RecordingService : Service() {
             // naechsten Aufruf von [recoverIfNeeded] erneut versucht.
         }
 
+        // Wirkungslos, wenn die Aufzeichnung gar nicht erst zustande kam — ein
+        // vorgemerktes Workout bleibt dann fuer den naechsten Versuch stehen.
+        AppServices.outdoorRideCompanion.onRecordingEnded()
         RecordingRepository.publishStopped(null)
         sendeZustandAnUhr()
         stopSelfSafely()

@@ -5,6 +5,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import de.trailscape.app.BuildConfig
 import de.trailscape.app.health.HealthConnectGateway
 import de.trailscape.app.i18n.AppLocale
+import de.trailscape.app.i18n.localized
 import de.trailscape.app.i18n.localizedFor
 import de.trailscape.app.indoor.DefaultIndoorParts
 import de.trailscape.app.indoor.catalog.CatalogDownloader
@@ -13,6 +14,8 @@ import de.trailscape.app.indoor.IndoorParts
 import de.trailscape.app.indoor.geo.BitmapRasterDecoder
 import de.trailscape.app.indoor.geo.OkHttpGeoFetcher
 import de.trailscape.app.indoor.world.WorldLibrary
+import de.trailscape.app.record.OutdoorRideCompanion
+import de.trailscape.app.record.workoutCueText
 import de.trailscape.app.reminder.ReminderStore
 import de.trailscape.app.routing.RoutingServerSettings
 import de.trailscape.app.routing.SegmentDownloadWorker
@@ -20,10 +23,13 @@ import de.trailscape.app.routing.SegmentDownloader
 import de.trailscape.app.routing.SegmentInventory
 import de.trailscape.app.routing.SegmentMetadataStore
 import de.trailscape.app.routing.SegmentSettings
+import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.update.UpdateChecker
 import de.trailscape.app.update.installerPackageName
 import de.trailscape.app.update.isUpdateCheckAllowed
 import de.trailscape.app.update.runNumberFromVersionCode
+import de.trailscape.app.voice.VoiceAnnouncer
+import de.trailscape.core.collectExplorerTiles
 import de.trailscape.core.indoor.catalog.IndoorCatalog
 import de.trailscape.core.HealthGateway
 import de.trailscape.core.HealthSyncService
@@ -41,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -62,7 +69,8 @@ import okhttp3.OkHttpClient
  * `AppServices.healthGateway`, `AppServices.healthSyncService`,
  * `AppServices.updateChecker`, `AppServices.reminderStore`,
  * `AppServices.explorerTilesCacheStore`, `AppServices.routeSignatureCacheStore`,
- * `AppServices.appScope`, `AppServices.segmentInventory`,
+ * `AppServices.outdoorRideCompanion`, `AppServices.appScope`,
+ * `AppServices.segmentInventory`,
  * `AppServices.segmentDownloader`, `AppServices.segmentSettings`,
  * `AppServices.routingServerSettings`, `AppServices.weatherHttpClient`,
  * `AppServices.indoorParts`, `AppServices.indoorWorldLibrary`.
@@ -151,6 +159,33 @@ object AppServices {
      */
     val explorerTilesCacheStore: ExplorerTilesCacheStore by lazy {
         ExplorerTilesCacheStore(File(appContext.filesDir, "rides"))
+    }
+
+    /**
+     * Gefuehrtes Workout und Outdoor-Spiel der laufenden Aufzeichnung (siehe
+     * [OutdoorRideCompanion]) — hier am Prozess, weil beides Activity,
+     * ViewModel und Dienst-Neustarts ueberdauern muss.
+     */
+    val outdoorRideCompanion: OutdoorRideCompanion by lazy {
+        OutdoorRideCompanion(
+            scope = appScope,
+            loadExploredTiles = { rideId ->
+                collectExplorerTiles(
+                    summaries = rideStorage.listSummaries().summaries.filterNot { it.id == rideId },
+                    store = explorerTilesCacheStore,
+                    loadRide = { rideStorage.loadRide(it) },
+                )
+            },
+            // Ueber den Announcer des Aufzeichnungsdienstes: keine zweite
+            // Engine, und er prueft den Hauptschalter „Sprachansagen" selbst.
+            announce = { cue -> VoiceAnnouncer.sagAn(appContext) { workoutCueText(appContext.localized(), cue) } },
+            // Auf dem Main-Thread, wie alle anderen Schreiber des Fortschritts:
+            // Lesen-Aendern-Schreiben ist dort nicht gegeneinander gesperrt.
+            credit = { xp, drops ->
+                appScope.launch(Dispatchers.Main) { GameMetaStore(appContext).addReward(xp, drops) }
+            },
+            powerW = { BleSensors.kanaele.value.leistung.let { kanal -> kanal.wert.takeIf { kanal.aktiv } } },
+        )
     }
 
     /**

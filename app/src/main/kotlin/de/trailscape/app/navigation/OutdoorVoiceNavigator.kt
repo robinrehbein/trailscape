@@ -284,7 +284,7 @@ class OutdoorVoiceNavigator(
         speak(text, language)
     }
 
-    /** Speaks a single localized sentence directly (e.g. rerouting or outdoor workout cues) when not muted. */
+    /** Speaks a single localized sentence directly (e.g. rerouting) when not muted. */
     fun announceDirect(muted: Boolean, textProvider: (de.trailscape.core.i18n.CoreTexts) -> String) {
         if (muted) return
         val language = AppLocale.current(appContext)
