@@ -1378,17 +1378,24 @@ class AppViewModel(
      */
     fun removeRide(id: String) {
         viewModelScope.launch {
-            withContext(io) {
-                rideStorage.deleteRide(id)
-                // Loesch-Merkzettel fuer den Selfhost-Sync, sonst kaeme die
-                // Tour beim naechsten Abgleich vom Server zurueck.
-                tombstoneStore.add(id)
-            }
+            withContext(io) { deleteRideForGood(id) }
             allSummaries = allSummaries.filterNot { it.id == id }
             publishRides()
             // Efforts der geloeschten Tour still aus der Registry raeumen.
             refreshSegments()
         }
+    }
+
+    /**
+     * Loescht die Datei und hinterlaesst den Loesch-Merkzettel fuer den
+     * Selfhost-Sync, sonst kaeme die Tour beim naechsten Abgleich zurueck.
+     *
+     * Der Merkzettel zuerst: Ein gerade laufender Sync, der dieselbe Tour
+     * herunterlaedt, erkennt daran die Loeschung (siehe `syncRides`).
+     */
+    private fun deleteRideForGood(id: String) {
+        tombstoneStore.add(id)
+        rideStorage.deleteRide(id)
     }
 
     /** Eine per [deleteRideWithUndo] optimistisch entfernte, aber noch nicht endgueltig geloeschte Tour. */
@@ -1438,12 +1445,9 @@ class AppViewModel(
         publishRides()
         val job = viewModelScope.launch {
             delay(UNDO_DELETE_GRACE_MS)
-            withContext(io) {
-                rideStorage.deleteRide(id)
-                // Erst nach der Gnadenfrist — ein Undo soll keinen
-                // Loesch-Merkzettel fuer den Selfhost-Sync hinterlassen.
-                tombstoneStore.add(id)
-            }
+            // Erst nach der Gnadenfrist — ein Undo soll keinen
+            // Loesch-Merkzettel fuer den Selfhost-Sync hinterlassen.
+            withContext(io) { deleteRideForGood(id) }
             pendingDeletionIds.remove(id)
             allSummaries = allSummaries.filterNot { it.id == id }
             publishRides()
@@ -1477,17 +1481,16 @@ class AppViewModel(
         publishRides()
     }
 
-    /** Schliesst eine noch laufende Loeschung sofort endgueltig ab (siehe [deleteRideWithUndo]). */
-    private fun finalizePendingDeletion() {
-        val pending = pendingDeletion ?: return
+    /**
+     * Schliesst eine noch laufende Loeschung sofort endgueltig ab (siehe
+     * [deleteRideWithUndo]); der [Job] endet, wenn die Datei weg ist.
+     */
+    private fun finalizePendingDeletion(): Job? {
+        val pending = pendingDeletion ?: return null
         pendingDeletion = null
         pending.job.cancel()
-        viewModelScope.launch {
-            withContext(io) {
-                rideStorage.deleteRide(pending.summary.id)
-                // Endgueltig geloescht — Merkzettel fuer den Selfhost-Sync.
-                tombstoneStore.add(pending.summary.id)
-            }
+        return viewModelScope.launch {
+            withContext(io) { deleteRideForGood(pending.summary.id) }
             pendingDeletionIds.remove(pending.summary.id)
             allSummaries = allSummaries.filterNot { it.id == pending.summary.id }
             publishRides()
@@ -3227,7 +3230,7 @@ class AppViewModel(
                 store = keyValueStore,
                 deleteLocal = { rideStorage.deleteRide(it) },
                 listTombstones = { tombstoneStore.list() },
-                replaceTombstones = { tombstoneStore.replaceAll(it) },
+                updateTombstones = tombstoneStore::update,
                 texts = AppServices.coreTexts(),
             )
         }
