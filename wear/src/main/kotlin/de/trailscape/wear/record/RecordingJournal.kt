@@ -15,11 +15,12 @@ import kotlinx.serialization.json.put
  * einzeln mit — das war fuer die Geraete-/Akkuanalyse des Spikes (Fragen 1–4,
  * siehe docs/wear-spike.md) der eigentliche Zweck. Diese Fragen sind
  * beantwortet, der Spike ist jetzt eine Begleit-App. Die Rohdaten laufen
- * ohnehin schon gebuendelt ans Telefon ([de.trailscape.wear.comm.SensorSender]) —
- * DAS ist jetzt die Aufzeichnung. Was auf der Uhr bleibt, ist ein duennes
+ * ohnehin schon gebuendelt ans Telefon ([de.trailscape.wear.comm.SensorSender]).
+ * Diese Datei ist nur ein duennes
  * Ereignisprotokoll fuer genau eine Frage: "Was ist waehrend dieser Fahrt auf
  * der Uhr passiert, falls sich etwas komisch angefuehlt hat?" Dafuer reichen
- * Start/Pause/Fehler/Ende-Zeilen.
+ * Start/Pause/Fehler/Ende-Zeilen. Die Punkte der Fahrt sichert das
+ * [FahrtJournal].
  *
  * ## Haltbarkeit
  * Gleiches Versprechen wie beim Vorlaeufer und wie

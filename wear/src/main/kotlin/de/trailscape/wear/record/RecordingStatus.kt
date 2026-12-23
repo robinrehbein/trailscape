@@ -91,8 +91,13 @@ object RecordingStatus {
     private val _lokaleZusammenfassung = MutableStateFlow<WatchRideSummary?>(null)
     private val _zielSnapshot = MutableStateFlow<ZielSnapshot?>(null)
 
+    /** Nur waehrend einer laufenden Uebung gesetzt; Zugriff unter [praesenzSperre]. */
+    private var telefonPraesenz: TelefonPraesenz? = null
+    private val praesenzSperre = Any()
+
+    /** Von der Uhr selbst gemessene Strecke — [distanzKm] ueberschreibt das Telefon. */
     @Volatile
-    private var telefonHatMitaufgezeichnet = false
+    private var eigeneDistanzM = 0.0
 
     /**
      * Wanduhr-Start (ms seit Epoch) der zuletzt begonnenen Aufzeichnung, `null`
@@ -133,8 +138,14 @@ object RecordingStatus {
     /** Lokal auf der Uhr gespeicherte Zusammenfassung einer eigenstaendigen Fahrt (ohne Handy). */
     val lokaleZusammenfassung: StateFlow<WatchRideSummary?> = _lokaleZusammenfassung.asStateFlow()
 
-    /** `true`, sobald waehrend der laufenden Fahrt ein Telefon-Zustand empfangen wurde. */
-    val hatTelefonMitaufgezeichnet: Boolean get() = telefonHatMitaufgezeichnet
+    /**
+     * Ob das Telefon die laufende Fahrt bis jetzt OHNE Luecke mitaufgezeichnet
+     * hat (Regeln siehe [TelefonPraesenz]). Nur dann ist die eigene
+     * Aufzeichnung der Uhr entbehrlich.
+     */
+    internal fun telefonDurchgehendDabei(): Boolean = synchronized(praesenzSperre) {
+        telefonPraesenz?.durchgehendBis(SystemClock.elapsedRealtime(), eigeneDistanzM) ?: false
+    }
 
     /**
      * Wochenziel-Rest und weiteste Tour zum Start der Tour, wie sie das
@@ -245,7 +256,7 @@ object RecordingStatus {
     internal fun wendeTelefonZustandAn(zustand: AufzeichnungsZustand) {
         if (!zustand.laeuft) return
         if (_phase.value == Phase.BEENDET || _phase.value == Phase.FEHLER) return
-        telefonHatMitaufgezeichnet = true
+        aenderePraesenz { it.kontakt(SystemClock.elapsedRealtime(), eigeneDistanzM) }
         if (zustand.dauerMs >= 0L) _laufzeitMs.value = zustand.dauerMs
         if (zustand.distanzKm.isFinite() && zustand.distanzKm >= 0.0) {
             _distanzKm.value = zustand.distanzKm
@@ -297,6 +308,18 @@ object RecordingStatus {
         laufenderStartMs = startMs
     }
 
+    /** Die Uebung laeuft: Ab jetzt muss sich das Telefon regelmaessig melden. */
+    internal fun beginnePraesenz() = synchronized(praesenzSperre) {
+        telefonPraesenz = TelefonPraesenz(SystemClock.elapsedRealtime(), eigeneDistanzM)
+    }
+
+    internal fun pausierePraesenz() = aenderePraesenz { it.pause(SystemClock.elapsedRealtime(), eigeneDistanzM) }
+
+    internal fun setzePraesenzFort() = aenderePraesenz { it.weiter(SystemClock.elapsedRealtime(), eigeneDistanzM) }
+
+    private inline fun aenderePraesenz(aenderung: (TelefonPraesenz) -> TelefonPraesenz) =
+        synchronized(praesenzSperre) { telefonPraesenz = telefonPraesenz?.let(aenderung) }
+
     internal fun setzeBericht(bericht: FaehigkeitsBericht) {
         _bericht.value = bericht
     }
@@ -305,7 +328,9 @@ object RecordingStatus {
         _laufzeitMs.value = ms
     }
 
+    /** Eigene Messung der Uhr. */
     internal fun setzeDistanz(km: Double) {
+        eigeneDistanzM = km * 1000.0
         _distanzKm.value = km
     }
 
@@ -339,7 +364,8 @@ object RecordingStatus {
         _letzteHfBpm.value = null
         _hoehenmeterM.value = 0
         hfVomTelefonMs = null
-        telefonHatMitaufgezeichnet = false
+        synchronized(praesenzSperre) { telefonPraesenz = null }
+        eigeneDistanzM = 0.0
         _fehler.value = null
         _abschlussZeilen.value = emptyList()
         _lokaleZusammenfassung.value = null
