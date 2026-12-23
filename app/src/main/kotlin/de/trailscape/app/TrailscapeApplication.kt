@@ -15,6 +15,7 @@ import de.trailscape.app.reminder.ReminderScheduler
 import de.trailscape.app.strava.StravaConfig
 import de.trailscape.app.strava.StravaServices
 import de.trailscape.app.wear.WearAbschluss
+import de.trailscape.app.wear.WearTourEingang
 import de.trailscape.app.widget.WidgetUpdater
 import kotlinx.coroutines.launch
 
@@ -71,6 +72,12 @@ class TrailscapeApplication : Application() {
                     runCatching { StravaServices.onRideFinished(rideId) }
                 }
             }
+            AppServices.appScope.launch {
+                // Eigenstaendig auf der Uhr aufgezeichnete Touren.
+                WearTourEingang.shared.savedRides.collect { rideId ->
+                    runCatching { StravaServices.onRideFinished(rideId) }
+                }
+            }
         }
         AppServices.appScope.launch {
             // Nachziehen, was der Hintergrundlauf allein nicht kann: Wurde das
@@ -106,6 +113,11 @@ class TrailscapeApplication : Application() {
     private fun installWidgetRefresh() {
         AppServices.appScope.launch {
             RecordingRepository.finishedRides.collect {
+                WidgetUpdater.request(this@TrailscapeApplication)
+            }
+        }
+        AppServices.appScope.launch {
+            WearTourEingang.shared.savedRides.collect {
                 WidgetUpdater.request(this@TrailscapeApplication)
             }
         }

@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.wear.compose.material3.MaterialTheme
+import de.trailscape.wear.record.FahrtRettung
 import de.trailscape.wear.ui.RecordingScreen
 
 /**
@@ -31,6 +32,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Eine Fahrt, die ein Prozesstod oder leerer Akku unterbrach.
+        FahrtRettung.starte(this)
         setContent {
             MaterialTheme {
                 RecordingScreen()

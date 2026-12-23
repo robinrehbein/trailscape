@@ -26,6 +26,7 @@ import de.trailscape.app.ui.IndoorDestination
 import de.trailscape.app.ui.TrailscapeApp
 import de.trailscape.app.ui.theme.TrailscapeTheme
 import de.trailscape.app.ui.training.PlanRecipeImportHost
+import de.trailscape.app.wear.WearTourEingang
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
@@ -181,7 +182,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         showTodayIfRequested(intent)
         importIfRequested(intent)
         openIndoorIfRequested(intent, appStart = savedInstanceState == null)
-        collectIndoorSavedRides()
+        collectSavedRides()
         planRecipeIfRequested(intent)
         challengesIfRequested(intent)
         roomInviteIfRequested(intent)
@@ -308,10 +309,11 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         }
     }
 
-    /** Je Activity-Instanz (auch nach einer Drehung): ohne Oberflaeche gespeicherte Indoor-Touren nachladen. */
-    private fun collectIndoorSavedRides() {
+    /** Je Activity-Instanz (auch nach einer Drehung): ohne Oberflaeche gespeicherte Indoor- und Uhr-Touren nachladen. */
+    private fun collectSavedRides() {
         val appViewModel = ViewModelProvider(this)[AppViewModel::class.java]
         lifecycleScope.launch { IndoorRideHost.shared.savedRides.collect { appViewModel.onIndoorRideSaved(it) } }
+        lifecycleScope.launch { WearTourEingang.shared.savedRides.collect { appViewModel.onWatchRideSaved() } }
     }
 
     /**
