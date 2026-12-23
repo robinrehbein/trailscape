@@ -163,8 +163,9 @@ internal class WearTourEingang {
     ) {
         storage.saveRide(ersetzt.fold(neu) { tour, alt -> ergaenzePuls(tour, alt) ?: tour })
         ersetzt.forEach {
-            storage.deleteRide(it.id)
+            // Merkzettel zuerst, damit auch ein gerade laufender Sync ihn sieht.
             tombstones.add(it.id)
+            storage.deleteRide(it.id)
         }
     }
 
