@@ -129,8 +129,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 
 /**
  * Die Hauptbereiche als navigierbarer Wert (siehe [AppViewModel.requestTab]).
@@ -1582,11 +1580,7 @@ class AppViewModel(
         }
     }
 
-    private fun readProfile(): TrainingProfile = runCatching {
-        val raw = keyValueStore.getString(PROFILE_STORAGE_KEY) ?: return defaultTrainingProfile
-        val parsed = Json.parseToJsonElement(raw) as? JsonObject ?: return defaultTrainingProfile
-        TrainingProfile.fromJson(parsed)
-    }.getOrDefault(defaultTrainingProfile)
+    private fun readProfile(): TrainingProfile = readTrainingProfile(keyValueStore)
 
     /**
      * Liest das Bestaetigungs-Kennzeichen.
@@ -2918,6 +2912,13 @@ class AppViewModel(
 
     fun movePlanSessionDay(weekIndex: Int, fromDay: String, toDay: String) {
         planOverridesStore.moveDay(weekIndex = weekIndex, fromDay = fromDay, toDay = toDay)
+        // Betrifft es heute, stimmt der fuer die Uhr gemerkte Vorschlag nicht
+        // mehr; „Heute" schreibt beim naechsten Anzeigen einen neuen. Widget
+        // und Uhr holen den Stand beim Verlassen der App (TrailscapeApplication).
+        val today = de.trailscape.core.PLAN_WEEK_DAYS[java.time.LocalDate.now().dayOfWeek.value - 1]
+        if (fromDay == today || toDay == today) {
+            runCatching { de.trailscape.core.writeShownHeute(keyValueStore, null) }
+        }
     }
 
     fun clearPlanOverrides() {

@@ -103,9 +103,9 @@ fun buildWidgetState(
         ?.takeIf { nowMs >= it.start && nowMs < it.end && it.targetKm > 0 }
 
     // Hat die Startseite fuer diese Woche schon ein Ziel gezeigt, gilt genau
-    // das: Sie rechnet mit dem an die gefahrene Realitaet angepassten Plan
-    // (`adaptPlan`), den das Widget ohne die Trainingsauswertung nicht
-    // nachbauen kann. Zwei verschiedene Wochenziele waeren schlimmer als keins.
+    // das. Der uebergebene Plan ist zwar derselbe wirksame Plan (`effectivePlan`),
+    // kann aber auf neueren Touren oder Vitalwerten beruhen — zwei verschiedene
+    // Wochenziele waeren schlimmer als keins.
     val shownKm = shownTarget?.takeIf { it.monday == today.with(DayOfWeek.MONDAY) && it.targetKm > 0 }?.targetKm
 
     val riddenKm: Double

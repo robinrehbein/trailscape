@@ -182,7 +182,6 @@ fun TodayScreen(appViewModel: AppViewModel) {
     val formats = LocalAppFormats.current
     val language = LocalAppLanguage.current
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
-    val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val ridesLoading by appViewModel.ridesLoading.collectAsStateWithLifecycle()
 
@@ -193,7 +192,7 @@ fun TodayScreen(appViewModel: AppViewModel) {
 
     // Plan, heutige Einheit, Tagesentscheidung und Angebot: dieselbe Rechnung
     // wie auf der Karte und im Losfahren-Dialog ([decideToday]). Der ANGEZEIGTE
-    // Plan ist von `:core` (adaptPlan) an die gefahrene Realitaet angepasst;
+    // Plan ist von `:core` (effectivePlan) angepasst, samt verschobener Tage;
     // der gespeicherte bleibt unveraendert.
     val decision = rememberTodayDecision(appViewModel, now)
     val displayPlan = decision.displayPlan

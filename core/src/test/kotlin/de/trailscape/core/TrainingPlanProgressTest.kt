@@ -299,4 +299,70 @@ class TrainingPlanProgressTest {
         assertTrue(result.adapted)
         assertTrue(result.plan.weeks[2].targetKm in 78..82, "Woche 2: ${result.plan.weeks[2].targetKm} km")
     }
+
+    // -----------------------------------------------------------------------
+    // effectivePlan: Anpassung, dann verschobene Tage
+    // -----------------------------------------------------------------------
+
+    private val weakWeek = listOf(ride("r1", dayAfterFirstMonday(2), 30.0))
+
+    private fun effective(overrides: List<PlanDayOverride>) =
+        effectivePlan(plan, overrides, weakWeek, now = secondWeekTuesday, texts = CoreTextsDe)
+
+    /** Einheiten ohne Tag — was beim Verschieben gleich bleiben muss. */
+    private fun contents(week: TrainingWeek) = week.sessions.map { it.copy(day = "") }.sortedBy { it.toString() }
+
+    @Test
+    fun `verschobener Tag ueberlebt die Anpassung nach einer schwachen Woche`() {
+        val base = effective(emptyList())
+        assertTrue(base.adapted)
+        val before = base.plan.weeks[1]
+        val from = before.sessions.first()
+        val free = PLAN_WEEK_DAYS.first { d -> before.sessions.none { it.day == d } }
+
+        val moved = effective(listOf(PlanDayOverride(1, from.day, free)))
+
+        assertTrue(moved.adapted)
+        assertEquals(base.reason, moved.reason)
+        val after = moved.plan.weeks[1]
+        assertEquals(from.copy(day = free), after.sessions.single { it.day == free })
+        assertTrue(after.sessions.none { it.day == from.day })
+        assertEquals(contents(before), contents(after))
+        assertEquals(before.targetKm, after.targetKm)
+        // Die uebrigen Wochen bleiben, wie die Anpassung sie gebaut hat.
+        assertEquals(base.plan.weeks.filter { it.index != 1 }, moved.plan.weeks.filter { it.index != 1 })
+    }
+
+    @Test
+    fun `Tausch auf einen belegten Tag bleibt nach der Anpassung ein Tausch`() {
+        val before = effective(emptyList()).plan.weeks[1]
+        val (a, b) = before.sessions
+        val after = effective(listOf(PlanDayOverride(1, a.day, b.day))).plan.weeks[1]
+        assertEquals(a.copy(day = b.day), after.sessions.single { it.day == b.day })
+        assertEquals(b.copy(day = a.day), after.sessions.single { it.day == a.day })
+        assertEquals(contents(before), contents(after))
+    }
+
+    @Test
+    fun `unpassende Verschiebungen lassen den Plan stehen`() {
+        val base = effective(emptyList()).plan
+        val free = PLAN_WEEK_DAYS.filter { d -> base.weeks[1].sessions.none { it.day == d } }
+        // Tag ohne Einheit, auf einen freien und auf einen belegten Tag; Woche, die es nicht gibt.
+        val stale = listOf(
+            PlanDayOverride(1, free[0], free[1]),
+            PlanDayOverride(1, free[0], base.weeks[1].sessions.first().day),
+            PlanDayOverride(99, "Di", "Mi"),
+        )
+        assertEquals(base, effective(stale).plan)
+    }
+
+    @Test
+    fun `beliebige Verschiebungen verlieren und verdoppeln nichts`() {
+        val before = effective(emptyList()).plan.weeks[1]
+        for (x in PLAN_WEEK_DAYS) for (y in PLAN_WEEK_DAYS) for (z in PLAN_WEEK_DAYS) {
+            val after = effective(listOf(PlanDayOverride(1, x, y), PlanDayOverride(1, y, z))).plan.weeks[1]
+            assertEquals(contents(before), contents(after), "$x-$y-$z")
+            assertEquals(after.sessions.size, after.sessions.map { it.day }.toSet().size, "$x-$y-$z")
+        }
+    }
 }

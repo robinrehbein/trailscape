@@ -233,7 +233,6 @@ internal fun RideDetailScreen(
 ) {
     val mapStyle by appViewModel.mapStyle.collectAsStateWithLifecycle()
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
-    val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
     val isPinned = ride.id in favoriteIds
@@ -252,9 +251,10 @@ internal fun RideDetailScreen(
     val analysis by rememberRideAnalysis(ride, insights.profile, insights.eftp.watts)
 
     // Dieselbe Zuordnung wie die Haken der Planwoche im Trainings-Tab.
-    val planMatch = remember(plan, rides, insights.rideLoads, ride.id) {
+    val decision = rememberTodayDecision(appViewModel)
+    val planMatch = remember(decision.displayPlan, rides, insights.rideLoads, ride.id) {
         planMatchForRide(
-            plan = plan,
+            plan = decision.displayPlan,
             rides = rides,
             rideId = ride.id,
             rideLoads = insights.rideLoads.mapValues { it.value.load },
@@ -266,7 +266,6 @@ internal fun RideDetailScreen(
 
     // Was die Tour gebracht hat — Wochenziel aus demselben Anzeigeplan wie auf
     // „Heute"; die Kachelzahl kommt nach, sobald der Kachelbestand steht.
-    val decision = rememberTodayDecision(appViewModel)
     val explorerTiles by appViewModel.explorerTiles.collectAsStateWithLifecycle()
     val newTiles by produceState<Int?>(null, ride.id, ride.updatedAt, explorerTiles) {
         value = appViewModel.explorerTilesGainedBy(ride.id)

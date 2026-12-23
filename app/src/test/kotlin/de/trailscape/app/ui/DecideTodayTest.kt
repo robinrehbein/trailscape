@@ -4,6 +4,7 @@ import de.trailscape.app.ui.today.TodayEffort
 import de.trailscape.app.ui.today.TodayStrings
 import de.trailscape.core.FitnessLevel
 import de.trailscape.core.Goal
+import de.trailscape.core.PlanDayOverride
 import de.trailscape.core.SessionIntensity
 import de.trailscape.core.TrainingPlan
 import de.trailscape.core.TrainingSession
@@ -85,8 +86,8 @@ class DecideTodayTest {
 
     private val insights = emptyTrainingInsights(now = monday.atTime(LocalTime.NOON), texts = CoreTextsDe)
 
-    private fun decide(day: LocalDate, withPlan: Boolean = true) =
-        decideToday(insights, if (withPlan) plan else null, emptyList(), ms(day), texts = CoreTextsDe)
+    private fun decide(day: LocalDate, withPlan: Boolean = true, overrides: List<PlanDayOverride> = emptyList()) =
+        decideToday(insights, if (withPlan) plan else null, overrides, emptyList(), ms(day), texts = CoreTextsDe)
 
     @Test
     fun `Plan-Ruhetag bietet ueberall die lockere Runde`() {
@@ -105,6 +106,13 @@ class DecideTodayTest {
         assertNotNull(d.todaySession)
         assertFalse(d.planRestDay)
         assertEquals(false, d.offer?.restDay)
+    }
+
+    @Test
+    fun `verschobene Einheit steht am neuen Tag, der alte ist Ruhetag`() {
+        val moved = listOf(PlanDayOverride(0, "Mi", "Do"))
+        assertTrue(decide(monday.plusDays(2), overrides = moved).planRestDay)
+        assertEquals("Grundlage", decide(monday.plusDays(3), overrides = moved).todaySession?.title)
     }
 
     @Test
@@ -128,7 +136,7 @@ class DecideTodayTest {
 
     @Test
     fun `ohne Touren und ohne Plan bietet die Kette die erste Runde an`() {
-        val d = decideToday(emptyTrainingInsights(now = monday.atTime(LocalTime.NOON), texts = CoreTextsDe), null, emptyList(), ms(monday), texts = CoreTextsDe)
+        val d = decideToday(emptyTrainingInsights(now = monday.atTime(LocalTime.NOON), texts = CoreTextsDe), null, emptyList(), emptyList(), ms(monday), texts = CoreTextsDe)
         assertTrue(d.route.firstRound)
         assertEquals(TodayEffort.LOCKER, d.effort)
         val offer = assertNotNull(d.offer)
@@ -142,6 +150,7 @@ class DecideTodayTest {
         val d = decideToday(
             emptyTrainingInsights(now = monday.atTime(LocalTime.NOON), texts = CoreTextsDe),
             null,
+            emptyList(),
             emptyList(),
             ms(monday),
             ridesLoading = true,

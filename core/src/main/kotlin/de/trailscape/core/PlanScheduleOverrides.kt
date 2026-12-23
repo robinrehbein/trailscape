@@ -1,5 +1,6 @@
 package de.trailscape.core
 
+import de.trailscape.core.i18n.CoreTexts
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -24,12 +25,43 @@ data class PlanDayOverride(
 )
 
 /**
+ * Der **wirksame** Plan: erst an die gefahrene Realitaet angepasst
+ * ([adaptPlan]), dann mit den verschobenen Tagen des Nutzers ([overrides]).
+ *
+ * Alles, was geplante Einheiten zeigt oder danach handelt (Plan, „Heute",
+ * Erinnerung, Widget, Uhr, Indoor), nimmt diesen Plan — sonst nennt jede
+ * Stelle einen anderen Tag. Der gespeicherte Plan bleibt unberuehrt.
+ *
+ * Die Reihenfolge ist wesentlich: [adaptPlan] baut die restlichen Wochen neu
+ * und wuerfe vorher angewandte Verschiebungen weg. Ob und wie angepasst wird,
+ * haengt nur an Wochensummen, nie am Wochentag. Verschiebungen, die zur neu
+ * gebauten Woche nicht mehr passen, regelt [applyPlanScheduleOverrides].
+ */
+fun effectivePlan(
+    plan: TrainingPlan,
+    overrides: List<PlanDayOverride>,
+    rides: List<RideInfo>,
+    now: Long? = null,
+    currentCtl: Double? = null,
+    rideLoads: Map<String, Double> = emptyMap(),
+    texts: CoreTexts,
+): AdaptedPlan {
+    val adapted = adaptPlan(plan, rides, now, currentCtl, rideLoads, texts)
+    return adapted.copy(plan = applyPlanScheduleOverrides(adapted.plan, overrides))
+}
+
+/**
  * Wendet [overrides] rein funktional auf [plan] an.
  *
  * Findet sich in `weekIndex` am Zieltag [PlanDayOverride.toDay] bereits eine
  * Einheit, werden beide Wochentage getauscht; andernfalls zieht die Einheit
  * von [fromDay] auf [toDay] um. Danach bleiben die Einheiten der Woche sauber
  * von Montag bis Sonntag sortiert.
+ *
+ * Eine Verschiebung gilt dem **Tag**, nicht einer bestimmten Einheit: Steht
+ * dort nach der Anpassung eine andere, zieht diese um; steht dort keine mehr
+ * oder gibt es die Woche nicht, passiert nichts. Es aendern sich immer nur
+ * Tageskuerzel — keine Einheit geht verloren oder verdoppelt sich.
  */
 fun applyPlanScheduleOverrides(
     plan: TrainingPlan,

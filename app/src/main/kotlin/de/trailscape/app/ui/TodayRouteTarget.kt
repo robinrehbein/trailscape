@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.trailscape.app.data.AppServices
 import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.ui.today.TodayEffort
@@ -15,6 +16,7 @@ import de.trailscape.app.ui.today.TodayOffer
 import de.trailscape.app.ui.today.offeredTarget
 import de.trailscape.app.ui.today.todayEffort
 import de.trailscape.app.widget.ShownWeekTarget
+import de.trailscape.core.PlanDayOverride
 import de.trailscape.core.RideFact
 import de.trailscape.core.RideSummary
 import de.trailscape.core.TodayRoute
@@ -22,9 +24,9 @@ import de.trailscape.core.TrainingPlan
 import de.trailscape.core.TrainingSession
 import de.trailscape.core.TrainingWeek
 import de.trailscape.core.WeeklyGoalProgress
-import de.trailscape.core.adaptPlan
 import de.trailscape.core.currentWeekIndex
 import de.trailscape.core.decideTodayRoute
+import de.trailscape.core.effectivePlan
 import de.trailscape.core.i18n.CoreTexts
 import de.trailscape.core.restDayRideTarget
 import de.trailscape.core.sessionsForDay
@@ -50,7 +52,8 @@ import kotlinx.coroutines.launch
  * ist Ruhetag" und auf der Karte die volle Tagesrunde. Jetzt gibt es genau
  * eine Kette, und [offer] ist die eine Antwort auf „was biete ich an?".
  *
- * @param displayPlan der an die gefahrene Realitaet angepasste Plan (`adaptPlan`).
+ * @param displayPlan der an die gefahrene Realitaet angepasste Plan samt
+ *   verschobener Tage (`effectivePlan`).
  * @param currentWeek die laufende Planwoche — nur, wenn heute wirklich in ihr
  *   liegt; vor Planbeginn und nach Planende `null`.
  * @param planRestDay heute liegt in einer Planwoche, aber ohne Einheit.
@@ -82,15 +85,18 @@ data class TodayDecision(
 fun decideToday(
     insights: TrainingInsights,
     plan: TrainingPlan?,
+    overrides: List<PlanDayOverride>,
     rides: List<RideSummary>,
     nowMs: Long,
     ridesLoading: Boolean = false,
     texts: CoreTexts,
 ): TodayDecision {
     val displayPlan = plan?.let { current ->
-        adaptPlan(
+        effectivePlan(
             plan = current,
+            overrides = overrides,
             rides = rides,
+            now = nowMs,
             currentCtl = insights.latest?.ctl,
             rideLoads = insights.rideLoads.mapValues { entry -> entry.value.load },
             texts = texts,
@@ -193,13 +199,24 @@ fun rememberTodayDecision(appViewModel: AppViewModel, now: LocalDateTime = remem
     val coreTexts = LocalCoreTexts.current
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
     val plan by appViewModel.plan.collectAsStateWithLifecycle()
+    val overrides by appViewModel.planOverrides.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val ridesLoading by appViewModel.ridesLoading.collectAsStateWithLifecycle()
     val nowMs = remember(now) { now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
-    return remember(insights, plan, rides, nowMs, ridesLoading, coreTexts) {
-        decideToday(insights, plan, rides, nowMs, ridesLoading, coreTexts)
+    return remember(insights, plan, overrides, rides, nowMs, ridesLoading, coreTexts) {
+        decideToday(insights, plan, overrides, rides, nowMs, ridesLoading, coreTexts)
     }
 }
+
+/** [decideToday] mit dem Augenblicksstand des [AppViewModel], ausserhalb einer Komposition. */
+internal fun currentTodayDecision(appViewModel: AppViewModel): TodayDecision = decideToday(
+    insights = appViewModel.insights.value,
+    plan = appViewModel.plan.value,
+    overrides = appViewModel.planOverrides.value,
+    rides = appViewModel.rides.value,
+    nowMs = System.currentTimeMillis(),
+    texts = AppServices.coreTexts(),
+)
 
 /**
  * Das Wochenziel dieser Woche — die EINE Zahl, die „Heute" zeigt und die das
@@ -230,14 +247,14 @@ fun weekTarget(currentWeek: TrainingWeek?, facts: List<RideFact>, today: LocalDa
 
 /**
  * Das Wochenziel in km ausserhalb der Oberflaeche (Dienste, die Uhr nach der
- * Fahrt) — ohne Trainingsauswertung, also ohne den angepassten Plan, den
- * [decideToday] fuer „Heute" rechnet.
+ * Fahrt).
  *
- * Damit trotzdem dieselbe Zahl herauskommt wie auf „Heute":
+ * Damit dieselbe Zahl herauskommt wie auf „Heute":
  *  1. Hat „Heute" fuer diese Woche schon ein Ziel gezeigt ([shown], notiert
  *     von `AppViewModel.rememberShownWeekTarget`), gilt genau das — dieselbe
  *     Vorrangregel wie im Widget (`widget/WidgetState.kt`).
- *  2. Sonst [weekTarget] mit der rohen Planwoche von [plan] (nur, wenn
+ *  2. Sonst [weekTarget] mit der Planwoche von [plan] — dem wirksamen Plan aus
+ *     `loadEffectivePlan` — (nur, wenn
  *     [nowMs] wirklich in ihr liegt): Planziel > 0, sonst [suggestWeeklyGoal].
  *
  * @return das Ziel in km, `null` ohne jedes Ziel.

@@ -80,6 +80,13 @@ import kotlin.math.roundToInt
 /** SharedPreferences-Schluessel des Trainingsprofils (wie in Dart). */
 const val PROFILE_STORAGE_KEY: String = "trailscape.profile"
 
+/** Das gespeicherte Trainingsprofil, sonst [defaultTrainingProfile]. Wirft nie. */
+fun readTrainingProfile(store: de.trailscape.core.KeyValueStore): TrainingProfile = runCatching {
+    store.getString(PROFILE_STORAGE_KEY)
+        ?.let { kotlinx.serialization.json.Json.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject }
+        ?.let { TrainingProfile.fromJson(it) }
+}.getOrNull() ?: defaultTrainingProfile
+
 /**
  * Schluessel, unter dem steht, dass das Profil **von der Nutzerin** stammt und
  * nicht aus [defaultTrainingProfile] — siehe
