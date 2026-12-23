@@ -67,6 +67,8 @@ class EffectivePlanLoaderTest {
 
     private fun ms(at: LocalDateTime): Long = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
+    private val viewModels = ViewModelStore()
+
     private lateinit var plan: TrainingPlan
 
     /** Eine Einheit der angepassten zweiten Woche und ein freier Tag dort. */
@@ -96,6 +98,9 @@ class EffectivePlanLoaderTest {
 
     @After
     fun cleanUp() {
+        // Beendet auch die Sammler des ViewModels: Sie lauschen auf prozessweiten Zustand
+        // (`RecordingRepository`) und stoerten sonst spaetere Tests.
+        viewModels.clear()
         AppServices.rideStorage.listSummaries().summaries.forEach { AppServices.rideStorage.deleteRide(it.id) }
         AppServices.keyValueStore.remove(PlanOverridesStore.STORAGE_KEY)
         savePlan(AppServices.trainingPlanStore, null)
@@ -132,7 +137,7 @@ class EffectivePlanLoaderTest {
 
     private fun newViewModel(): AppViewModel {
         val factory = viewModelFactory { initializer { AppViewModel() } }
-        val vm = ViewModelProvider(ViewModelStore(), factory)[AppViewModel::class.java]
+        val vm = ViewModelProvider(viewModels, factory)[AppViewModel::class.java]
         val deadline = System.currentTimeMillis() + 10_000
         while (vm.plan.value == null || vm.ridesLoading.value) {
             check(System.currentTimeMillis() < deadline) { "Zeitueberschreitung" }
