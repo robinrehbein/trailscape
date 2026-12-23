@@ -564,6 +564,8 @@
     <string name="indoor_app_workouts_create">Create</string>
     <string name="indoor_app_workouts_import">Import</string>
     <string name="indoor_app_workouts_delete_cd">Delete workout</string>
+    <string name="indoor_app_workouts_delete_confirm_title">Delete workout?</string>
+    <string name="indoor_app_workouts_delete_confirm_body">“%1$s” will be permanently deleted.</string>
     <string name="indoor_app_workouts_cat_all">All</string>
     <string name="indoor_app_workouts_cat_recovery">Recovery</string>
     <string name="indoor_app_workouts_cat_endurance">Endurance</string>
@@ -584,6 +586,10 @@
     <string name="indoor_app_workouts_select_action">Select</string>
     <string name="indoor_app_workouts_builder_edit_title">Edit Workout</string>
     <string name="indoor_app_workouts_builder_close_cd">Close builder</string>
+    <string name="indoor_app_workouts_builder_discard_title">Discard changes?</string>
+    <string name="indoor_app_workouts_builder_discard_body">Your changes to this workout haven’t been saved.</string>
+    <string name="indoor_app_workouts_builder_discard_action">Discard</string>
+    <string name="indoor_app_workouts_builder_keep_action">Keep editing</string>
     <string name="indoor_app_workouts_builder_desc">Description (optional)</string>
     <string name="indoor_app_workouts_builder_save">Save</string>
     <string name="indoor_app_workouts_builder_start_erg">Start ERG</string>
@@ -610,6 +616,7 @@
     <string name="indoor_app_workouts_builder_error_blocks">Add at least one interval block.</string>
     <string name="indoor_app_workouts_builder_error_invalid">Please check the block values.</string>
     <string name="indoor_app_workouts_saved_status">Saved workout “%1$s”.</string>
+    <string name="indoor_app_workouts_save_failed">The workout could not be saved.</string>
     <string name="indoor_app_hud_erg_cadence_target">Target cadence %1$d rpm</string>
     <string name="indoor_app_draft_badge">Drafting −%1$d%%</string>
     <string name="indoor_app_draft_watts_pill">Drafting · −%1$d W</string>
@@ -728,7 +735,7 @@
     <!-- Power meter as trainer (PowerMeterTrainer) -->
     <string name="indoor_app_pair_power_meter_title">Use power meter as trainer</string>
     <string name="indoor_app_pair_power_meter_paired">Paired sensor (%1$s) drives indoor rides without a smart trainer.</string>
-    <string name="indoor_app_pair_power_meter_missing">Pair a BLE power meter under “More → Sensors” first.</string>
+    <string name="indoor_app_pair_power_meter_missing">Pair a BLE power meter under “Settings → Sensors &amp; trainer” first.</string>
     <string name="indoor_app_home_trainer_power_meter_body">Power meter active (no controllable resistance).</string>
     <string name="indoor_app_hud_power_meter_no_control">Power meter only · no resistance control</string>
     <!-- Workout export (.fit / .zwo) -->
@@ -759,7 +766,10 @@
     <string name="indoor_app_loot_crowns">Crowns: %1$s</string>
     <string name="indoor_app_loot_quests_ready">Claim completed daily quests</string>
     <string name="indoor_app_today_gamification_meta">LVL %1$d · %2$d 💧 · %3$d badges</string>
-    <string name="indoor_app_today_quest_ready_pill">%1$d quest ready!</string>
+    <plurals name="indoor_app_today_quest_ready_count">
+        <item quantity="one">%1$d quest ready</item>
+        <item quantity="other">%1$d quests ready</item>
+    </plurals>
     <string name="indoor_app_today_rest_calm">Recovery counts too</string>
     <string name="indoor_app_today_gamification_open_cd">Open quests, badges and Drops shop</string>
     <string name="indoor_app_workouts_import_read_error">Could not read file</string>

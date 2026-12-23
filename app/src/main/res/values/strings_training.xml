@@ -300,6 +300,8 @@
     <string name="training_custom_workouts_eyebrow">Eigene Workouts</string>
     <string name="training_custom_workouts_title">Intervall-Builder &amp; ERG-Workouts</string>
     <string name="training_custom_workouts_empty" formatted="false">Erstelle eigene Intervall-Workouts mit % FTP und Ziel-Kadenz und starte sie direkt im Indoor-ERG-Modus.</string>
+    <string name="training_custom_workouts_deleted_status">Workout gelöscht</string>
+    <string name="training_custom_workouts_undo_action">Rückgängig</string>
     <string name="training_custom_workouts_create_action">Workout erstellen</string>
     <string name="training_custom_workouts_library_action">Bibliothek</string>
     <string name="training_custom_workouts_meta">%1$s · TSS %2$d · %3$d Blöcke</string>

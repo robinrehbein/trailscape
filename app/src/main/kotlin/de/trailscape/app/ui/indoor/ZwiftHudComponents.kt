@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -588,7 +589,7 @@ internal fun ZwiftHomeHubCard(
                             shape = RoundedCornerShape(999.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuestCount),
+                                text = pluralStringResource(R.plurals.indoor_app_today_quest_ready_count, readyQuestCount, readyQuestCount),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),

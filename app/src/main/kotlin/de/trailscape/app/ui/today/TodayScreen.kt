@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -790,7 +791,7 @@ private fun TodayGamificationStrip(
                         shape = RoundedCornerShape(999.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuests),
+                            text = pluralStringResource(R.plurals.indoor_app_today_quest_ready_count, readyQuests, readyQuests),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = de.trailscape.app.ui.theme.LocalAtlasColors.current.onAction,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
