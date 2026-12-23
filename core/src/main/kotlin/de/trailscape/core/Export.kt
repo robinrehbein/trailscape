@@ -172,6 +172,7 @@ fun buildBackupJson(
     climbBests: ClimbBestBook? = null,
     progress: AchievementProgressData? = null,
     avatar: RiderAvatar? = null,
+    extras: BackupExtras = BackupExtras(),
 ): String {
     val json = buildJsonObject {
         put("app", backupAppName)
@@ -183,6 +184,7 @@ fun buildBackupJson(
         // Erfolge (`AchievementProgress.kt`): rein additiv wie `yearGoal`.
         progress?.let { put("progress", it.toJson()) }
         avatar?.let { put("avatar", it.toJsonObject()) }
+        extras.writeTo(this)
         put("rides", buildJsonArray { rides.forEach { add(it.toJson()) } })
     }
     return prettyJson.encodeToString(JsonObject.serializer(), json)
@@ -212,6 +214,7 @@ fun writeBackupJson(
     climbBests: ClimbBestBook? = null,
     progress: AchievementProgressData? = null,
     avatar: RiderAvatar? = null,
+    extras: BackupExtras = BackupExtras(),
 ) {
     // Kopf als eigenes Objekt serialisieren und die schliessende Klammer
     // abschneiden — so stammen Escaping und Einrueckung aller Kopffelder
@@ -225,6 +228,7 @@ fun writeBackupJson(
         climbBests?.takeUnless { it.isEmpty() }?.let { put("climbBests", it.toJsonObject()) }
         progress?.let { put("progress", it.toJson()) }
         avatar?.let { put("avatar", it.toJsonObject()) }
+        extras.writeTo(this)
     }
     val headText = prettyJson.encodeToString(JsonObject.serializer(), head)
     // "…\n}" → "…" (der Kopf ist nie leer, die Klammer steht immer auf
@@ -286,6 +290,8 @@ data class BackupData(
     val progress: AchievementProgressData? = null,
     /** Aussehen von Fahrer und Rad (Garage) aus dem optionalen Feld `avatar`; `null`, wenn es fehlt oder kein Objekt ist. */
     val avatar: RiderAvatar? = null,
+    /** Raeder, Tour-Notizen, eigene Workouts und Spielstand; leer, wenn die Felder fehlen (siehe [BackupExtras]). */
+    val extras: BackupExtras = BackupExtras(),
 )
 
 /**
@@ -319,6 +325,10 @@ private fun JsonPrimitive.asDartIntOrNull(): Int? {
  * Touren sowie optionales Profil. Wirft [FormatException] mit einer Meldung
  * in der Sprache von [texts] bei kaputtem JSON, fremdem Format oder einer
  * neueren, hier noch unbekannten Backup-Version.
+ *
+ * Haelt Text und Baum der ganzen Datei im Speicher; die App liest deshalb
+ * ueber [readBackupStream]. Diese Funktion bleibt wie [buildBackupJson] als
+ * Referenz des Formats.
  */
 fun parseBackupJson(raw: String, texts: CoreTexts): BackupData {
     val t = texts.files
@@ -332,18 +342,8 @@ fun parseBackupJson(raw: String, texts: CoreTexts): BackupData {
         throw FormatException(t.backupNotTrailscape())
     }
 
-    val appValue = (decoded["app"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-    if (appValue != backupAppName) {
-        throw FormatException(t.backupNotTrailscape())
-    }
-
-    val version = (decoded["backupVersion"] as? JsonPrimitive)?.asDartIntOrNull()
-    if (version == null) {
-        throw FormatException(t.backupNoVersion())
-    }
-    if (version > backupFormatVersion) {
-        throw FormatException(t.backupTooNew(version, backupFormatVersion))
-    }
+    requireBackupSignature(decoded["app"], texts)
+    requireBackupVersion(decoded["backupVersion"], texts)
 
     val ridesRaw = decoded["rides"] as? JsonArray
         ?: throw FormatException(t.backupNoRideList())
@@ -359,22 +359,49 @@ fun parseBackupJson(raw: String, texts: CoreTexts): BackupData {
         }
     }
 
-    var profile: TrainingProfile? = null
-    val profileRaw = decoded["profile"] as? JsonObject
-    if (profileRaw != null) {
-        profile = try {
-            TrainingProfile.fromJson(profileRaw)
-        } catch (e: Exception) {
-            throw FormatException(t.backupInvalidProfile())
-        }
-    }
-
-    return BackupData(
-        rides = rides,
-        profile = profile,
-        yearGoal = parseYearGoal(decoded["yearGoal"]),
-        climbBests = ClimbBestBook.fromJsonObject(decoded["climbBests"] as? JsonObject),
-        progress = AchievementProgressData.fromJson(decoded["progress"]),
-        avatar = RiderAvatar.fromJson(decoded["avatar"]),
-    )
+    return backupDataFrom(rides = rides, profile = backupProfileFrom(decoded["profile"], texts), head = decoded)
 }
+
+// ---------------------------------------------------------------------------
+// Gemeinsame Bausteine von [parseBackupJson] und [readBackupStream]
+// ---------------------------------------------------------------------------
+
+/** Die optionalen Felder, die [backupDataFrom] auswertet. */
+internal val backupHeadKeys: Set<String> =
+    setOf("yearGoal", "climbBests", "progress", "avatar") + BackupExtras.keys
+
+internal fun requireBackupSignature(element: JsonElement?, texts: CoreTexts) {
+    val app = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+    if (app != backupAppName) throw FormatException(texts.files.backupNotTrailscape())
+}
+
+internal fun requireBackupVersion(element: JsonElement?, texts: CoreTexts) {
+    val version = (element as? JsonPrimitive)?.asDartIntOrNull()
+        ?: throw FormatException(texts.files.backupNoVersion())
+    if (version > backupFormatVersion) {
+        throw FormatException(texts.files.backupTooNew(version, backupFormatVersion))
+    }
+}
+
+internal fun backupProfileFrom(element: JsonElement?, texts: CoreTexts): TrainingProfile? {
+    val raw = element as? JsonObject ?: return null
+    return try {
+        TrainingProfile.fromJson(raw)
+    } catch (e: Exception) {
+        throw FormatException(texts.files.backupInvalidProfile())
+    }
+}
+
+internal fun backupDataFrom(
+    rides: List<Ride>,
+    profile: TrainingProfile?,
+    head: Map<String, JsonElement>,
+): BackupData = BackupData(
+    rides = rides,
+    profile = profile,
+    yearGoal = parseYearGoal(head["yearGoal"]),
+    climbBests = ClimbBestBook.fromJsonObject(head["climbBests"] as? JsonObject),
+    progress = AchievementProgressData.fromJson(head["progress"]),
+    avatar = RiderAvatar.fromJson(head["avatar"]),
+    extras = BackupExtras.fromHead(head),
+)

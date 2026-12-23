@@ -113,8 +113,9 @@ fun RideInfo.toLocalRideSummary(): LocalRideSummary =
  * „aktualisiert" (Last-Write-Wins) getrennt — [syncRides] behandelt beide
  * gleich, die Trennung fuettert nur die Zaehler in [SyncResult].
  * [tombstonesAfterSync] ist der komplette lokale Tombstone-Bestand nach dem
- * Abgleich (verfallene Tombstones entfernt, remote Loeschungen ergaenzt) und
- * ersetzt den bisherigen.
+ * Abgleich (verfallene Tombstones entfernt, remote Loeschungen ergaenzt);
+ * [mergeTombstonesAfterSync] fuehrt ihn mit zwischenzeitlichen Loeschungen
+ * zusammen.
  */
 data class SyncPlan(
     val pushNew: List<String>,
@@ -236,6 +237,26 @@ fun planSync(
         deleteLocal = deleteLocal,
         tombstonesAfterSync = tombstonesAfterSync,
     )
+}
+
+/**
+ * Der Tombstone-Bestand nach einem Sync, der mit [snapshot] geplant und
+ * [planned] ([SyncPlan.tombstonesAfterSync]) beschlossen hat, waehrend der
+ * Bestand inzwischen [current] ist.
+ *
+ * Ein Sync dauert Minuten; wer in der Zeit eine Tour loescht, legt einen
+ * Tombstone an, von dem der Plan nichts weiss. Er muss bleiben, sonst holt der
+ * naechste Lauf die Tour vom Server zurueck.
+ */
+fun mergeTombstonesAfterSync(
+    snapshot: List<RideTombstone>,
+    current: List<RideTombstone>,
+    planned: List<RideTombstone>,
+): List<RideTombstone> {
+    val known = snapshot.toSet()
+    val addedMeanwhile = current.filter { it !in known }
+    val addedIds = addedMeanwhile.mapTo(HashSet()) { it.id }
+    return planned.filter { it.id !in addedIds } + addedMeanwhile
 }
 
 private fun normalizeUrl(url: String): String {
@@ -407,15 +428,23 @@ private fun pullRide(client: HttpClient, config: SyncConfig, entry: RemoteRideSu
 /**
  * Gleicht lokale Touren bidirektional mit dem konfigurierten Sync-Server ab
  * — die Regeln stehen an [planSync], diese Funktion fuehrt den Plan nur
- * sequenziell aus (Push, Pull, Loeschungen, Tombstone-Bestand ersetzen).
+ * sequenziell aus (Push, Pull, Loeschungen, Tombstone-Bestand zusammenfuehren).
  *
  * Alle Seiteneffekte sind injiziert und damit testbar:
  * [listLocal]/[loadLocal]/[saveLocal] und [deleteLocal] fuer die
- * Tour-Dateien, [listTombstones]/[replaceTombstones] fuer den
+ * Tour-Dateien, [listTombstones]/[updateTombstones] fuer den
  * Loesch-Merkzettel (siehe SyncTombstones.kt), [client]/[store] fuer Netzwerk
  * und Konfiguration. Die Tombstone-Parameter haben No-Op-Defaults — ein
  * Aufrufer ohne Tombstone-Persistenz bekommt exakt das alte Verhalten (plus
  * Last-Write-Wins-Updates).
+ *
+ * ## Loeschungen waehrend des Syncs
+ * [updateTombstones] muss die uebergebene Funktion **atomar** auf den
+ * aktuellen Bestand anwenden. Damit eine waehrend des Laufs geloeschte Tour
+ * nicht durch einen Pull wieder auftaucht, prueft der Sync nach jedem
+ * Speichern, ob inzwischen ein Tombstone dazukam, und raeumt die Datei dann
+ * wieder weg. Das ist lueckenlos, solange der Loeschende ERST den Tombstone
+ * anlegt und DANN die Datei loescht.
  *
  * ## Warum Zusammenfassungen plus Lade-Callback
  * Fuer die Sync-**Entscheidung** ([planSync]) reichen `id` und `updatedAt` —
@@ -433,7 +462,7 @@ fun syncRides(
     store: KeyValueStore,
     deleteLocal: (String) -> Unit = {},
     listTombstones: () -> List<RideTombstone> = { emptyList() },
-    replaceTombstones: (List<RideTombstone>) -> Unit = {},
+    updateTombstones: ((List<RideTombstone>) -> List<RideTombstone>) -> Unit = {},
     texts: CoreTexts,
 ): SyncResult {
     val config = getSyncConfig(store) ?: throw Exception(texts.sync.notConfigured())
@@ -455,10 +484,21 @@ fun syncRides(
         pushRide(client, config, ride, texts)
     }
 
+    val knownTombstones = tombstones.toSet()
+    fun deletedMeanwhile(id: String): Boolean =
+        listTombstones().any { it.id == id && it !in knownTombstones }
+
+    val pulled = HashSet<String>()
     for (id in plan.pullNew + plan.pullUpdated) {
         val entry = remoteById[id] ?: continue
         val ride = pullRide(client, config, entry, texts)
+        if (deletedMeanwhile(id)) continue
         saveLocal(ride)
+        if (deletedMeanwhile(id)) {
+            deleteLocal(id)
+            continue
+        }
+        pulled += id
     }
 
     for (id in plan.deleteRemote) {
@@ -469,19 +509,23 @@ fun syncRides(
         deleteLocal(id)
     }
 
-    replaceTombstones(plan.tombstonesAfterSync)
+    updateTombstones { current ->
+        mergeTombstonesAfterSync(snapshot = tombstones, current = current, planned = plan.tombstonesAfterSync)
+    }
 
     // Nur Zaehler: Hilft bei „Sync meldet Erfolg, aber es kommt nichts an".
     DiagLog.shared.log(
         DiagEvent.SYNC_DONE,
-        count = (plan.pushNew.size + plan.pushUpdated.size + plan.pullNew.size + plan.pullUpdated.size).toLong(),
+        count = (plan.pushNew.size + plan.pushUpdated.size + pulled.size).toLong(),
     )
 
     return SyncResult(
         pushed = plan.pushNew.size + plan.pushUpdated.size,
-        pulled = plan.pullNew.size + plan.pullUpdated.size,
-        total = localRides.size + plan.pullNew.size - plan.deleteLocal.size,
-        updated = plan.pushUpdated.size + plan.pullUpdated.size,
+        pulled = pulled.size,
+        // Waehrend des Laufs geloeschte Updates fehlen lokal inzwischen auch.
+        total = localRides.size - plan.deleteLocal.size +
+            plan.pullNew.count { it in pulled } - plan.pullUpdated.count { it !in pulled },
+        updated = plan.pushUpdated.size + plan.pullUpdated.count { it in pulled },
         deletedLocal = plan.deleteLocal.size,
         deletedRemote = plan.deleteRemote.size,
     )

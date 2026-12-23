@@ -83,16 +83,17 @@ import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.PLAN_WEEK_DAYS
 import de.trailscape.core.TrainingSession
-import de.trailscape.core.adaptPlan
-import de.trailscape.core.applyPlanScheduleOverrides
 import de.trailscape.core.assessPlanFeasibility
 import de.trailscape.core.currentWeekIndex
+import de.trailscape.core.effectivePlan
 import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.app.ui.components.showUndoSnackbar
 import de.trailscape.core.indoor.CustomWorkout
 import de.trailscape.core.predictGoalFinish
 import de.trailscape.core.projectedEventCtl
 import de.trailscape.core.routeTargetForSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -138,9 +139,6 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val planOverrides by appViewModel.planOverrides.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
-    val effectivePlan = remember(plan, planOverrides) {
-        plan?.let { applyPlanScheduleOverrides(it, planOverrides) }
-    }
     val planFeasibilityAckKey by appViewModel.planFeasibilityAckKey.collectAsStateWithLifecycle()
     // Lastwerte je Tour fuer Status-Zuordnung und Plan-Adaption.
     val rideLoadValues = remember(insights) {
@@ -148,12 +146,13 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     }
     val currentCtl = insights.latest?.ctl
     // Der ANGEZEIGTE Plan: an die gefahrene Realitaet angepasst (`:core`,
-    // adaptPlan). Der gespeicherte Plan bleibt unveraendert — Format und
-    // Referenz fuer kuenftige Vergleiche.
-    val adaptedPlan = remember(effectivePlan, rides, rideLoadValues, currentCtl, coreTexts) {
-        effectivePlan?.let {
-            adaptPlan(
+    // effectivePlan), dann die verschobenen Tage. Der gespeicherte Plan
+    // bleibt unveraendert — Format und Referenz fuer kuenftige Vergleiche.
+    val adaptedPlan = remember(plan, planOverrides, rides, rideLoadValues, currentCtl, coreTexts) {
+        plan?.let {
+            effectivePlan(
                 plan = it,
+                overrides = planOverrides,
                 rides = rides,
                 currentCtl = currentCtl,
                 rideLoads = rideLoadValues,
@@ -294,7 +293,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
 
         // Plan-Rezepte: Datei oeffnen, Plan/Einheit teilen (docs/plan-rezepte.md).
         item(key = "sec-recipe") { SectionEyebrow(stringResource(R.string.recipe_card_title)) }
-        item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan, showTitle = false) }
+        item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan, displayPlan, showTitle = false) }
 
         // Die Tragfaehigkeit ist die wichtigste Warnung
         // (trainingNoticeLayout) und steht deshalb immer als Karte.
@@ -384,6 +383,21 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
         }
     }
 
+    var undoWorkoutJob by remember { mutableStateOf<Job?>(null) }
+    val workoutDeletedText = stringResource(R.string.training_custom_workouts_deleted_status)
+    val undoLabel = stringResource(R.string.training_custom_workouts_undo_action)
+    val deleteCustomWorkout: (String) -> Unit = { id ->
+        val index = customWorkouts.indexOfFirst { it.id == id }
+        customWorkouts.getOrNull(index)?.let { removed ->
+            scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.delete(id) } }
+            undoWorkoutJob = scope.showUndoSnackbar(
+                snackbarHostState, undoWorkoutJob, workoutDeletedText, undoLabel,
+            ) {
+                scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.restore(removed, index) } }
+            }
+        }
+    }
+
     val customWorkoutsItems: LazyListScope.() -> Unit = {
         item(key = "sec-custom-workouts") {
             SectionEyebrow(stringResource(R.string.training_custom_workouts_eyebrow))
@@ -400,9 +414,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                     editingCustomWorkoutId = w.id
                     showWorkoutBuilder = true
                 },
-                onDelete = { id ->
-                    scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
-                },
+                onDelete = deleteCustomWorkout,
                 onStartErg = { w ->
                     appViewModel.requestIndoorWorkout(w.toLibraryWorkout(), startImmediately = true)
                 },
@@ -508,13 +520,20 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             onDismiss = { showPrognosis = false },
         )
     }
+    var workoutSaveError by remember { mutableStateOf<String?>(null) }
+    val saveFailedText = stringResource(R.string.indoor_app_workouts_save_failed)
     if (showWorkoutBuilder) {
         WorkoutBuilderSheet(
             ftpW = effectiveFtpW,
             initialWorkout = editingCustomWorkout,
             onSave = { cw ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    // Bei Fehlschlag bleibt das Blatt offen, der Entwurf damit erhalten.
+                    if (!withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }) {
+                        workoutSaveError = saveFailedText
+                        return@launch
+                    }
+                    workoutSaveError = null
                     showWorkoutBuilder = false
                     editingCustomWorkoutId = null
                     snackbarHostState.showSnackbar(
@@ -524,16 +543,21 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             },
             onStartErg = { cw ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    val saved = withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }
+                    workoutSaveError = null
                     showWorkoutBuilder = false
                     editingCustomWorkoutId = null
+                    // Gefahren wird auch ungespeichert, die Meldung sagt es.
+                    if (!saved) scope.launch { snackbarHostState.showSnackbar(saveFailedText) }
                     appViewModel.requestIndoorWorkout(cw.toLibraryWorkout(), startImmediately = true)
                 }
             },
             onDismiss = {
+                workoutSaveError = null
                 showWorkoutBuilder = false
                 editingCustomWorkoutId = null
             },
+            saveError = workoutSaveError,
         )
     }
     if (showWorkoutLibrary) {
@@ -554,12 +578,19 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 appViewModel.startOutdoorWorkout(wkt.toErgWorkout(german), effectiveFtpW)
             },
             onSaveCustom = { cw ->
-                scope.launch(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }
+                    workoutSaveError = if (saved) null else saveFailedText
+                }
             },
             onDeleteCustom = { id ->
-                scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
+                scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.delete(id) } }
             },
-            onDismiss = { showWorkoutLibrary = false },
+            onDismiss = {
+                workoutSaveError = null
+                showWorkoutLibrary = false
+            },
+            saveError = workoutSaveError,
         )
     }
 }

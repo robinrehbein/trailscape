@@ -233,7 +233,6 @@ internal fun RideDetailScreen(
 ) {
     val mapStyle by appViewModel.mapStyle.collectAsStateWithLifecycle()
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
-    val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val favoriteIds by appViewModel.favoriteRouteIds.collectAsStateWithLifecycle()
     val isPinned = ride.id in favoriteIds
@@ -252,9 +251,10 @@ internal fun RideDetailScreen(
     val analysis by rememberRideAnalysis(ride, insights.profile, insights.eftp.watts)
 
     // Dieselbe Zuordnung wie die Haken der Planwoche im Trainings-Tab.
-    val planMatch = remember(plan, rides, insights.rideLoads, ride.id) {
+    val decision = rememberTodayDecision(appViewModel)
+    val planMatch = remember(decision.displayPlan, rides, insights.rideLoads, ride.id) {
         planMatchForRide(
-            plan = plan,
+            plan = decision.displayPlan,
             rides = rides,
             rideId = ride.id,
             rideLoads = insights.rideLoads.mapValues { it.value.load },
@@ -266,7 +266,6 @@ internal fun RideDetailScreen(
 
     // Was die Tour gebracht hat — Wochenziel aus demselben Anzeigeplan wie auf
     // „Heute"; die Kachelzahl kommt nach, sobald der Kachelbestand steht.
-    val decision = rememberTodayDecision(appViewModel)
     val explorerTiles by appViewModel.explorerTiles.collectAsStateWithLifecycle()
     val newTiles by produceState<Int?>(null, ride.id, ride.updatedAt, explorerTiles) {
         value = appViewModel.explorerTilesGainedBy(ride.id)
@@ -582,8 +581,8 @@ internal fun RideDetailScreen(
                             de.trailscape.core.PowerCurve.forRide(ride.points, riderMassKg = trainingProfile.weightKg, rideId = ride.id)
                         }
                         val metaStore = remember(ctx) { de.trailscape.app.data.GameMetaStore(ctx) }
-                        var lootRevision by remember { mutableStateOf(0) }
-                        val progNow = remember(ride.id, lootRevision) { metaStore.loadProgression() }
+                        val game = de.trailscape.app.ui.components.rememberGameProgress(metaStore)
+                        val progNow = game.progression
                         val rideLoot = remember(ride.id) {
                             de.trailscape.core.GameQuestsAndShop.computeRideLoot(
                                 distanceKm = ride.stats.distanceKm,
@@ -592,11 +591,11 @@ internal fun RideDetailScreen(
                                 before = progNow,
                             )
                         }
-                        val claimableQuests = remember(ride.id, lootRevision) {
+                        val claimableQuests = remember(ride.id, game.claimedQuestIds) {
                             de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
                                 date = java.time.LocalDate.now(),
                                 rides = listOf(ride),
-                                claimedIds = metaStore.claimedQuestIds(),
+                                claimedIds = game.claimedQuestIds,
                             ).filter { it.completed && !it.claimed }
                         }
                         de.trailscape.app.ui.components.PostRideLootCard(
@@ -607,7 +606,6 @@ internal fun RideDetailScreen(
                             onClaimQuest = { q ->
                                 metaStore.claimQuest(q)
                                 de.trailscape.app.indoor.IndoorGameAudio.playXpChime()
-                                lootRevision++
                             },
                         )
                         RideZonesAndPowerCard(

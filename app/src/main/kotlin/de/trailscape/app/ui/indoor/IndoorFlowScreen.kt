@@ -59,7 +59,7 @@ import de.trailscape.app.sensors.indoor.IndoorDevicesSection
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.ui.AppTab
 import de.trailscape.app.ui.AppViewModel
-import de.trailscape.app.ui.decideToday
+import de.trailscape.app.ui.currentTodayDecision
 import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.OneUiDialog
 import de.trailscape.app.ui.components.ScreenHeader
@@ -164,19 +164,12 @@ fun IndoorFlowScreen(
             IndoorViewModel.factory(
                 context = context,
                 profile = { appViewModel.profile.value },
-                plan = { appViewModel.plan.value },
+                // Der wirksame Plan, samt verschobener Tage — wie auf „Heute".
+                plan = { currentTodayDecision(appViewModel).displayPlan },
                 onRideSaved = appViewModel::onIndoorRideSaved,
                 // Dieselbe Tagesentscheidung wie auf „Heute" (decideToday).
                 today = {
-                    runCatching {
-                        decideToday(
-                            insights = appViewModel.insights.value,
-                            plan = appViewModel.plan.value,
-                            rides = appViewModel.rides.value,
-                            nowMs = System.currentTimeMillis(),
-                            texts = AppServices.coreTexts(),
-                        ).route
-                    }.getOrNull()
+                    runCatching { currentTodayDecision(appViewModel).route }.getOrNull()
                 },
             )
         },
@@ -542,7 +535,6 @@ private fun HomeStage(
     val context = LocalContext.current
     val customStore = remember(context) { AppServices.customWorkoutStoreFor(context) }
     val customWorkouts by customStore.workouts.collectAsStateWithLifecycle()
-    val progressionStore = remember(context) { de.trailscape.app.indoor.ProgressionStore(context) }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val german = de.trailscape.app.i18n.LocalAppLanguage.current == de.trailscape.core.i18n.AppLanguage.DE
     LaunchedEffect(customStore) {
@@ -554,19 +546,6 @@ private fun HomeStage(
                     legacy.map { de.trailscape.core.indoor.CustomWorkout.fromLibraryWorkout(it, german = german) },
                 )
             }
-        }
-    }
-    var lastSavedProgression by remember(progressionStore) { mutableStateOf<de.trailscape.core.indoor.RiderProgression?>(null) }
-    LaunchedEffect(progressionStore) {
-        val loaded = progressionStore.load()
-        lastSavedProgression = loaded
-        vm.setInitialProgression(loaded)
-    }
-    LaunchedEffect(riderProgression, lastSavedProgression) {
-        val saved = lastSavedProgression ?: return@LaunchedEffect
-        if (riderProgression != saved && (riderProgression.totalXp > 0L || riderProgression.totalDrops > 0L)) {
-            progressionStore.save(riderProgression)
-            lastSavedProgression = riderProgression
         }
     }
     var showWorkouts by rememberSaveable { mutableStateOf(false) }
@@ -608,9 +587,10 @@ private fun HomeStage(
         familiarGroups = familiarGroups,
         pinnedRideIds = pinnedRideIds,
         rides = rideSummaries,
-        onProgressionChanged = vm::setInitialProgression,
         onAvatarChanged = { vm.refreshGaragePreferences() },
     )
+    var workoutSaveError by remember { mutableStateOf<String?>(null) }
+    val saveFailedText = stringResource(R.string.indoor_app_workouts_save_failed)
     if (showWorkouts) {
         WorkoutLibraryDialog(
             customWorkouts = customWorkouts,
@@ -625,12 +605,19 @@ private fun HomeStage(
                 showWorkouts = false
             },
             onSaveCustom = { wkt ->
-                coroutineScope.launch(Dispatchers.IO) { customStore.save(wkt) }
+                coroutineScope.launch {
+                    val saved = withContext(Dispatchers.IO) { customStore.trySave(wkt) }
+                    workoutSaveError = if (saved) null else saveFailedText
+                }
             },
             onDeleteCustom = { id ->
-                coroutineScope.launch(Dispatchers.IO) { customStore.delete(id) }
+                coroutineScope.launch(Dispatchers.IO) { runCatching { customStore.delete(id) } }
             },
-            onDismiss = { showWorkouts = false },
+            onDismiss = {
+                workoutSaveError = null
+                showWorkouts = false
+            },
+            saveError = workoutSaveError,
         )
     }
 }
@@ -978,7 +965,6 @@ private fun SummaryStage(vm: IndoorViewModel, onExit: () -> Unit, onOpenTour: (S
         },
         onDone = onExit,
         onOpenTour = ui.savedRideId?.let { rideId -> { onOpenTour(rideId) } },
-        onProgressionChanged = vm::setInitialProgression,
     )
     if (askDiscard) {
         OneUiDialog(

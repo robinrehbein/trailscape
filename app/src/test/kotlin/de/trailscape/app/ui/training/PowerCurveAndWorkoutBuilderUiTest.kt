@@ -16,6 +16,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.activity.ComponentDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import org.robolectric.shadows.ShadowDialog
 import de.trailscape.app.R
 import de.trailscape.app.testing.TestLocales
 import de.trailscape.app.ui.ScreenshotApplication
@@ -214,6 +220,73 @@ class PowerCurveAndWorkoutBuilderUiTest {
         val started = requireNotNull(startedWorkout)
         assertEquals("My Builder Tempo", started.name)
         assertEquals(6, started.blocks.size)
+    }
+
+    @Test
+    fun workoutBuilderSheet_asksBeforeDiscardingChangesAndKeepsTheDraft() {
+        var dismissed = 0
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            ProvideTestLanguage {
+                TrailscapeTheme(darkTheme = false) {
+                    Surface {
+                        WorkoutBuilderSheet(ftpW = 250.0, onSave = {}, onStartErg = {}, onDismiss = { dismissed++ })
+                    }
+                }
+            }
+        }
+        val title = string(R.string.indoor_app_workouts_builder_title)
+        val question = string(R.string.indoor_app_workouts_builder_discard_title)
+        val keep = string(R.string.indoor_app_workouts_builder_keep_action)
+        val close = string(R.string.indoor_app_workouts_builder_close_cd)
+
+        compose.onAllNodes(hasSetTextAction())[0].performTextClearance()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Draft name")
+
+        compose.onNodeWithContentDescription(close).performClick()
+        compose.onNodeWithText(question).assertIsDisplayed()
+        compose.onNodeWithText(keep).performClick()
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        // Zurueck-Taste
+        compose.runOnUiThread { (ShadowDialog.getShownDialogs().last { it.isShowing } as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText(question).assertIsDisplayed()
+        compose.onNodeWithText(keep).performClick()
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        // Wischen nach unten
+        compose.onNodeWithText(title).performTouchInput { swipeDown(startY = centerY, endY = centerY + 4000f) }
+        compose.waitForIdle()
+        compose.onNodeWithText(question).assertIsDisplayed()
+        compose.onNodeWithText(keep).performClick()
+        compose.onNodeWithText(title).assertIsDisplayed()
+        assertEquals(0, dismissed)
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Draft name").assertExists()
+
+        compose.onNodeWithContentDescription(close).performClick()
+        compose.onNodeWithText(string(R.string.indoor_app_workouts_builder_discard_action)).performClick()
+        compose.waitForIdle()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun workoutBuilderSheet_closesUnchangedDraftWithoutAsking() {
+        var dismissed = 0
+        compose.setContent {
+            ProvideTestLanguage {
+                TrailscapeTheme(darkTheme = false) {
+                    Surface {
+                        WorkoutBuilderSheet(ftpW = 250.0, onSave = {}, onStartErg = {}, onDismiss = { dismissed++ })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(string(R.string.indoor_app_workouts_builder_close_cd)).performClick()
+        compose.waitForIdle()
+        assertEquals(1, dismissed)
     }
 
     @Test

@@ -4,8 +4,10 @@ import android.content.Context
 import de.trailscape.core.Ride
 import de.trailscape.core.RideStats
 import de.trailscape.core.TrackPoint
+import de.trailscape.core.UHR_TOUR_PREFIX
 import de.trailscape.core.computeStats
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,7 +66,12 @@ internal class WearRideStore(private val ridesDir: File) {
         ensureDir()
         val target = rideFile(ride.id)
         val tmp = File(ridesDir, "${ride.id}.json.tmp")
-        tmp.writeText(ride.toJson().toString(), Charsets.UTF_8)
+        // Mit sync(): Der Aufrufer loescht nach der Rueckkehr das Journal der
+        // Fahrt, dann muss die Tour wirklich auf dem Datentraeger liegen.
+        FileOutputStream(tmp).use { out ->
+            out.write(ride.toJson().toString().toByteArray(Charsets.UTF_8))
+            runCatching { out.fd.sync() }
+        }
         if (!tmp.renameTo(target)) {
             target.writeText(ride.toJson().toString(), Charsets.UTF_8)
             tmp.delete()
@@ -233,6 +240,12 @@ internal class WearRideStore(private val ridesDir: File) {
         /**
          * Baut aus den lokal gesammelten Trackpunkten und Health-Services-Messwerten
          * eine vollstaendige [Ride], oder `null`, wenn die Fahrt zu kurz/leer war.
+         *
+         * Zeiten wie am Telefon (`computeStats` + `ohnePausenzeit`): Die Dauer
+         * ist die pausenfreie [laufzeitMs] — die Spanne vom ersten zum letzten
+         * Punkt enthielte die Pausen und gilt nur, wenn keine Laufzeit bekannt
+         * ist. Fahrzeit und Schnitt beziehen sich auf die Zeit in Bewegung;
+         * ohne sie zaehlt die Dauer.
          */
         fun baueStandaloneRide(
             startMs: Long,
@@ -252,10 +265,13 @@ internal class WearRideStore(private val ridesDir: File) {
                 distanzKm >= MIN_STANDALONE_DISTANCE_KM
             if (!lohntSich) return null
 
-            val finaleDauerS = maxOf(dauerS, berechnet?.durationS ?: 0)
+            val finaleDauerS = if (dauerS > 0) dauerS else berechnet?.durationS ?: 0
+            // Ungekappt fuer den Schnitt: Wer sein Rad in der Pause bewegt, hat
+            // diese Strecke auch in der Distanz.
+            val bewegtS = berechnet?.movingTimeS?.takeIf { it > 0 } ?: finaleDauerS
             val movingS = (berechnet?.movingTimeS ?: finaleDauerS).coerceAtMost(finaleDauerS)
-            val avgSpeedKmh = if (finaleDauerS > 0 && distanzKm > 0.0) {
-                ((distanzKm / (finaleDauerS / 3600.0)) * 10.0).roundToInt() / 10.0
+            val avgSpeedKmh = if (bewegtS > 0 && distanzKm > 0.0) {
+                ((distanzKm / (bewegtS / 3600.0)) * 10.0).roundToInt() / 10.0
             } else {
                 berechnet?.avgSpeedKmh ?: 0.0
             }
@@ -273,7 +289,7 @@ internal class WearRideStore(private val ridesDir: File) {
 
             val datum = SimpleDateFormat("dd.MM. HH:mm", Locale.getDefault()).format(Date(startMs))
             return Ride(
-                id = "wear-$startMs",
+                id = "$UHR_TOUR_PREFIX$startMs",
                 name = "$namePrefix · $datum",
                 createdAt = startMs,
                 stats = stats,

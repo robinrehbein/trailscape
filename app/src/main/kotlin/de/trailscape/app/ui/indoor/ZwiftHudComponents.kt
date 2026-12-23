@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -424,7 +425,6 @@ internal fun ZwiftHomeHubCard(
     modifier: Modifier = Modifier,
     rides: List<RideInfo> = emptyList(),
     familiarGroups: List<FamiliarRouteGroup> = emptyList(),
-    onProgressionChanged: ((RiderProgression) -> Unit)? = null,
     onAvatarChanged: ((RiderAvatar) -> Unit)? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
@@ -552,8 +552,9 @@ internal fun ZwiftHomeHubCard(
             // Tages-Quests & Drops-Shop (inkl. Neon Tron Bike & offene-Quest-Badge)
             var showQuestsShop by rememberSaveable { mutableStateOf(false) }
             val ctx = LocalContext.current
-            val readyQuestCount = remember(rides, progression, showQuestsShop) {
-                val claimed = runCatching { de.trailscape.app.data.GameMetaStore(ctx).claimedQuestIds() }.getOrDefault(emptySet())
+            val gameStore = remember(ctx) { de.trailscape.app.data.GameMetaStore(ctx) }
+            val claimed = de.trailscape.app.ui.components.rememberGameProgress(gameStore).claimedQuestIds
+            val readyQuestCount = remember(rides, claimed) {
                 de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
                     date = java.time.LocalDate.now(),
                     rides = rides,
@@ -588,7 +589,7 @@ internal fun ZwiftHomeHubCard(
                             shape = RoundedCornerShape(999.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuestCount),
+                                text = pluralStringResource(R.plurals.indoor_app_today_quest_ready_count, readyQuestCount, readyQuestCount),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -607,7 +608,6 @@ internal fun ZwiftHomeHubCard(
                 de.trailscape.app.ui.components.DailyQuestsAndShopDialog(
                     rides = rides,
                     familiarGroups = familiarGroups,
-                    onProgressionChanged = onProgressionChanged,
                     onAvatarChanged = onAvatarChanged,
                     onDismiss = { showQuestsShop = false },
                 )

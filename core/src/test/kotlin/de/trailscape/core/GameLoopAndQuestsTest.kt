@@ -132,4 +132,15 @@ class GameLoopAndQuestsTest {
         assertTrue(s2.inClimbBoss)
         assertEquals(15.0, s2.climbGainM, 0.1)
     }
+
+    @Test
+    fun outdoorGameLoopKeyMatchesStoredExplorerTiles() {
+        // Vier Quadranten: Der gespeicherte Bestand (ExplorerTile) und die
+        // laufende Fahrt muessen auf denselben Schluessel kommen.
+        for ((lat, lon) in listOf(48.137 to 11.575, -33.87 to 151.21, 40.71 to -74.0, -22.9 to -43.2)) {
+            val stored = explorerTilesForTrack(listOf(TrackPoint(lat, lon))).single()
+            assertEquals(OutdoorGameLoop.tileKey(stored), OutdoorGameLoop.tileKeyZ14(lat, lon))
+        }
+        assertEquals((8718L shl 20) or 5685L, OutdoorGameLoop.tileKey(ExplorerTile(8718, 5685)))
+    }
 }

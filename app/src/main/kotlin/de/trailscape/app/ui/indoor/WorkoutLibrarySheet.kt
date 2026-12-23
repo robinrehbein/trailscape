@@ -51,6 +51,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,6 +74,7 @@ import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.indoor.CustomWorkout
+import de.trailscape.core.indoor.CustomWorkoutCodec
 import de.trailscape.core.indoor.ErgStep
 import de.trailscape.core.indoor.LibraryWorkout
 import de.trailscape.core.indoor.WorkoutCategory
@@ -163,6 +166,11 @@ internal fun WorkoutProfileGraph(
     }
 }
 
+private val EditingWorkoutSaver = Saver<CustomWorkout?, String>(
+    save = { it?.let { workout -> runCatching { CustomWorkoutCodec.encodeWorkout(workout) }.getOrNull() } },
+    restore = { CustomWorkoutCodec.decodeWorkoutOrNull(it) },
+)
+
 /**
  * Dialog/Blatt fuer die Workout-Bibliothek (20 Vorlagen + eigene + `.zwo`/`.mrc`/`.erg`-Import
  * + vollwertiger Workout-Builder + FTP-Stufentest + 1-Tap „ERG starten“).
@@ -178,6 +186,7 @@ internal fun WorkoutLibraryDialog(
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
     onStartOutdoor: ((LibraryWorkout) -> Unit)? = null,
+    saveError: String? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
     val context = LocalContext.current
@@ -186,8 +195,12 @@ internal fun WorkoutLibraryDialog(
     val readErrorText = stringResource(R.string.indoor_app_workouts_import_read_error)
     val importFailedText = stringResource(R.string.indoor_app_workouts_import_failed)
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
-    var showBuilder by remember { mutableStateOf(false) }
-    var editingWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
+    // Saveable, damit auch der Entwurf im Builder eine Drehung uebersteht.
+    var showBuilder by rememberSaveable { mutableStateOf(false) }
+    var editingWorkout by rememberSaveable(stateSaver = EditingWorkoutSaver) {
+        mutableStateOf<CustomWorkout?>(null)
+    }
+    var pendingDelete by remember { mutableStateOf<LibraryWorkout?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(customWorkouts.isEmpty()) {
@@ -204,7 +217,7 @@ internal fun WorkoutLibraryDialog(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error(readErrorText)
+                        ?: return@withContext null
                     val name = uri.lastPathSegment ?: "workout.zwo"
                     val parsed = WorkoutCodec.parseAuto(text, fileName = name, ftpW = ftpW)
                     CustomWorkout.fromLibraryWorkout(
@@ -212,14 +225,22 @@ internal fun WorkoutLibraryDialog(
                         idOverride = "custom_${System.currentTimeMillis()}",
                         german = german,
                         nowMs = System.currentTimeMillis(),
-                    )
+                    ).also {
+                        // Z. B. zu viele Abschnitte: melden statt still welche wegzulassen.
+                        require(CustomWorkoutCodec.isValid(it))
+                    }
                 }
+            }
+            if (result == null) {
+                importError = readErrorText
+                return@launch
             }
             result.onSuccess { custom ->
                 onSaveCustom(custom)
                 importError = null
-            }.onFailure { err ->
-                importError = err.message ?: importFailedText
+            }.onFailure {
+                // Parser-Meldungen sind deutsche Diagnose und gehoeren nicht in die Oberflaeche.
+                importError = importFailedText
             }
         }
     }
@@ -280,7 +301,7 @@ internal fun WorkoutLibraryDialog(
                         Text(stringResource(R.string.indoor_app_workouts_import), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                importError?.let { err ->
+                (importError ?: saveError)?.let { err ->
                     Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
 
@@ -374,7 +395,7 @@ internal fun WorkoutLibraryDialog(
                                             }
                                         }
                                         IconButton(
-                                            onClick = { onDeleteCustom(workout.id) },
+                                            onClick = { pendingDelete = workout },
                                         ) {
                                             Icon(
                                                 Icons.Filled.Delete,
@@ -505,6 +526,32 @@ internal fun WorkoutLibraryDialog(
             }
         },
     )
+
+    // Nachfrage statt „Rueckgaengig": Eine Snackbar laege hinter diesem Dialog.
+    pendingDelete?.let { workout ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.indoor_app_workouts_delete_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.indoor_app_workouts_delete_confirm_body, workout.title(german)))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDeleteCustom(workout.id)
+                    },
+                ) {
+                    Text(stringResource(R.string.common_action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
+            },
+        )
+    }
 
     if (showBuilder) {
         WorkoutBuilderSheet(

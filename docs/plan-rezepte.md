@@ -204,6 +204,10 @@ Training → Plan → „Plan teilen" / „Als Datei speichern" (ganzer Plan) un
 „Einheit teilen" (eine Einheit der laufenden Woche). Vorher fragt die App
 Titel und — freiwillig — Autor ab; vorbelegt ist nichts aus dem Profil.
 
+Der ganze Plan geht so hinaus, wie er gespeichert ist: ohne die Anpassung an die
+eigenen Fahrten und ohne verschobene Tage, denn beides gilt nur für einen selbst.
+Die Auswahl bei „Einheit teilen" zeigt dagegen die Woche wie der Plan-Bildschirm.
+
 ## Fehlermeldungen beim Lesen
 
 Fremde Dateien werden streng geprüft und führen nie zu einem Absturz:

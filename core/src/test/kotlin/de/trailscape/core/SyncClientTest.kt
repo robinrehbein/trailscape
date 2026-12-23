@@ -393,6 +393,34 @@ class SyncClientTest {
         assertEquals(plan(), result)
     }
 
+    /**
+     * Neue Touren aus Health Connect tragen den Fahrtbeginn als `updatedAt`:
+     * Nach einer Neuinstallation (gleiche IDs) gewinnt immer der Server.
+     */
+    @Test
+    fun `planSync - frisch importierte Health-Tour verliert gegen Bearbeitung und Loeschung, neue wird gepusht`() {
+        val start = 1_000L
+        val fresh = listOf("bearbeitet", "geloescht", "gleich", "neu").map { LocalRideSummary("hc-$it", updatedAt = start) }
+        val result = planSync(
+            local = fresh,
+            remote = listOf(
+                RemoteRideSummary("hc-bearbeitet", name = "Umbenannt", updatedAt = start + 5_000),
+                RemoteRideSummary("hc-geloescht", deleted = true, deletedAt = start + 5_000),
+                RemoteRideSummary("hc-gleich", name = "Gleich", updatedAt = start),
+            ),
+            tombstones = emptyList(),
+        )
+        assertEquals(
+            plan(
+                pushNew = listOf("hc-neu"),
+                pullUpdated = listOf("hc-bearbeitet"),
+                deleteLocal = listOf("hc-geloescht"),
+                tombstonesAfterSync = listOf(RideTombstone("hc-geloescht", deletedAt = start + 5_000)),
+            ),
+            result,
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Tombstone-Serialisierung
     // -------------------------------------------------------------------------
@@ -509,7 +537,7 @@ class SyncClientTest {
             store = store,
             deleteLocal = { deletedLocal.add(it) },
             listTombstones = { tombstones },
-            replaceTombstones = { tombstonesAfter = it },
+            updateTombstones = { tombstonesAfter = it(tombstones) },
             texts = CoreTextsDe,
         )
 
@@ -544,6 +572,132 @@ class SyncClientTest {
         assertEquals(1, result.deletedRemote)
         // 3 lokale - 1 geloescht + 0 neu gepullt.
         assertEquals(2, result.total)
+    }
+
+    // -----------------------------------------------------------------------
+    // Loeschungen, waehrend der Sync laeuft
+    // -----------------------------------------------------------------------
+
+    /** Kleiner Server- und Geraetestand; [onRequest] spielt die Nutzerin mitten im Sync. */
+    private inner class SyncRace(
+        localRides: List<Ride>,
+        tombstones: List<RideTombstone> = emptyList(),
+        private val remoteList: String,
+        private val remoteUpdatedAt: Long,
+        private val afterSave: (SyncRace) -> Unit = {},
+        private val onRequest: (SyncRace, HttpRequest) -> Unit = { _, _ -> },
+    ) {
+        val local = localRides.associateByTo(LinkedHashMap()) { it.id }
+        var tombstones = tombstones
+
+        /** Wie `AppViewModel.deleteRideForGood`: erst der Merkzettel, dann die Datei. */
+        fun userDeletes(id: String, at: Long) {
+            tombstones = tombstones.filterNot { it.id == id } + RideTombstone(id, at)
+            local.remove(id)
+        }
+
+        fun run(): SyncResult = syncRides(
+            listLocal = { local.values.map { it.toLocalRideSummary() } },
+            loadLocal = { local[it] },
+            saveLocal = {
+                local[it.id] = it
+                afterSave(this)
+            },
+            client = { request ->
+                onRequest(this, request)
+                when {
+                    request.url.endsWith("/api/rides") -> HttpResponse(200, remoteList)
+                    request.method == HttpMethod.GET -> {
+                        val id = request.url.substringAfterLast('/')
+                        HttpResponse(200, ride(id, updatedAt = remoteUpdatedAt).toJson().toString())
+                    }
+                    else -> HttpResponse(204, "")
+                }
+            },
+            store = FakeKeyValueStore(
+                mapOf("trailscape.sync" to """{"url":"https://sync.example.com","token":"secret"}"""),
+            ),
+            deleteLocal = { local.remove(it) },
+            listTombstones = { tombstones },
+            updateTombstones = { tombstones = it(tombstones) },
+            texts = CoreTextsDe,
+        )
+    }
+
+    @Test
+    fun `ein waehrend des Syncs angelegter Tombstone ueberlebt`() {
+        val race = SyncRace(
+            localRides = listOf(ride("bleibt", updatedAt = 9000), ride("weg", updatedAt = 1000)),
+            tombstones = listOf(RideTombstone("alt", 500)),
+            remoteList = """[{"id":"weg","updatedAt":1000}]""",
+            remoteUpdatedAt = 1000,
+        ) { race, request ->
+            // Mitten im Hochladen einer anderen Tour loescht die Nutzerin „weg".
+            if (request.method == HttpMethod.PUT) race.userDeletes("weg", at = 7000)
+        }
+        race.run()
+
+        assertEquals(setOf(RideTombstone("alt", 500), RideTombstone("weg", 7000)), race.tombstones.toSet())
+        // Der naechste Lauf traegt die Loeschung zum Server, statt sie zurueckzuholen.
+        assertEquals(1, race.run().deletedRemote)
+        assertEquals(setOf("bleibt"), race.local.keys)
+    }
+
+    @Test
+    fun `eine waehrend des Downloads geloeschte Tour wird nicht wieder gespeichert`() {
+        val race = SyncRace(
+            localRides = listOf(ride("a", updatedAt = 1000)),
+            remoteList = """[{"id":"a","updatedAt":5000}]""",
+            remoteUpdatedAt = 5000,
+            afterSave = { throw AssertionError("darf nicht gespeichert werden") },
+        ) { race, request ->
+            if (request.url.endsWith("/a")) race.userDeletes("a", at = 7000)
+        }
+        val result = race.run()
+
+        assertTrue(race.local.isEmpty())
+        assertEquals(listOf(RideTombstone("a", 7000)), race.tombstones)
+        assertEquals(0, result.pulled)
+        assertEquals(0, result.updated)
+        assertEquals(0, result.total)
+    }
+
+    @Test
+    fun `eine genau beim Speichern geloeschte Tour verschwindet wieder`() {
+        val race = SyncRace(
+            localRides = listOf(ride("a", updatedAt = 1000)),
+            remoteList = """[{"id":"a","updatedAt":5000}]""",
+            remoteUpdatedAt = 5000,
+            // Der Merkzettel ist schon da, die Datei hat der Sync gerade neu geschrieben.
+            afterSave = { it.tombstones = listOf(RideTombstone("a", 7000)) },
+        )
+        race.run()
+
+        assertTrue(race.local.isEmpty())
+        assertEquals(listOf(RideTombstone("a", 7000)), race.tombstones)
+    }
+
+    @Test
+    fun `mergeTombstonesAfterSync behaelt Neues und Geaendertes, verwirft Verfallenes`() {
+        val merged = mergeTombstonesAfterSync(
+            snapshot = listOf(RideTombstone("verfallen", 1), RideTombstone("erneut", 1), RideTombstone("alt", 1)),
+            current = listOf(
+                RideTombstone("verfallen", 1),
+                RideTombstone("erneut", 9),
+                RideTombstone("alt", 1),
+                RideTombstone("neu", 9),
+            ),
+            planned = listOf(RideTombstone("alt", 1), RideTombstone("erneut", 1), RideTombstone("remote", 5)),
+        )
+        assertEquals(
+            setOf(
+                RideTombstone("alt", 1),
+                RideTombstone("remote", 5),
+                RideTombstone("erneut", 9),
+                RideTombstone("neu", 9),
+            ),
+            merged.toSet(),
+        )
     }
 
     @Test

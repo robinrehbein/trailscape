@@ -2,10 +2,10 @@ package de.trailscape.app.widget
 
 import android.content.Context
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.data.loadEffectivePlan
 import de.trailscape.core.RideInfo
 import de.trailscape.core.TrainingPlan
 import de.trailscape.core.ZielSnapshot
-import de.trailscape.core.loadPlan
 import de.trailscape.core.ohneLaufendeTour
 import de.trailscape.core.rideFacts
 import de.trailscape.core.zielSnapshot
@@ -24,7 +24,7 @@ import java.time.ZoneId
  * bei einem Lesefehler kommt [WidgetState.Empty].
  */
 fun loadWidgetState(context: Context): WidgetState = runCatching {
-    val stand = ladeGeraetestand(context)
+    val stand = ladeGeraetestand(context, System.currentTimeMillis())
     buildWidgetState(
         rides = stand.rides,
         plan = stand.plan,
@@ -46,7 +46,7 @@ fun loadWidgetState(context: Context): WidgetState = runCatching {
  * `null` bei einem Lesefehler oder wenn es nichts zu zeigen gibt.
  */
 fun loadZielSnapshot(context: Context, laufendeTourId: String?, startedAtMs: Long): ZielSnapshot? = runCatching {
-    val stand = ladeGeraetestand(context)
+    val stand = ladeGeraetestand(context, startedAtMs)
     zielSnapshotZumStart(
         rides = stand.rides,
         plan = stand.plan,
@@ -90,22 +90,24 @@ internal fun zielSnapshotZumStart(
     return zielSnapshot(rideFacts(gespeichert, zoneDateOf), state.targetKm, state.riddenKm)
 }
 
-private class Geraetestand(
+internal class Geraetestand(
     val rides: List<RideInfo>,
+    /** Der wirksame Plan ([loadEffectivePlan]), wie auf „Heute". */
     val plan: TrainingPlan?,
     val zone: ZoneId,
     val shownTarget: ShownWeekTarget?,
 )
 
-private fun ladeGeraetestand(context: Context): Geraetestand {
+internal fun ladeGeraetestand(context: Context, nowMs: Long): Geraetestand {
     // Das Widget kann einen Prozess wecken, dessen Application gerade
     // erst hochfaehrt; `init` ist idempotent (siehe AppServices).
     AppServices.init(context)
+    // Zusammenfassungen genuegen: Die Rechnung braucht nur
+    // Kennzahlen und Zeitstempel, nie GPS-Punkte.
+    val rides = AppServices.rideStorage.listSummaries().summaries
     return Geraetestand(
-        // Zusammenfassungen genuegen: Die Rechnung braucht nur
-        // Kennzahlen und Zeitstempel, nie GPS-Punkte.
-        rides = AppServices.rideStorage.listSummaries().summaries,
-        plan = loadPlan(AppServices.trainingPlanStore),
+        rides = rides,
+        plan = loadEffectivePlan(rides, nowMs, AppServices.coreTexts()),
         zone = ZoneId.systemDefault(),
         shownTarget = ShownWeekTarget.decode(
             runCatching { AppServices.keyValueStore.getString(ShownWeekTarget.STORAGE_KEY) }.getOrNull(),

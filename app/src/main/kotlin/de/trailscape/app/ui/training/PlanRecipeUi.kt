@@ -137,7 +137,12 @@ private sealed interface ExportTarget {
  * [plan] ist der gespeicherte Plan (`null` ohne Plan).
  */
 @Composable
-fun PlanRecipeSection(appViewModel: AppViewModel, plan: TrainingPlan?, showTitle: Boolean = true) {
+fun PlanRecipeSection(
+    appViewModel: AppViewModel,
+    plan: TrainingPlan?,
+    displayPlan: TrainingPlan?,
+    showTitle: Boolean = true,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coreTexts = LocalCoreTexts.current
@@ -166,8 +171,8 @@ fun PlanRecipeSection(appViewModel: AppViewModel, plan: TrainingPlan?, showTitle
         }
     }
 
-    val exportableSessions = remember(plan) {
-        plan?.let { p ->
+    val exportableSessions = remember(displayPlan) {
+        displayPlan?.let { p ->
             val week = p.weeks.getOrNull(currentWeekIndex(p))
             week?.sessions.orEmpty().filter { recipeFromSession(it, null, null, coreTexts) != null }
         }.orEmpty()

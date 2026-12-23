@@ -300,11 +300,15 @@
     <string name="training_custom_workouts_eyebrow">Eigene Workouts</string>
     <string name="training_custom_workouts_title">Intervall-Builder &amp; ERG-Workouts</string>
     <string name="training_custom_workouts_empty" formatted="false">Erstelle eigene Intervall-Workouts mit % FTP und Ziel-Kadenz und starte sie direkt im Indoor-ERG-Modus.</string>
+    <string name="training_custom_workouts_deleted_status">Workout gelöscht</string>
+    <string name="training_custom_workouts_undo_action">Rückgängig</string>
     <string name="training_custom_workouts_create_action">Workout erstellen</string>
     <string name="training_custom_workouts_library_action">Bibliothek</string>
     <string name="training_custom_workouts_meta">%1$s · TSS %2$d · %3$d Blöcke</string>
     <!-- Plan-Tag verschieben & Outdoor-Workout (WP5) -->
     <string name="training_plan_move_day_cd">Einheit „%1$s“ auf anderen Tag verschieben</string>
     <string name="training_plan_move_day_title">Auf welchen Tag verschieben?</string>
+    <string name="training_plan_event_fixed_note">Zielevent: fester Termin, nicht verschiebbar</string>
+    <string name="training_plan_move_day_event">%1$s: Zielevent, fester Termin</string>
     <string name="training_workouts_start_outdoor">Draußen fahren</string>
 </resources>

@@ -113,8 +113,14 @@ dahinter (siehe [Selfhost-Sync](#selfhost-sync)).
   Aufzeichnung (Schalter unter Einstellungen → Strava, ab Werk aus). Ohne
   Verbindung geht nichts an Strava. Nur in Builds mit hinterlegten
   Strava-App-Zugangsdaten sichtbar
-- Backup: alle Touren, Trainingsprofil und Jahresziel als eine JSON-Datei
-  exportieren und wieder importieren
+- Backup: alle Touren, Trainingsprofil, Jahresziel, Tour-Notizen, Räder samt
+  Verschleiß, eigene Workouts und Spielstand (XP, Drops, Quests, Shop-Teile) als
+  eine JSON-Datei exportieren und wieder importieren. Vorhandene Touren, Notizen,
+  Räder und Workouts bleiben dabei unverändert; Profil, Jahresziel und Avatar
+  kommen aus der Datei. Der Spielstand wird zusammengeführt: Gezählt wird je
+  Gerät, XP und Drops anderer Geräte kommen zu den hiesigen dazu, werden nie
+  weniger und zählen auch bei doppeltem Import nur einmal; ausgegebene Drops
+  bringt ein älteres Backup nicht zurück
 
 **Karte & Planung**
 - MapLibre-Karte mit sechs Kartenstilen zur Auswahl (Straßenkarte, CyclOSM,

@@ -52,6 +52,13 @@
       beim Geraetewechsel NICHT mehr automatisch mit; der dokumentierte Weg
       dafuer ist der manuelle Backup-Export (Mehr → Daten & Backup). Die
       Touren unter `rides/` bleiben im Auto Backup enthalten.
+    * alle uebrigen SharedPreferences-Dateien — `PRIVACY.md` (Abschnitt 7)
+      nimmt sie ohne Ausnahme aus. Darunter Tour-Notizen, Anstrengung und
+      Raeder (`trailscape.gear_and_notes`) und der Spielstand
+      (`trailscape.indoor.progression`); die stehen dafuer im manuellen
+      Backup-Export. `MapboxSharedPreferences` legt MapLibre an. Eine neue
+      Prefs-Datei gehoert in ALLE drei Abschnitte (hier und zweimal in
+      data_extraction_rules.xml) — `BackupRulesTest` prueft das.
 -->
 <full-backup-content>
     <exclude domain="file" path="recording" />
@@ -66,4 +73,12 @@
     <!-- Indoor-Welten (docs/indoor.md): gross und jederzeit neu ladbar. -->
     <exclude domain="file" path="indoor" />
     <exclude domain="sharedpref" path="trailscape_prefs.xml" />
+    <exclude domain="sharedpref" path="trailscape_locale.xml" />
+    <exclude domain="sharedpref" path="trailscape.gear_and_notes.xml" />
+    <exclude domain="sharedpref" path="trailscape.game.meta.xml" />
+    <exclude domain="sharedpref" path="trailscape.indoor.workouts.xml" />
+    <exclude domain="sharedpref" path="trailscape.indoor.progression.xml" />
+    <exclude domain="sharedpref" path="trailscape.indoor.sound.xml" />
+    <exclude domain="sharedpref" path="trailscape.indoor.engine.xml" />
+    <exclude domain="sharedpref" path="MapboxSharedPreferences.xml" />
 </full-backup-content>

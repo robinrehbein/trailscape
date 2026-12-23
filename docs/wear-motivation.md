@@ -40,7 +40,7 @@ Stand: umgesetzt. Was es tut und wo:
   `WearListenerService`), gerade erreichbar ist und es Highlights gibt. Gerechnet:
   `rideHighlights(..., routeComparison = null, max = 2)` aus den Zusammenfassungen; Wochenziel über
   `weekTargetKmOutsideUi` (`ui/TodayRouteTarget.kt`: das zuletzt auf „Heute" gezeigte Ziel dieser
-  Woche, sonst `weekTarget` mit der rohen Planwoche bzw. `suggestWeeklyGoal`). Die Sätze kommen aus
+  Woche, sonst `weekTarget` mit der Woche des wirksamen Plans (`loadEffectivePlan`) bzw. `suggestWeeklyGoal`). Die Sätze kommen aus
   `rideHighlightText` (`ui/map/RideHighlights.kt`), das auch das Tourblatt rendert.
 - **Uhr**: `CommandListenerService` nimmt den Pfad an (eigener Intent-Filter im Uhr-Manifest —
   ohne ihn startet Play Services den Dienst für diesen Pfad nicht), `RecordingStatus.abschlussZeilen`

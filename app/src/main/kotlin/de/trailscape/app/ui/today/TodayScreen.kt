@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -182,7 +182,6 @@ fun TodayScreen(appViewModel: AppViewModel) {
     val formats = LocalAppFormats.current
     val language = LocalAppLanguage.current
     val insights by appViewModel.insights.collectAsStateWithLifecycle()
-    val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
     val ridesLoading by appViewModel.ridesLoading.collectAsStateWithLifecycle()
 
@@ -193,7 +192,7 @@ fun TodayScreen(appViewModel: AppViewModel) {
 
     // Plan, heutige Einheit, Tagesentscheidung und Angebot: dieselbe Rechnung
     // wie auf der Karte und im Losfahren-Dialog ([decideToday]). Der ANGEZEIGTE
-    // Plan ist von `:core` (adaptPlan) an die gefahrene Realitaet angepasst;
+    // Plan ist von `:core` (effectivePlan) angepasst, samt verschobener Tage;
     // der gespeicherte bleibt unveraendert.
     val decision = rememberTodayDecision(appViewModel, now)
     val displayPlan = decision.displayPlan
@@ -351,17 +350,17 @@ fun TodayScreen(appViewModel: AppViewModel) {
     val layoutClass = LocalWindowLayoutClass.current
     val showSettingsInHeader = !useNavigationRail(layoutClass)
     var showGameHub by rememberSaveable { mutableStateOf(false) }
-    var gameHubRevision by remember { mutableIntStateOf(0) }
     val gameMetaStore = remember(context) { de.trailscape.app.data.GameMetaStore(context) }
-    val riderProg = remember(gameHubRevision, rides.size) { gameMetaStore.loadProgression() }
-    val readyQuestCount = remember(rides, gameHubRevision, today) {
+    val game = de.trailscape.app.ui.components.rememberGameProgress(gameMetaStore)
+    val riderProg = game.progression
+    val readyQuestCount = remember(rides, game.claimedQuestIds, today) {
         de.trailscape.core.GameQuestsAndShop.dailyQuestsFor(
             date = today,
             rides = rides,
-            claimedIds = gameMetaStore.claimedQuestIds(),
+            claimedIds = game.claimedQuestIds,
         ).count { it.completed && !it.claimed }
     }
-    val unlockedBadgesCount = remember(rides, riderProg, gameHubRevision) {
+    val unlockedBadgesCount = remember(rides, riderProg, showGameHub) {
         val crowns = runCatching {
             de.trailscape.app.indoor.SegmentLeaderboardStore.read(AppServices.keyValueStore).entries.size
         }.getOrDefault(0)
@@ -731,11 +730,7 @@ fun TodayScreen(appViewModel: AppViewModel) {
     if (showGameHub) {
         de.trailscape.app.ui.components.DailyQuestsAndShopDialog(
             rides = rides,
-            onDismiss = {
-                showGameHub = false
-                gameHubRevision++
-            },
-            onProgressionChanged = { gameHubRevision++ },
+            onDismiss = { showGameHub = false },
         )
     }
 }
@@ -791,7 +786,7 @@ private fun TodayGamificationStrip(
                         shape = RoundedCornerShape(999.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.indoor_app_today_quest_ready_pill, readyQuests),
+                            text = pluralStringResource(R.plurals.indoor_app_today_quest_ready_count, readyQuests, readyQuests),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = de.trailscape.app.ui.theme.LocalAtlasColors.current.onAction,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

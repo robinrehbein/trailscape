@@ -115,7 +115,6 @@ import de.trailscape.app.record.setzeNavCourseUpAktiviert
 import de.trailscape.app.record.setzeSprachansagenAktiviert
 import de.trailscape.app.record.sprachansagenAktiviert
 import de.trailscape.app.record.vonBatterieoptimierungAusgenommen
-import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.routing.missingSegmentsFor
 import de.trailscape.app.routing.planRouteOfflineFirst
 import de.trailscape.app.ui.AppTab
@@ -159,9 +158,6 @@ import de.trailscape.core.NavState
 import de.trailscape.core.OutdoorGhostDelta
 import de.trailscape.core.OutdoorGhostTracker
 import de.trailscape.core.OutdoorSegmentTracker
-import de.trailscape.core.OutdoorWorkoutController
-import de.trailscape.core.OutdoorWorkoutCue
-import de.trailscape.core.OutdoorWorkoutSnapshot
 import de.trailscape.core.PlannedRoute
 import de.trailscape.core.RerouteController
 import de.trailscape.core.Ride
@@ -463,39 +459,9 @@ fun MapScreen(appViewModel: AppViewModel) {
     val speedKmh by RecordingRepository.speedKmh.collectAsStateWithLifecycle()
     val gpsSilentMinutes by RecordingRepository.gpsSilentMinutes.collectAsStateWithLifecycle()
     val recordingError by RecordingRepository.lastError.collectAsStateWithLifecycle()
-    var outdoorGameLoop by remember { mutableStateOf(de.trailscape.core.OutdoorGameLoop()) }
-    var outdoorGameState by remember { mutableStateOf(de.trailscape.core.OutdoorGameState()) }
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            outdoorGameLoop = de.trailscape.core.OutdoorGameLoop()
-            outdoorGameState = de.trailscape.core.OutdoorGameState()
-        } else if (outdoorGameState.sessionXp > 0L || outdoorGameState.sessionDrops > 0L) {
-            de.trailscape.app.data.GameMetaStore(context).addReward(
-                xp = outdoorGameState.sessionXp,
-                drops = outdoorGameState.sessionDrops,
-            )
-            outdoorGameState = de.trailscape.core.OutdoorGameState()
-        }
-    }
-    LaunchedEffect(isRecording, livePoints.size) {
-        if (!isRecording) return@LaunchedEffect
-        val pt = livePoints.lastOrNull() ?: return@LaunchedEffect
-        val prev = livePoints.getOrNull(livePoints.size - 2)
-        val gradePct = if (prev != null && pt.ele != null && prev.ele != null) {
-            val dM = de.trailscape.core.haversineM(prev, pt).coerceAtLeast(1.0)
-            ((pt.ele!! - prev.ele!!) / dM * 100.0).coerceIn(-25.0, 25.0)
-        } else {
-            0.0
-        }
-        outdoorGameState = outdoorGameLoop.update(
-            nowMs = System.currentTimeMillis(),
-            lat = pt.lat,
-            lon = pt.lon,
-            eleM = pt.ele,
-            distanceKm = recordedKm,
-            gradePct = gradePct,
-        )
-    }
+    // XP und Gebiete der Fahrt rechnet der `OutdoorRideCompanion` am Prozess mit —
+    // auch ohne diesen Screen. Hier wird nur gelesen.
+    val outdoorGameState by AppServices.outdoorRideCompanion.gameState.collectAsStateWithLifecycle()
 
     // Der Download laeuft ausserhalb der Komposition weiter (siehe
     // OfflineDownloadController) — hier wird nur sein Fortschritt gelesen.
@@ -1527,39 +1493,11 @@ fun MapScreen(appViewModel: AppViewModel) {
         }
     }
 
-    // Live-Outdoor-Intervalleinheit waehrend aktiver Aufzeichnung (WP5).
+    // Live-Outdoor-Intervalleinheit waehrend aktiver Aufzeichnung (WP5). Takt,
+    // Ueberspringen und Ansagen liegen im `OutdoorRideCompanion`; hier wird nur
+    // gelesen.
     val activeOutdoorWorkout by appViewModel.activeOutdoorWorkout.collectAsStateWithLifecycle()
-    val outdoorWorkoutCtrl = remember(activeOutdoorWorkout) {
-        activeOutdoorWorkout?.let { OutdoorWorkoutController(it.workout, it.ftpW) }
-    }
-    var outdoorWorkoutSnapshot by remember { mutableStateOf<OutdoorWorkoutSnapshot?>(null) }
-    var outdoorWorkoutSkipNonce by remember { mutableIntStateOf(0) }
-    val bleKanaele by BleSensors.kanaele.collectAsStateWithLifecycle()
-    val livePowerW = bleKanaele.leistung.wert?.takeIf { bleKanaele.leistung.aktiv }
-    LaunchedEffect(outdoorWorkoutCtrl, isRecording, elapsedMs, livePowerW, outdoorWorkoutSkipNonce) {
-        val ctrl = outdoorWorkoutCtrl
-        if (ctrl == null || !isRecording) {
-            if (ctrl == null) outdoorWorkoutSnapshot = null
-            return@LaunchedEffect
-        }
-        val (snap, cue) = ctrl.tick((elapsedMs / 1000L).toInt(), livePowerW)
-        outdoorWorkoutSnapshot = snap
-        if (cue != null) {
-            val phrase = when (cue) {
-                is OutdoorWorkoutCue.StepStarted -> context.getString(
-                    R.string.map_outdoor_workout_tts_step,
-                    cue.stepIndex + 1,
-                    cue.targetW,
-                )
-                is OutdoorWorkoutCue.Countdown10s -> context.getString(
-                    R.string.map_outdoor_workout_tts_next10,
-                    cue.nextTargetW,
-                )
-                OutdoorWorkoutCue.Finished -> context.getString(R.string.map_outdoor_workout_tts_done)
-            }
-            voiceNavigator.announceDirect(muted = !sprachansagenAn) { phrase }
-        }
-    }
+    val outdoorWorkoutSnapshot by AppServices.outdoorRideCompanion.workoutSnapshot.collectAsStateWithLifecycle()
 
     // Wird die navigierte Tour geloescht, endet die Navigation (wie in Dart).
     // Betrifft ausschliesslich eine Tour-Navigation (`rideId != null`) — die
@@ -4221,14 +4159,8 @@ fun MapScreen(appViewModel: AppViewModel) {
             gpsSilentMinutes = gpsSilentMinutes,
             liveSegment = liveSegmentState,
             outdoorWorkout = outdoorWorkoutSnapshot,
-            onSkipWorkoutStep = {
-                outdoorWorkoutCtrl?.skipStep((elapsedMs / 1000L).toInt())
-                outdoorWorkoutSkipNonce++
-            },
-            onStopWorkout = {
-                appViewModel.clearOutdoorWorkout()
-                outdoorWorkoutSnapshot = null
-            },
+            onSkipWorkoutStep = AppServices.outdoorRideCompanion::skipWorkoutStep,
+            onStopWorkout = appViewModel::clearOutdoorWorkout,
         )
     }
 

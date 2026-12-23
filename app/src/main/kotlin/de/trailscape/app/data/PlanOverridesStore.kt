@@ -40,10 +40,13 @@ class PlanOverridesStore(private val keyValueStore: KeyValueStore) {
         }
     }
 
-    private fun read(): List<PlanDayOverride> =
-        decodePlanDayOverrides(runCatching { keyValueStore.getString(STORAGE_KEY) }.getOrNull())
+    private fun read(): List<PlanDayOverride> = read(keyValueStore)
 
     companion object {
         const val STORAGE_KEY: String = "trailscape.plan.day_overrides"
+
+        /** Der gespeicherte Stand, fuer Stellen ohne ViewModel. Wirft nie. */
+        fun read(store: KeyValueStore): List<PlanDayOverride> =
+            decodePlanDayOverrides(runCatching { store.getString(STORAGE_KEY) }.getOrNull())
     }
 }

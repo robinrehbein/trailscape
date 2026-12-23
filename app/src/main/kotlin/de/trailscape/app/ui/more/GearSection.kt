@@ -1,5 +1,6 @@
 package de.trailscape.app.ui.more
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,12 +26,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,11 +48,15 @@ import de.trailscape.app.R
 import de.trailscape.app.data.GearAndNotesStore
 import de.trailscape.app.ui.components.AtlasCard
 import de.trailscape.app.ui.components.Eyebrow
+import de.trailscape.app.ui.components.showUndoSnackbar
+import de.trailscape.core.BikeComponent
 import de.trailscape.core.BikeGear
 import de.trailscape.core.BikeType
+import de.trailscape.core.ComponentKind
 import de.trailscape.core.GearTracking
 import de.trailscape.core.RideInfo
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 
 /**
  * # Raeder & Verschleiss (Einstellungen -> Ausrustung / Strava Gear)
@@ -60,6 +67,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun GearSectionCard(
     rides: List<RideInfo>,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -73,6 +81,36 @@ internal fun GearSectionCard(
     fun updateBikes(next: List<BikeGear>) {
         bikes = next
         store.saveBikes(next)
+    }
+
+    val scope = rememberCoroutineScope()
+    var undoJob by remember { mutableStateOf<Job?>(null) }
+    val undoLabel = stringResource(R.string.more_gear_undo_action)
+    val bikeDeletedText = stringResource(R.string.more_gear_deleted_status)
+    val componentResetText = stringResource(R.string.more_gear_reset_status)
+
+    fun offerUndo(message: String, onUndo: () -> Unit) {
+        undoJob = scope.showUndoSnackbar(snackbarHostState, undoJob, message, undoLabel, onUndo)
+    }
+
+    // Touren-Zuordnungen bleiben beim Loeschen liegen; mit derselben ID sind sie wieder gueltig.
+    fun deleteBike(bike: BikeGear) {
+        val index = bikes.indexOfFirst { it.id == bike.id }
+        updateBikes(bikes.filterNot { it.id == bike.id })
+        offerUndo(bikeDeletedText) {
+            if (bikes.none { it.id == bike.id }) {
+                updateBikes(bikes.toMutableList().apply { add(index.coerceIn(0, size), bike) })
+            }
+        }
+    }
+
+    fun replaceComponent(bikeId: String, component: BikeComponent) {
+        updateBikes(
+            bikes.map { b ->
+                if (b.id != bikeId) return@map b
+                b.copy(components = b.components.map { if (it.id == component.id) component else it })
+            },
+        )
     }
 
     AtlasCard(modifier = modifier.fillMaxWidth()) {
@@ -127,7 +165,7 @@ internal fun GearSectionCard(
                                 )
                             }
                             IconButton(
-                                onClick = { updateBikes(bikes.filterNot { it.id == bike.id }) },
+                                onClick = { deleteBike(bike) },
                             ) {
                                 Icon(
                                     Icons.Filled.Delete,
@@ -152,7 +190,8 @@ internal fun GearSectionCard(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = comp.name,
+                                    // Nach Art uebersetzt; der gespeicherte Name ist nur Altbestand.
+                                    text = stringResource(componentNameRes(comp.kind)),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.width(100.dp),
                                     maxLines = 1,
@@ -181,19 +220,14 @@ internal fun GearSectionCard(
                                 )
                                 IconButton(
                                     onClick = {
-                                        val updatedBike = bike.copy(
-                                            components = bike.components.map { c ->
-                                                if (c.id == comp.id) {
-                                                    c.copy(
-                                                        installedAtBikeKm = totalKm,
-                                                        installedAtEpochMs = System.currentTimeMillis(),
-                                                    )
-                                                } else {
-                                                    c
-                                                }
-                                            },
+                                        replaceComponent(
+                                            bike.id,
+                                            comp.copy(
+                                                installedAtBikeKm = totalKm,
+                                                installedAtEpochMs = System.currentTimeMillis(),
+                                            ),
                                         )
-                                        updateBikes(bikes.map { if (it.id == bike.id) updatedBike else it })
+                                        offerUndo(componentResetText) { replaceComponent(bike.id, comp) }
                                     },
                                 ) {
                                     Icon(
@@ -214,6 +248,8 @@ internal fun GearSectionCard(
         AddBikeDialog(
             isFirst = bikes.isEmpty(),
             onAdd = { newBike ->
+                // Sonst koennte das geloeschte Standardrad neben ein neues zurueckkehren.
+                undoJob?.cancel()
                 updateBikes(bikes + newBike)
                 showAddDialog = false
             },
@@ -291,6 +327,16 @@ private fun AddBikeDialog(
             }
         },
     )
+}
+
+@StringRes
+private fun componentNameRes(kind: ComponentKind): Int = when (kind) {
+    ComponentKind.CHAIN -> R.string.more_gear_component_chain
+    ComponentKind.TIRES -> R.string.more_gear_component_tires
+    ComponentKind.BRAKE_PADS -> R.string.more_gear_component_brake_pads
+    ComponentKind.CASSETTE -> R.string.more_gear_component_cassette
+    ComponentKind.BOTTOM_BRACKET -> R.string.more_gear_component_bottom_bracket
+    ComponentKind.BAR_TAPE -> R.string.more_gear_component_bar_tape
 }
 
 private fun bikeTypeLabel(type: BikeType, german: Boolean): String = when (type) {

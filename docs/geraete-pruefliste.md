@@ -155,6 +155,14 @@ gelten.
       weiter. Danach am Handy fortsetzen und beenden.
 - [ ] Am Handy beenden, sofort an der Uhr eine neue Aufzeichnung starten:
       Die neue läuft weiter.
+- [ ] **Uhr und Handy zeichnen dieselbe Fahrt auf**: Handy unterwegs außer Reichweite legen und
+      weiter aufzeichnen lassen, beide gemeinsam fahren. Nach dem Abgleich steht nur eine Tour in
+      der Liste, mit Puls. Handy mitten in der Fahrt ausschalten: Danach bleibt die vollständige
+      Tour der Uhr (war die Teiltour schon bei Strava, bleiben beide, die zweite geht nicht hoch).
+- [ ] Handy zeichnet allein auf, an der Uhr starten und noch beim Vorbereiten stoppen: Die Fahrt
+      am Handy läuft weiter.
+- [ ] An der Uhr mit dunklem Display fahren, dann pausieren: Die letzten Meter vor der Pause sind
+      in der Tour, die Zeit in der Pause nicht.
 - [ ] **Kachel hinzufügen**: Auf der Uhr in der Kachelauswahl „Serie & Wochenziel" anlegen. Vorschau
       sichtbar? Ohne vorherige Daten: „Noch keine Daten – Handy-App öffnen"; nach dem Öffnen der
       Handy-App erscheinen Serie und Kilometer.

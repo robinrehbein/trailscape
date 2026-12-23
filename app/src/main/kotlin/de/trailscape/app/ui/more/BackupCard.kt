@@ -27,11 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.data.BackupRestoreResult
+import de.trailscape.app.data.ErfolgeStore
 import de.trailscape.app.data.trailscapePrefs
-import de.trailscape.app.i18n.LocalCoreTexts
 import de.trailscape.app.i18n.UiText
 import de.trailscape.app.indoor.ClimbBestStore
 import de.trailscape.app.ui.AppViewModel
@@ -39,15 +40,16 @@ import de.trailscape.app.ui.UNREADABLE_FILE_MESSAGE
 import de.trailscape.app.ui.components.TrailscapePrimaryButton
 import de.trailscape.app.ui.components.TrailscapeSecondaryButton
 import de.trailscape.app.ui.withCause
+import de.trailscape.core.BackupData
 import de.trailscape.core.DiagEvent
 import de.trailscape.core.DiagLog
 import de.trailscape.core.FormatException
 import de.trailscape.core.backupFileName
-import de.trailscape.core.parseBackupJson
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,10 +88,8 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun BackupCardContent(appViewModel: AppViewModel) {
-    val coreTexts = LocalCoreTexts.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val rides by appViewModel.rides.collectAsStateWithLifecycle()
 
     var busy by remember { mutableStateOf(false) }
 
@@ -119,34 +119,41 @@ fun BackupCardContent(appViewModel: AppViewModel) {
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        // Nicht im Scope der Karte: Wer waehrend des Imports weiterblaettert
+        // oder das Geraet dreht, soll ihn weder abbrechen noch das Ergebnis
+        // verpassen. Der Anbieter wird deshalb ueber den App-Context geoeffnet.
+        val resolver = context.applicationContext.contentResolver
+        val readError = context.getString(R.string.more_backup_read_error)
+        appViewModel.viewModelScope.launch {
             busy = true
             try {
-                val raw = readTextFile(context, uri)
-                val data = parseBackupJson(raw, coreTexts)
-
-                val existingIds = rides.map { it.id }.toSet()
-                val newRides = data.rides.filter { it.id !in existingIds }
-                val skipped = data.rides.size - newRides.size
-
-                appViewModel.addRides(newRides)
-                data.profile?.let { appViewModel.setProfile(it) }
-                data.yearGoal?.let { appViewModel.restoreYearGoal(it) }
-                // Bestzeiten an Anstiegen (Indoor-Bergwertung): je Anstieg gewinnt die schnellere Zeit.
-                withContext(Dispatchers.IO) { ClimbBestStore.merge(AppServices.keyValueStore, data.climbBests) }
-                // Erfolge: zusammengefuehrt, nie ueberschrieben (`docs/erfolge.md`).
-                data.progress?.let { de.trailscape.app.data.ErfolgeStore.shared.restore(it) }
-                data.avatar?.let { appViewModel.restoreAvatar(it) }
-                DiagLog.shared.log(DiagEvent.BACKUP_IMPORT_OK, count = newRides.size.toLong())
-
-                appViewModel.showMessage(backupImportMessage(newRides.size, skipped, data.profile != null))
-            } catch (e: FormatException) {
-                DiagLog.shared.log(DiagEvent.BACKUP_IMPORT_FAILED, error = e)
-                appViewModel.showMessage(e.message ?: UNREADABLE_FILE_MESSAGE)
-            } catch (e: Exception) {
-                DiagLog.shared.log(DiagEvent.BACKUP_IMPORT_FAILED, error = e)
+                val result = appViewModel.restoreBackupRides {
+                    resolver.openInputStream(uri) ?: throw FormatException(UNREADABLE_FILE_MESSAGE)
+                }
+                val data = result.data
+                if (data == null) {
+                    DiagLog.shared.log(
+                        DiagEvent.BACKUP_IMPORT_FAILED,
+                        count = result.savedIds.size.toLong(),
+                        error = result.error,
+                    )
+                    appViewModel.showMessage(backupImportAbortedMessage(result, readError))
+                    return@launch
+                }
+                DiagLog.shared.log(DiagEvent.BACKUP_IMPORT_OK, count = result.savedIds.size.toLong())
+                val rest = runCatching { restoreBesidesRides(appViewModel, data) }
+                rest.exceptionOrNull()?.let { error ->
+                    if (error is CancellationException) throw error
+                    DiagLog.shared.log(DiagEvent.BACKUP_IMPORT_FAILED, error = error)
+                }
+                val message = backupImportMessage(
+                    imported = result.savedIds.size,
+                    skipped = result.alreadyPresent,
+                    profileRestored = rest.isSuccess && data.profile != null,
+                    unreadable = result.unreadable,
+                )
                 appViewModel.showMessage(
-                    withCause(context.getString(R.string.more_backup_read_error), e),
+                    if (rest.isSuccess) message else UiText.Res(R.string.more_backup_imported_rest_failed, listOf(message)),
                 )
             } finally {
                 busy = false
@@ -206,25 +213,58 @@ fun BackupCardContent(appViewModel: AppViewModel) {
     }
 }
 
+/** Uebernimmt alles ausser den Touren; wirft, wenn sich etwas nicht speichern liess. */
+private suspend fun restoreBesidesRides(appViewModel: AppViewModel, data: BackupData) {
+    data.profile?.let { appViewModel.setProfile(it) }
+    data.yearGoal?.let { appViewModel.restoreYearGoal(it) }
+    // Bestzeiten an Anstiegen (Indoor-Bergwertung): je Anstieg gewinnt die schnellere Zeit.
+    withContext(Dispatchers.IO) { ClimbBestStore.merge(AppServices.keyValueStore, data.climbBests) }
+    // Erfolge: zusammengefuehrt, nie ueberschrieben (`docs/erfolge.md`).
+    data.progress?.let { ErfolgeStore.shared.restore(it) }
+    data.avatar?.let { appViewModel.restoreAvatar(it) }
+    // Raeder, Notizen, eigene Workouts, Spielstand: fuellt nur, was hier fehlt.
+    appViewModel.restoreBackupExtras(data.extras)
+}
+
 /**
  * Die Meldung nach einem Backup-Import: „3 Touren importiert, 1 übersprungen
- * · Profil übernommen". Die Zahl der Touren bestimmt die Pluralform; das
- * uebernommene Profil haengt als eigener Teil hinten an.
+ * · 1 nicht lesbar · Profil übernommen". Die Zahl der Touren bestimmt die
+ * Pluralform; die uebrigen Teile haengen hinten an, wenn es sie gibt.
  */
-internal fun backupImportMessage(imported: Int, skipped: Int, profileRestored: Boolean): UiText {
-    val count = if (skipped > 0) {
+internal fun backupImportMessage(
+    imported: Int,
+    skipped: Int,
+    profileRestored: Boolean,
+    unreadable: Int = 0,
+): UiText {
+    var message: UiText = if (skipped > 0) {
         UiText.Plural(R.plurals.more_backup_imported_skipped_count, imported, listOf(imported, skipped))
     } else {
         UiText.Plural(R.plurals.more_backup_imported_count, imported)
     }
-    return if (profileRestored) UiText.Res(R.string.more_backup_imported_with_profile, listOf(count)) else count
+    if (unreadable > 0) {
+        message = UiText.Res(R.string.more_backup_imported_with_unreadable, listOf(message, unreadable))
+    }
+    return if (profileRestored) UiText.Res(R.string.more_backup_imported_with_profile, listOf(message)) else message
 }
 
-/** Liest die gewaehlte Datei komplett als UTF-8-Text. Laeuft auf [Dispatchers.IO]. */
-private suspend fun readTextFile(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
-    context.contentResolver.openInputStream(uri)?.use { stream ->
-        stream.readBytes().toString(Charsets.UTF_8)
-    } ?: throw FormatException(UNREADABLE_FILE_MESSAGE)
+/**
+ * Die Meldung nach einem abgebrochenen Import. Sind schon Touren gespeichert,
+ * nennt sie deren Zahl; sonst sagt sie, woran es lag.
+ *
+ * @param readError Satz fuer „Datei nicht lesbar", an den die Ursache kommt.
+ */
+internal fun backupImportAbortedMessage(result: BackupRestoreResult, readError: String): UiText {
+    val saved = result.savedIds.size
+    val error = result.error
+    return when {
+        result.saveFailed && saved > 0 -> UiText.Plural(R.plurals.more_backup_partial_save_count, saved)
+        result.saveFailed -> UiText.Res(R.string.more_backup_save_error)
+        saved > 0 -> UiText.Plural(R.plurals.more_backup_partial_read_count, saved)
+        error is OutOfMemoryError -> UiText.Res(R.string.more_backup_memory_error)
+        error is FormatException -> UiText.Plain(error.message ?: UNREADABLE_FILE_MESSAGE)
+        else -> UiText.Plain(withCause(readError, error))
+    }
 }
 
 /**

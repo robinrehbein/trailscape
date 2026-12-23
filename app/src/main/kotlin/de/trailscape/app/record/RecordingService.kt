@@ -37,6 +37,7 @@ import de.trailscape.app.sensors.BleNutzer
 import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.voice.VoiceAnnouncer
 import de.trailscape.app.wear.WearBridge
+import de.trailscape.app.wear.WearTourEingang
 import de.trailscape.app.widget.loadZielSnapshot
 import de.trailscape.core.AufzeichnungsZustand
 import de.trailscape.core.DiagEvent
@@ -529,6 +530,7 @@ class RecordingService : Service() {
         BleSensors.acquire(this, BleNutzer.AUFZEICHNUNG)
         meldeLebenszeichen(journal.touchHeartbeat(now))
         RecordingRepository.clearHeartRate()
+        AppServices.outdoorRideCompanion.onRecordingStarted(id)
         RecordingRepository.publishStarted(now, emptyList(), paused = false)
         ladeZielSnapshot(id, now)
         // Bestaetigung, dass wirklich aufgezeichnet wird — das Telefon steckt
@@ -624,6 +626,7 @@ class RecordingService : Service() {
         stromSeitMs = now
         letzterResubscribeMs = now
         meldeLebenszeichen(journal.touchHeartbeat(now))
+        AppServices.outdoorRideCompanion.onRecordingStarted(snapshot.id, snapshot.points)
         RecordingRepository.publishStarted(
             startedAtMs = snapshot.startedAtMs,
             points = snapshot.points,
@@ -816,9 +819,9 @@ class RecordingService : Service() {
                 // speichern ("Zu wenige GPS-Punkte.").
                 RecordingRepository.publishError(localized().getString(R.string.recording_error_too_few_points))
                 journal.discard()
-            } else if (trySave(ride)) {
-                savedId = ride.id
-                journal.discard()
+            } else {
+                savedId = trySave(ride)
+                if (savedId != null) journal.discard()
             }
             // Beim Speicherfehler bleibt das Journal liegen: der naechste
             // Aufruf von [recoverIfNeeded] versucht es erneut.
@@ -826,17 +829,20 @@ class RecordingService : Service() {
             journal.discard()
         }
 
+        // Erst nach dem Verwerfen des Journals: Stirbt der Prozess davor, gibt
+        // es lieber keine Gutschrift als eine doppelte.
+        AppServices.outdoorRideCompanion.onRecordingEnded()
         RecordingRepository.publishStopped(savedId)
         sendeZustandAnUhr()
         stopSelfSafely()
     }
 
-    private fun trySave(ride: Ride): Boolean = try {
-        rideStorage.saveRide(ride)
-        true
+    /** ID der Tour, unter der die Fahrt gespeichert ist (siehe [speichere]), oder `null` bei einem Fehler. */
+    private fun trySave(ride: Ride): String? = try {
+        speichere(this, rideStorage, ride)
     } catch (e: Exception) {
         RecordingRepository.publishError(localized().getString(R.string.recording_error_save_failed))
-        false
+        null
     }
 
     // ------------------------------------------------------------- Standort
@@ -1108,6 +1114,8 @@ class RecordingService : Service() {
         lastRecordedPoint?.let { vorheriger -> distanceM += haversineM(vorheriger, point) }
         lastRecordedPoint = point
         RecordingRepository.publishPoint(point, distanceM / 1000, filter.currentSpeedKmh)
+        val jetzt = System.currentTimeMillis()
+        AppServices.outdoorRideCompanion.onPoint(point, distanceM / 1000, elapsedMs(jetzt), jetzt)
         // Der Zaehler wandert auch bei ausgeschaltetem Unterschalter weiter
         // (siehe [MeilensteinAnsagen.pruefe]) — nur gesprochen wird dann nicht.
         val meilensteinKm = meilensteine.pruefe(distanceM / 1000)
@@ -1235,6 +1243,7 @@ class RecordingService : Service() {
         override fun run() {
             if (!active) return
             val now = System.currentTimeMillis()
+            AppServices.outdoorRideCompanion.onTick(elapsedMs(now))
             RecordingRepository.publishTick(
                 elapsedMs = elapsedMs(now),
                 speedKmh = filter.currentSpeedKmh,
@@ -1638,8 +1647,9 @@ class RecordingService : Service() {
             journal.close()
             journal.clearHeartbeat()
             val ride = snapshot?.let { buildRide(this, it, recovered = true) }
-            if (ride != null && trySave(ride)) {
-                RecordingRepository.publishFinishedRide(ride.id)
+            val savedId = ride?.let { trySave(it) }
+            if (savedId != null) {
+                RecordingRepository.publishFinishedRide(savedId)
                 journal.discard()
             } else if (ride == null) {
                 // Nichts Verwertbares im Journal (weniger als zwei Punkte).
@@ -1649,6 +1659,9 @@ class RecordingService : Service() {
             // naechsten Aufruf von [recoverIfNeeded] erneut versucht.
         }
 
+        // Wirkungslos, wenn die Aufzeichnung gar nicht erst zustande kam — ein
+        // vorgemerktes Workout bleibt dann fuer den naechsten Versuch stehen.
+        AppServices.outdoorRideCompanion.onRecordingEnded()
         RecordingRepository.publishStopped(null)
         sendeZustandAnUhr()
         stopSelfSafely()
@@ -1887,6 +1900,19 @@ class RecordingService : Service() {
             }
         }
 
+        /**
+         * Speichert die Tour, sofern nicht schon eine Uhr-Tour derselben Fahrt
+         * alles enthaelt (siehe [WearTourEingang.speichereTelefonTour]).
+         *
+         * @return die ID der Tour, unter der die Fahrt jetzt gespeichert ist.
+         */
+        private fun speichere(context: Context, rideStorage: RideStorage, ride: Ride): String {
+            AppServices.init(context)
+            return WearTourEingang.shared.speichereTelefonTour(ride, rideStorage, AppServices.tombstoneStore) {
+                WearTourEingang.hatSpuren(context, it)
+            }
+        }
+
         private fun finalizeClaimed(context: Context, rideStorage: RideStorage, file: File): Ride? {
             val snapshot = RecordingJournal.parse(file)
             val ride = snapshot?.let { buildRide(context, it, recovered = true) }
@@ -1903,9 +1929,9 @@ class RecordingService : Service() {
             }
 
             return try {
-                rideStorage.saveRide(ride)
+                val savedId = speichere(context, rideStorage, ride)
                 file.delete()
-                RecordingRepository.publishFinishedRide(ride.id)
+                RecordingRepository.publishFinishedRide(savedId)
                 // Nur die Punktzahl — die Tour selbst gehoert nicht ins Log.
                 DiagLog.shared.log(
                     if (snapshot.hadUnreadableLines) {
@@ -1915,7 +1941,7 @@ class RecordingService : Service() {
                     },
                     count = snapshot.points.size.toLong(),
                 )
-                ride
+                ride.takeIf { it.id == savedId }
             } catch (e: Exception) {
                 DiagLog.shared.log(DiagEvent.JOURNAL_RECOVERY_SAVE_FAILED, error = e)
                 // Datei bleibt liegen: naechster Versuch beim naechsten Start.

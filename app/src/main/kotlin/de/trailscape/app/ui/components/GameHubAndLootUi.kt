@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.data.PrefsKeyValueStore
 import de.trailscape.app.data.trailscapePrefs
@@ -70,6 +71,7 @@ import de.trailscape.app.ui.theme.tabular
 import de.trailscape.core.DailyQuest
 import de.trailscape.core.EverestProgress
 import de.trailscape.core.FamiliarRouteGroup
+import de.trailscape.core.GameProgress
 import de.trailscape.core.GameQuestsAndShop
 import de.trailscape.core.RideInfo
 import de.trailscape.core.RideLootSummary
@@ -80,10 +82,17 @@ import de.trailscape.core.TrailscapeBadge
 import de.trailscape.core.garage.RiderAvatar
 import de.trailscape.core.garage.RiderAvatarStore
 import de.trailscape.core.i18n.AppLanguage
-import de.trailscape.core.indoor.RiderProgression
 import java.time.LocalDate
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+/** Der aktuelle Spielstand; folgt jeder Aenderung, egal wer sie schreibt. */
+@Composable
+fun rememberGameProgress(store: GameMetaStore): GameProgress {
+    val initial = remember(store) { store.load() }
+    val game by remember(store) { store.progress }.collectAsStateWithLifecycle(initial)
+    return game
+}
 
 /**
  * 3-Tab-Dialog fuer **Tages-Quests**, **Abzeichen** (Route-Badges & Everest)
@@ -97,7 +106,6 @@ fun DailyQuestsAndShopDialog(
     initialTab: Int = 0,
     familiarGroups: List<FamiliarRouteGroup> = emptyList(),
     uniqueTilesCount: Int = 0,
-    onProgressionChanged: ((RiderProgression) -> Unit)? = null,
     onAvatarChanged: ((RiderAvatar) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -106,11 +114,10 @@ fun DailyQuestsAndShopDialog(
     val avatarStore = remember(appCtx) { RiderAvatarStore(PrefsKeyValueStore(trailscapePrefs(appCtx))) }
     val isGerman = LocalAppLanguage.current == AppLanguage.DE
     var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    var revision by remember { mutableIntStateOf(0) }
-
-    val progression = remember(revision) { store.loadProgression() }
-    val claimedIds = remember(revision) { store.claimedQuestIds() }
-    val ownedIds = remember(revision) { store.ownedItemIds() }
+    val game = rememberGameProgress(store)
+    val progression = game.progression
+    val claimedIds = game.claimedQuestIds
+    val ownedIds = game.ownedItemIds
     val lifetimeAscentM = remember(rides) { rides.filter { !it.planned }.sumOf { it.stats.ascentM } }
     val quests = remember(rides, claimedIds) {
         GameQuestsAndShop.dailyQuestsFor(
@@ -119,7 +126,7 @@ fun DailyQuestsAndShopDialog(
             claimedIds = claimedIds,
         )
     }
-    val totalCrowns = remember(revision) {
+    val totalCrowns = remember {
         runCatching { SegmentLeaderboardStore.read(AppServices.keyValueStore).entries.size }.getOrDefault(0)
     }
     val badges = remember(rides, progression, totalCrowns, uniqueTilesCount, familiarGroups) {
@@ -185,10 +192,8 @@ fun DailyQuestsAndShopDialog(
                                     quest = quest,
                                     german = isGerman,
                                     onClaim = {
-                                        val nextProg = store.claimQuest(quest)
-                                        onProgressionChanged?.invoke(nextProg)
+                                        store.claimQuest(quest)
                                         IndoorGameAudio.playXpChime()
-                                        revision++
                                     },
                                 )
                             }
@@ -231,7 +236,7 @@ fun DailyQuestsAndShopDialog(
                         ) {
                             items(GameQuestsAndShop.shopCatalog, key = { it.id }) { item ->
                                 val isOwned = item.id in ownedIds || store.isUnlockedForFree(item, lifetimeAscentM)
-                                val isEquipped = store.equippedItemId(item.category) == item.id
+                                val isEquipped = game.equippedItemIds[item.category] == item.id
                                 ShopItemCardRow(
                                     item = item,
                                     german = isGerman,
@@ -243,8 +248,6 @@ fun DailyQuestsAndShopDialog(
                                         if (isEquipped && item.isTron) {
                                             store.unequipCategory(ShopCategory.SPECIAL)
                                             GodotWorldBridge.enqueueTronMode(false)
-                                            onProgressionChanged?.invoke(store.loadProgression())
-                                            revision++
                                         } else if (store.buyOrEquip(item, lifetimeAscentM)) {
                                             if (item.isTron) {
                                                 GodotWorldBridge.enqueueTronMode(true, item.accentHex)
@@ -255,9 +258,7 @@ fun DailyQuestsAndShopDialog(
                                                 GodotWorldBridge.enqueueAvatar(updatedAvatar)
                                                 onAvatarChanged?.invoke(updatedAvatar)
                                             }
-                                            onProgressionChanged?.invoke(store.loadProgression())
                                             IndoorGameAudio.playPowerUpSound()
-                                            revision++
                                         }
                                     },
                                 )
