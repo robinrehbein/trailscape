@@ -111,4 +111,50 @@ class CustomWorkoutCodecTest {
         assertNull(CustomWorkoutCodec.decodeWorkoutOrNull("{bad"))
         assertNotNull(CustomWorkoutCodec.decodeWorkoutOrNull(CustomWorkoutCodec.encodeWorkout(sampleWorkout())))
     }
+
+    private fun imported(name: String, description: String, stepCount: Int): CustomWorkout =
+        CustomWorkout.fromLibraryWorkout(
+            LibraryWorkout(
+                id = "zwo_1",
+                nameDe = name,
+                nameEn = name,
+                descriptionDe = description,
+                descriptionEn = description,
+                category = WorkoutCategory.CUSTOM,
+                steps = List(stepCount) { ErgStep(ErgStepKind.WORK, 60, 0.9) },
+                isCustom = true,
+            ),
+        )
+
+    @Test
+    fun importTruncatesOverlongNameAndDescriptionToAValidWorkout() {
+        val workout = imported("n".repeat(200), "d".repeat(900), stepCount = 3)
+        assertEquals(CustomWorkoutCodec.MAX_NAME_LENGTH, workout.name.length)
+        assertEquals(CustomWorkoutCodec.MAX_DESCRIPTION_LENGTH, workout.description.length)
+        assertTrue(CustomWorkoutCodec.isValid(workout))
+    }
+
+    @Test
+    fun importTruncationDoesNotSplitSurrogatePairs() {
+        val bike = "\uD83D\uDEB4"
+        val workout = imported(
+            name = "n".repeat(CustomWorkoutCodec.MAX_NAME_LENGTH - 1) + bike,
+            description = "d".repeat(CustomWorkoutCodec.MAX_DESCRIPTION_LENGTH - 1) + bike,
+            stepCount = 1,
+        )
+        assertEquals("n".repeat(CustomWorkoutCodec.MAX_NAME_LENGTH - 1), workout.name)
+        assertEquals("d".repeat(CustomWorkoutCodec.MAX_DESCRIPTION_LENGTH - 1), workout.description)
+    }
+
+    @Test
+    fun importKeepsAllBlocksAndReportsTooMany() {
+        val workout = imported("Lang", "", stepCount = CustomWorkoutCodec.MAX_BLOCKS + 1)
+        assertEquals(CustomWorkoutCodec.MAX_BLOCKS + 1, workout.blocks.size)
+        assertEquals(
+            listOf<CustomWorkoutValidationError>(
+                CustomWorkoutValidationError.TooManyBlocks(CustomWorkoutCodec.MAX_BLOCKS),
+            ),
+            CustomWorkoutCodec.validate(workout),
+        )
+    }
 }

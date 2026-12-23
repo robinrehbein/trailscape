@@ -610,6 +610,7 @@
     <string name="indoor_app_workouts_builder_error_blocks">Add at least one interval block.</string>
     <string name="indoor_app_workouts_builder_error_invalid">Please check the block values.</string>
     <string name="indoor_app_workouts_saved_status">Saved workout “%1$s”.</string>
+    <string name="indoor_app_workouts_save_failed">The workout could not be saved.</string>
     <string name="indoor_app_hud_erg_cadence_target">Target cadence %1$d rpm</string>
     <string name="indoor_app_draft_badge">Drafting −%1$d%%</string>
     <string name="indoor_app_draft_watts_pill">Drafting · −%1$d W</string>

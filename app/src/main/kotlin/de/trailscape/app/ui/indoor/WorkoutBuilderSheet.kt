@@ -95,6 +95,7 @@ fun WorkoutBuilderSheet(
     onSave: (CustomWorkout) -> Unit,
     onStartErg: (CustomWorkout) -> Unit,
     onDismiss: () -> Unit,
+    saveError: String? = null,
 ) {
     val theme = MaterialTheme.colorScheme
     val formats = LocalAppFormats.current
@@ -346,7 +347,7 @@ fun WorkoutBuilderSheet(
                     }
                 }
 
-                validationError?.let { err ->
+                (validationError ?: saveError)?.let { err ->
                     Text(
                         text = err,
                         color = theme.error,

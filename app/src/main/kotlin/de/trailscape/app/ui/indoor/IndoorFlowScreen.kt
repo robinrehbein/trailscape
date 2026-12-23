@@ -611,6 +611,8 @@ private fun HomeStage(
         onProgressionChanged = vm::setInitialProgression,
         onAvatarChanged = { vm.refreshGaragePreferences() },
     )
+    var workoutSaveError by remember { mutableStateOf<String?>(null) }
+    val saveFailedText = stringResource(R.string.indoor_app_workouts_save_failed)
     if (showWorkouts) {
         WorkoutLibraryDialog(
             customWorkouts = customWorkouts,
@@ -625,12 +627,19 @@ private fun HomeStage(
                 showWorkouts = false
             },
             onSaveCustom = { wkt ->
-                coroutineScope.launch(Dispatchers.IO) { customStore.save(wkt) }
+                coroutineScope.launch {
+                    val saved = withContext(Dispatchers.IO) { customStore.trySave(wkt) }
+                    workoutSaveError = if (saved) null else saveFailedText
+                }
             },
             onDeleteCustom = { id ->
-                coroutineScope.launch(Dispatchers.IO) { customStore.delete(id) }
+                coroutineScope.launch(Dispatchers.IO) { runCatching { customStore.delete(id) } }
             },
-            onDismiss = { showWorkouts = false },
+            onDismiss = {
+                workoutSaveError = null
+                showWorkouts = false
+            },
+            saveError = workoutSaveError,
         )
     }
 }

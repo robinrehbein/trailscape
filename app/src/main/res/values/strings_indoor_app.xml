@@ -610,6 +610,7 @@
     <string name="indoor_app_workouts_builder_error_blocks">Füge mindestens einen Intervallblock hinzu.</string>
     <string name="indoor_app_workouts_builder_error_invalid">Bitte prüfe die Block-Einstellungen.</string>
     <string name="indoor_app_workouts_saved_status">Workout „%1$s“ gespeichert.</string>
+    <string name="indoor_app_workouts_save_failed">Das Workout konnte nicht gespeichert werden.</string>
     <string name="indoor_app_hud_erg_cadence_target">Ziel-Kadenz %1$d U/min</string>
     <string name="indoor_app_draft_badge">Windschatten −%1$d %%</string>
     <string name="indoor_app_draft_watts_pill">Windschatten · −%1$d W</string>

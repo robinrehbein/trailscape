@@ -508,13 +508,20 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             onDismiss = { showPrognosis = false },
         )
     }
+    var workoutSaveError by remember { mutableStateOf<String?>(null) }
+    val saveFailedText = stringResource(R.string.indoor_app_workouts_save_failed)
     if (showWorkoutBuilder) {
         WorkoutBuilderSheet(
             ftpW = effectiveFtpW,
             initialWorkout = editingCustomWorkout,
             onSave = { cw ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    // Bei Fehlschlag bleibt das Blatt offen, der Entwurf damit erhalten.
+                    if (!withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }) {
+                        workoutSaveError = saveFailedText
+                        return@launch
+                    }
+                    workoutSaveError = null
                     showWorkoutBuilder = false
                     editingCustomWorkoutId = null
                     snackbarHostState.showSnackbar(
@@ -524,16 +531,21 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
             },
             onStartErg = { cw ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                    val saved = withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }
+                    workoutSaveError = null
                     showWorkoutBuilder = false
                     editingCustomWorkoutId = null
+                    // Gefahren wird auch ungespeichert, die Meldung sagt es.
+                    if (!saved) scope.launch { snackbarHostState.showSnackbar(saveFailedText) }
                     appViewModel.requestIndoorWorkout(cw.toLibraryWorkout(), startImmediately = true)
                 }
             },
             onDismiss = {
+                workoutSaveError = null
                 showWorkoutBuilder = false
                 editingCustomWorkoutId = null
             },
+            saveError = workoutSaveError,
         )
     }
     if (showWorkoutLibrary) {
@@ -554,12 +566,19 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                 appViewModel.startOutdoorWorkout(wkt.toErgWorkout(german), effectiveFtpW)
             },
             onSaveCustom = { cw ->
-                scope.launch(Dispatchers.IO) { customWorkoutStore.save(cw) }
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) { customWorkoutStore.trySave(cw) }
+                    workoutSaveError = if (saved) null else saveFailedText
+                }
             },
             onDeleteCustom = { id ->
-                scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
+                scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.delete(id) } }
             },
-            onDismiss = { showWorkoutLibrary = false },
+            onDismiss = {
+                workoutSaveError = null
+                showWorkoutLibrary = false
+            },
+            saveError = workoutSaveError,
         )
     }
 }

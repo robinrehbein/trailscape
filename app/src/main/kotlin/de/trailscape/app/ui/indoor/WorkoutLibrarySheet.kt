@@ -72,6 +72,7 @@ import de.trailscape.app.R
 import de.trailscape.app.i18n.LocalAppLanguage
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.indoor.CustomWorkout
+import de.trailscape.core.indoor.CustomWorkoutCodec
 import de.trailscape.core.indoor.ErgStep
 import de.trailscape.core.indoor.LibraryWorkout
 import de.trailscape.core.indoor.WorkoutCategory
@@ -178,6 +179,7 @@ internal fun WorkoutLibraryDialog(
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
     onStartOutdoor: ((LibraryWorkout) -> Unit)? = null,
+    saveError: String? = null,
 ) {
     val german = LocalAppLanguage.current == AppLanguage.DE
     val context = LocalContext.current
@@ -204,7 +206,7 @@ internal fun WorkoutLibraryDialog(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error(readErrorText)
+                        ?: return@withContext null
                     val name = uri.lastPathSegment ?: "workout.zwo"
                     val parsed = WorkoutCodec.parseAuto(text, fileName = name, ftpW = ftpW)
                     CustomWorkout.fromLibraryWorkout(
@@ -212,14 +214,22 @@ internal fun WorkoutLibraryDialog(
                         idOverride = "custom_${System.currentTimeMillis()}",
                         german = german,
                         nowMs = System.currentTimeMillis(),
-                    )
+                    ).also {
+                        // Z. B. zu viele Abschnitte: melden statt still welche wegzulassen.
+                        require(CustomWorkoutCodec.isValid(it))
+                    }
                 }
+            }
+            if (result == null) {
+                importError = readErrorText
+                return@launch
             }
             result.onSuccess { custom ->
                 onSaveCustom(custom)
                 importError = null
-            }.onFailure { err ->
-                importError = err.message ?: importFailedText
+            }.onFailure {
+                // Parser-Meldungen sind deutsche Diagnose und gehoeren nicht in die Oberflaeche.
+                importError = importFailedText
             }
         }
     }
@@ -280,7 +290,7 @@ internal fun WorkoutLibraryDialog(
                         Text(stringResource(R.string.indoor_app_workouts_import), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                importError?.let { err ->
+                (importError ?: saveError)?.let { err ->
                     Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
 

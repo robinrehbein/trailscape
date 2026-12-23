@@ -129,6 +129,11 @@ data class CustomWorkout(
     )
 
     companion object {
+        /**
+         * Ueberlange Namen und Beschreibungen (z. B. aus `.zwo`-Dateien) werden
+         * gekuerzt. Die Bloecke bleiben vollstaendig — ob es zu viele sind,
+         * prueft der Aufrufer mit [CustomWorkoutCodec.validate].
+         */
         fun fromLibraryWorkout(
             workout: LibraryWorkout,
             idOverride: String? = null,
@@ -137,8 +142,11 @@ data class CustomWorkout(
             nowMs: Long = 0L,
         ): CustomWorkout {
             val resolvedId = idOverride ?: workout.id
-            val resolvedName = (nameOverride ?: workout.title(german)).trim().ifEmpty { "Workout" }
+            val resolvedName = (nameOverride ?: workout.title(german)).trim()
+                .truncated(CustomWorkoutCodec.MAX_NAME_LENGTH)
+                .ifEmpty { "Workout" }
             val resolvedDesc = workout.description(german).trim()
+                .truncated(CustomWorkoutCodec.MAX_DESCRIPTION_LENGTH)
             val blocks = workout.steps.mapIndexed { idx, step ->
                 CustomWorkoutBlock(
                     id = "${resolvedId}_b_$idx",
@@ -164,6 +172,13 @@ data class CustomWorkout(
             )
         }
     }
+}
+
+/** Kuerzt auf hoechstens [maxLength] Zeichen, ohne ein Surrogatpaar (Emoji) zu zerteilen. */
+private fun String.truncated(maxLength: Int): String {
+    if (length <= maxLength) return this
+    val end = if (this[maxLength - 1].isHighSurrogate()) maxLength - 1 else maxLength
+    return substring(0, end).trimEnd()
 }
 
 sealed interface CustomWorkoutValidationError {

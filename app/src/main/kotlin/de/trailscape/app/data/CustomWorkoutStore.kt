@@ -70,6 +70,9 @@ class CustomWorkoutStore(private val dir: File) {
         return updated
     }
 
+    /** Wie [save], meldet aber einen Fehlschlag (ungueltig, Speicher voll) statt zu werfen. */
+    fun trySave(workout: CustomWorkout): Boolean = runCatching { save(workout) }.isSuccess
+
     @Synchronized
     fun saveAllIfAbsent(workouts: List<CustomWorkout>): List<CustomWorkout> {
         if (workouts.isEmpty()) return ensureLoaded()
