@@ -1,6 +1,7 @@
 package de.trailscape.wear.record
 
 import de.trailscape.core.TrackPoint
+import de.trailscape.core.computeStats
 import de.trailscape.core.dekodiereWearRide
 import de.trailscape.core.dekodiereWearRideAck
 import de.trailscape.core.kodiereWearRide
@@ -127,5 +128,41 @@ class WearRideStoreTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    private fun tour(laufzeitMs: Long, points: List<TrackPoint>) = WearRideStore.baueStandaloneRide(
+        startMs = 0L,
+        laufzeitMs = laufzeitMs,
+        healthDistanzKm = 0.0,
+        points = points,
+        avgHrFallback = null,
+        maxHrFallback = null,
+        namePrefix = "Uhr-Tour",
+    )!!
+
+    /** 10 min Fahrt, 30 min Pause am selben Ort, 10 min Fahrt. */
+    private val mitPause = (0..10).map { TrackPoint(48.0 + it * 0.01, 9.0, time = it * 60_000L) } +
+        (10..20).map { TrackPoint(48.0 + it * 0.01, 9.0, time = (it + 30) * 60_000L) }
+
+    @Test
+    fun pauseZaehltNichtAlsFahrzeit() {
+        val stats = tour(laufzeitMs = 20 * 60_000L, points = mitPause).stats
+        assertEquals(20 * 60, stats.durationS)
+        assertEquals(20 * 60, stats.movingTimeS)
+        assertEquals(computeStats(mitPause).avgSpeedKmh!!, stats.avgSpeedKmh!!, 0.05)
+    }
+
+    @Test
+    fun schnittBeziehtSichWieAmTelefonAufDieZeitInBewegung() {
+        // Dieselbe Fahrt, aber die 30 min Stand wurden nicht als Pause gedrueckt.
+        val stats = tour(laufzeitMs = 50 * 60_000L, points = mitPause).stats
+        assertEquals(50 * 60, stats.durationS)
+        assertEquals(20 * 60, stats.movingTimeS)
+        assertEquals(computeStats(mitPause).avgSpeedKmh!!, stats.avgSpeedKmh!!, 0.05)
+    }
+
+    @Test
+    fun ohneLaufzeitGiltDieSpanneDerPunkte() {
+        assertEquals(50 * 60, tour(laufzeitMs = 0L, points = mitPause).stats.durationS)
     }
 }
