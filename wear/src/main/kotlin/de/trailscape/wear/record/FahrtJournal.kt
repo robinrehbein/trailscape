@@ -104,7 +104,7 @@ internal class FahrtJournal(verzeichnis: File, private val startMs: Long) {
      * [SCHREIB_INTERVALL_MS], ohne (kein GPS) seltener und nur, wenn die
      * Laufzeit vorangekommen ist — in einer Pause also gar nicht.
      */
-    fun schreibeWennFaellig(jetztMs: Long, stand: () -> Stand) = synchronized(this) {
+    fun schreibeWennFaellig(jetztMs: Long, stand: () -> Stand): Unit = synchronized(this) {
         val seitMs = jetztMs - letzterStandMs
         if (seitMs < SCHREIB_INTERVALL_MS) return
         if (puffer.isEmpty() && seitMs < INTERVALL_OHNE_PUNKTE_MS) return

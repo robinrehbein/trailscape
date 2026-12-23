@@ -80,7 +80,7 @@ internal object FahrtRettung {
                     )
                 }
                 val neu = ride != null && store.loadRide(ride.id) == null
-                if (neu) store.saveRide(ride!!, synced = false)
+                if (neu) store.saveRide(ride, synced = false)
                 datei.delete()
                 neu
             }.getOrDefault(false)
