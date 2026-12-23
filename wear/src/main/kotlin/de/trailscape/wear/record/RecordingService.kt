@@ -111,8 +111,9 @@ class RecordingService : Service() {
 
     private var startMs = 0L
     private var startElapsedMs = 0L
-    private var pausiertSeitMs: Long? = null
-    private var pausierteMs = 0L
+    /** Alle Zeiten [SystemClock.elapsedRealtime]. Unveraenderlich, darum ohne Sperre lesbar. */
+    @Volatile
+    private var pausen = Pausen()
 
     @Volatile
     private var laeuft = false
@@ -134,8 +135,10 @@ class RecordingService : Service() {
 
     /**
      * Die Uebung laeuft und das Telefon hat von DIESER Aufzeichnung ein
-     * [Befehl.START] bekommen. Vorher darf ein Fehlschlag kein `stopp` senden:
-     * Es beendete eine Fahrt, die auf dem Telefon unabhaengig laeuft.
+     * [Befehl.START] bekommen. Vorher darf weder ein Fehlschlag noch der
+     * Stopp-Knopf ein `stopp` senden: Es beendete eine Fahrt, die auf dem
+     * Telefon unabhaengig laeuft. Wegen dieser Uhr kann dort vorher keine
+     * laufen — nur [Befehl.START] startet sie, Sensordaten nie.
      */
     @Volatile
     private var startGemeldet = false
@@ -253,8 +256,7 @@ class RecordingService : Service() {
             if (!laeuft) return
             RecordingStatus.zuruecksetzen()
             distanzM = 0.0
-            pausierteMs = 0L
-            pausiertSeitMs = null
+            pausen = Pausen()
             letztesTempoMps = null
             letzteHf = null
             synchronized(punkteLock) {
@@ -386,8 +388,7 @@ class RecordingService : Service() {
     /** Pausenfreie Zeit seit dem Start der Uebung (0 waehrend des Vorwaermens). */
     private fun laufzeitBis(jetztElapsedMs: Long): Long {
         if (!startGemeldet) return 0L
-        val offen = pausiertSeitMs?.let { (jetztElapsedMs - it).coerceAtLeast(0L) } ?: 0L
-        return (jetztElapsedMs - startElapsedMs - pausierteMs - offen).coerceAtLeast(0L)
+        return (jetztElapsedMs - startElapsedMs - pausen.dauerBis(jetztElapsedMs)).coerceAtLeast(0L)
     }
 
     private fun aktuellerStand(): FahrtJournal.Stand = synchronized(punkteLock) {
@@ -469,9 +470,13 @@ class RecordingService : Service() {
             val genauigkeit = (punkt.accuracy as? LocationAccuracy)
                 ?.horizontalPositionErrorMeters
                 ?.takeIf { it.isFinite() && it >= 0.0 }
-            val zeitMs = boot.toEpochMilli() + punkt.timeDurationFromBoot.toMillis()
+            val gemessenMs = punkt.timeDurationFromBoot.toMillis()
+            val zeitMs = boot.toEpochMilli() + gemessenMs
 
-            val istPausiert = pausiertSeitMs != null || RecordingStatus.phase.value == RecordingStatus.Phase.PAUSIERT
+            // Nach der Messzeit, nicht nach der Ankunft: Beim Pausieren leert
+            // Health Services seinen Puffer, die letzten gefahrenen Meter
+            // kommen also erst danach an.
+            val istPausiert = pausen.enthaelt(gemessenMs)
             val genauigkeitOk = genauigkeit == null || genauigkeit <= 50.0
             if (!istPausiert && genauigkeitOk) {
                 val trackPunkt = synchronized(punkteLock) {
@@ -521,10 +526,11 @@ class RecordingService : Service() {
 
     private suspend fun pausiere() {
         stateMutex.withLock {
-            if (!laeuft || pausiertSeitMs != null || RecordingStatus.phase.value != RecordingStatus.Phase.LAEUFT) return
+            if (!laeuft || pausen.laeuft || RecordingStatus.phase.value != RecordingStatus.Phase.LAEUFT) return
+            // Vor dem Aufruf: Schon waehrend er laeuft, kommen gepufferte Punkte an.
+            pausen = pausen.beginne(SystemClock.elapsedRealtime())
             runCatching { recorder.pausieren() }
                 .onFailure { journal?.notiz(System.currentTimeMillis(), "pauseExercise fehlgeschlagen: $it") }
-            pausiertSeitMs = SystemClock.elapsedRealtime()
             journal?.notiz(System.currentTimeMillis(), "pausiert")
             RecordingStatus.pausierePraesenz()
             fahrtJournal?.schreibe(SystemClock.elapsedRealtime(), aktuellerStand())
@@ -535,12 +541,10 @@ class RecordingService : Service() {
 
     private suspend fun setzeFort() {
         stateMutex.withLock {
-            if (!laeuft) return
-            val seit = pausiertSeitMs ?: return
+            if (!laeuft || !pausen.laeuft) return
+            pausen = pausen.beende(SystemClock.elapsedRealtime())
             runCatching { recorder.fortsetzen() }
                 .onFailure { journal?.notiz(System.currentTimeMillis(), "resumeExercise fehlgeschlagen: $it") }
-            pausierteMs += SystemClock.elapsedRealtime() - seit
-            pausiertSeitMs = null
             journal?.notiz(System.currentTimeMillis(), "fortgesetzt")
             RecordingStatus.setzePraesenzFort()
             fahrtJournal?.schreibe(SystemClock.elapsedRealtime(), aktuellerStand())
@@ -556,7 +560,7 @@ class RecordingService : Service() {
      * @param telefonMelden `false` nur, wenn das Ende vom Telefon kommt
      *   ([ACTION_STOP_VOM_TELEFON]): Das Telefon hat dann schon beendet und
      *   gespeichert, ein `stopp` zurueck wuerde dort nur einen zweiten
-     *   Stopp-Durchlauf anstossen.
+     *   Stopp-Durchlauf anstossen. Vor [startGemeldet] wird nie gemeldet.
      */
     private suspend fun beendeVersuch(grund: String, telefonMelden: Boolean = true) {
         withContext(NonCancellable) {
@@ -631,7 +635,7 @@ class RecordingService : Service() {
 
                 // Transition UI immediately so Stop never blocks waiting on the network.
                 RecordingStatus.setzePhase(RecordingStatus.Phase.BEENDET)
-                if (telefonMelden) benachrichtigeTelefonSuspend(Befehl.STOPP)
+                if (telefonMelden && startGemeldet) benachrichtigeTelefonSuspend(Befehl.STOPP)
                 if (sollSyncStarten) {
                     kotlinx.coroutines.withTimeoutOrNull(3_000L) {
                         WearRideSync.synchronisiereAlle(applicationContext)

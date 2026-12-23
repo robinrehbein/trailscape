@@ -17,6 +17,7 @@ import de.trailscape.app.strava.StravaServices
 import de.trailscape.app.wear.WearAbschluss
 import de.trailscape.app.wear.WearTourEingang
 import de.trailscape.app.widget.WidgetUpdater
+import de.trailscape.core.StravaUploadState
 import kotlinx.coroutines.launch
 
 /**
@@ -69,13 +70,13 @@ class TrailscapeApplication : Application() {
                 RecordingRepository.finishedRides.collect { rideId ->
                     // Ein Fehler hier darf den Sammler nicht beenden, sonst
                     // fiele der Auto-Upload bis zum naechsten App-Start aus.
-                    runCatching { StravaServices.onRideFinished(rideId) }
+                    runCatching { reiheFuerStravaEin(rideId) }
                 }
             }
             AppServices.appScope.launch {
                 // Eigenstaendig auf der Uhr aufgezeichnete Touren.
                 WearTourEingang.shared.savedRides.collect { rideId ->
-                    runCatching { StravaServices.onRideFinished(rideId) }
+                    runCatching { reiheFuerStravaEin(rideId) }
                 }
             }
         }
@@ -90,6 +91,16 @@ class TrailscapeApplication : Application() {
                 settings = AppServices.reminderStore.readSettings(),
             )
         }
+    }
+
+    /** Auto-Upload, aber nie beide Aufzeichnungen derselben Fahrt (siehe [WearTourEingang.reiheFuerStravaEin]). */
+    private fun reiheFuerStravaEin(rideId: String) {
+        WearTourEingang.shared.reiheFuerStravaEin(
+            rideId = rideId,
+            storage = AppServices.rideStorage,
+            beiStrava = { id -> StravaServices.recordFor(id)?.let { it.state != StravaUploadState.FAILED } == true },
+            einreihen = StravaServices::onRideFinished,
+        )
     }
 
     /**

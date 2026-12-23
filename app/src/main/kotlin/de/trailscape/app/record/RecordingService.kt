@@ -37,6 +37,7 @@ import de.trailscape.app.sensors.BleNutzer
 import de.trailscape.app.sensors.BleSensors
 import de.trailscape.app.voice.VoiceAnnouncer
 import de.trailscape.app.wear.WearBridge
+import de.trailscape.app.wear.WearTourEingang
 import de.trailscape.app.widget.loadZielSnapshot
 import de.trailscape.core.AufzeichnungsZustand
 import de.trailscape.core.DiagEvent
@@ -818,9 +819,9 @@ class RecordingService : Service() {
                 // speichern ("Zu wenige GPS-Punkte.").
                 RecordingRepository.publishError(localized().getString(R.string.recording_error_too_few_points))
                 journal.discard()
-            } else if (trySave(ride)) {
-                savedId = ride.id
-                journal.discard()
+            } else {
+                savedId = trySave(ride)
+                if (savedId != null) journal.discard()
             }
             // Beim Speicherfehler bleibt das Journal liegen: der naechste
             // Aufruf von [recoverIfNeeded] versucht es erneut.
@@ -836,12 +837,12 @@ class RecordingService : Service() {
         stopSelfSafely()
     }
 
-    private fun trySave(ride: Ride): Boolean = try {
-        rideStorage.saveRide(ride)
-        true
+    /** ID der Tour, unter der die Fahrt gespeichert ist (siehe [speichere]), oder `null` bei einem Fehler. */
+    private fun trySave(ride: Ride): String? = try {
+        speichere(this, rideStorage, ride)
     } catch (e: Exception) {
         RecordingRepository.publishError(localized().getString(R.string.recording_error_save_failed))
-        false
+        null
     }
 
     // ------------------------------------------------------------- Standort
@@ -1646,8 +1647,9 @@ class RecordingService : Service() {
             journal.close()
             journal.clearHeartbeat()
             val ride = snapshot?.let { buildRide(this, it, recovered = true) }
-            if (ride != null && trySave(ride)) {
-                RecordingRepository.publishFinishedRide(ride.id)
+            val savedId = ride?.let { trySave(it) }
+            if (savedId != null) {
+                RecordingRepository.publishFinishedRide(savedId)
                 journal.discard()
             } else if (ride == null) {
                 // Nichts Verwertbares im Journal (weniger als zwei Punkte).
@@ -1898,6 +1900,19 @@ class RecordingService : Service() {
             }
         }
 
+        /**
+         * Speichert die Tour, sofern nicht schon eine Uhr-Tour derselben Fahrt
+         * alles enthaelt (siehe [WearTourEingang.speichereTelefonTour]).
+         *
+         * @return die ID der Tour, unter der die Fahrt jetzt gespeichert ist.
+         */
+        private fun speichere(context: Context, rideStorage: RideStorage, ride: Ride): String {
+            AppServices.init(context)
+            return WearTourEingang.shared.speichereTelefonTour(ride, rideStorage, AppServices.tombstoneStore) {
+                WearTourEingang.hatSpuren(context, it)
+            }
+        }
+
         private fun finalizeClaimed(context: Context, rideStorage: RideStorage, file: File): Ride? {
             val snapshot = RecordingJournal.parse(file)
             val ride = snapshot?.let { buildRide(context, it, recovered = true) }
@@ -1914,9 +1929,9 @@ class RecordingService : Service() {
             }
 
             return try {
-                rideStorage.saveRide(ride)
+                val savedId = speichere(context, rideStorage, ride)
                 file.delete()
-                RecordingRepository.publishFinishedRide(ride.id)
+                RecordingRepository.publishFinishedRide(savedId)
                 // Nur die Punktzahl — die Tour selbst gehoert nicht ins Log.
                 DiagLog.shared.log(
                     if (snapshot.hadUnreadableLines) {
@@ -1926,7 +1941,7 @@ class RecordingService : Service() {
                     },
                     count = snapshot.points.size.toLong(),
                 )
-                ride
+                ride.takeIf { it.id == savedId }
             } catch (e: Exception) {
                 DiagLog.shared.log(DiagEvent.JOURNAL_RECOVERY_SAVE_FAILED, error = e)
                 // Datei bleibt liegen: naechster Versuch beim naechsten Start.

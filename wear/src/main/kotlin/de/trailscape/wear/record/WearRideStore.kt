@@ -4,6 +4,7 @@ import android.content.Context
 import de.trailscape.core.Ride
 import de.trailscape.core.RideStats
 import de.trailscape.core.TrackPoint
+import de.trailscape.core.UHR_TOUR_PREFIX
 import de.trailscape.core.computeStats
 import java.io.File
 import java.io.FileOutputStream
@@ -288,7 +289,7 @@ internal class WearRideStore(private val ridesDir: File) {
 
             val datum = SimpleDateFormat("dd.MM. HH:mm", Locale.getDefault()).format(Date(startMs))
             return Ride(
-                id = "wear-$startMs",
+                id = "$UHR_TOUR_PREFIX$startMs",
                 name = "$namePrefix · $datum",
                 createdAt = startMs,
                 stats = stats,

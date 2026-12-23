@@ -93,7 +93,10 @@ class WearListenerService : WearableListenerService() {
             val bytes = fd.inputStream.use { it.readBytes() }
             val ride = dekodiereWearRide(bytes)
             AppServices.init(applicationContext)
-            WearTourEingang.shared.nimmAuf(ride, AppServices.rideStorage)
+            // Auch eine verworfene Tour wird bestaetigt, sonst schickte die Uhr sie ewig.
+            WearTourEingang.shared.nimmAuf(ride, AppServices.rideStorage, AppServices.tombstoneStore) {
+                WearTourEingang.hatSpuren(applicationContext, it)
+            }
             if (!sourceNodeId.isNullOrBlank()) {
                 runCatching {
                     Tasks.await(

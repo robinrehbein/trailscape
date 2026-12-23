@@ -314,6 +314,7 @@ class MainActivity : FragmentActivity(), org.godotengine.godot.GodotHost {
         val appViewModel = ViewModelProvider(this)[AppViewModel::class.java]
         lifecycleScope.launch { IndoorRideHost.shared.savedRides.collect { appViewModel.onIndoorRideSaved(it) } }
         lifecycleScope.launch { WearTourEingang.shared.savedRides.collect { appViewModel.onWatchRideSaved() } }
+        lifecycleScope.launch { WearTourEingang.shared.bestandGeaendert.collect { appViewModel.onWatchRideSaved() } }
     }
 
     /**
