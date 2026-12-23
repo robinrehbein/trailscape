@@ -322,23 +322,50 @@ object CustomWorkoutCodec {
         if (workout.updatedAtMs > 0L) {
             put("updatedAtMs", workout.updatedAtMs)
         }
-        put(
-            "blocks",
-            buildJsonArray {
-                workout.blocks.forEachIndexed { idx, block ->
-                    add(
-                        buildJsonObject {
-                            val blockId = block.id.ifBlank { "${workout.id}_b_$idx" }
-                            put("id", blockId)
-                            put("type", block.type.jsonName)
-                            put("ftpPercent", block.ftpPercent)
-                            put("durationS", block.durationS)
-                            block.targetCadenceRpm?.let { put("targetCadenceRpm", it) }
-                        },
-                    )
-                }
-            },
-        )
+        put("blocks", blocksToJson(workout.id, workout.blocks))
+    }
+
+    private fun blocksToJson(workoutId: String, blocks: List<CustomWorkoutBlock>): JsonArray = buildJsonArray {
+        blocks.forEachIndexed { idx, block ->
+            add(
+                buildJsonObject {
+                    put("id", block.id.ifBlank { "${workoutId}_b_$idx" })
+                    put("type", block.type.jsonName)
+                    put("ftpPercent", block.ftpPercent)
+                    put("durationS", block.durationS)
+                    block.targetCadenceRpm?.let { put("targetCadenceRpm", it) }
+                },
+            )
+        }
+    }
+
+    private fun parseBlocks(workoutId: String, array: JsonArray): List<CustomWorkoutBlock>? {
+        val blocks = array.mapIndexedNotNull { idx, el ->
+            val bo = el as? JsonObject ?: return@mapIndexedNotNull null
+            val type = CustomBlockType.fromJsonName(bo.str("type")) ?: return@mapIndexedNotNull null
+            val ftpPct = bo.int("ftpPercent") ?: return@mapIndexedNotNull null
+            val durationS = bo.int("durationS") ?: return@mapIndexedNotNull null
+            CustomWorkoutBlock(
+                id = bo.str("id")?.takeIf { it.isNotBlank() } ?: "${workoutId}_b_$idx",
+                type = type,
+                ftpPercent = ftpPct,
+                durationS = durationS,
+                targetCadenceRpm = bo.int("targetCadenceRpm"),
+            )
+        }
+        return blocks.takeIf { it.size == array.size }
+    }
+
+    /**
+     * Bloecke eines Editor-Entwurfs, bewusst ohne Validierung: Auch ein noch
+     * unfertiger Stand muss eine Drehung oder einen Prozessneustart ueberleben.
+     */
+    fun encodeDraftBlocks(blocks: List<CustomWorkoutBlock>): String = blocksToJson("draft", blocks).toString()
+
+    /** Gegenstueck zu [encodeDraftBlocks]; `null`, wenn der Text nicht lesbar ist. */
+    fun decodeDraftBlocks(jsonText: String): List<CustomWorkoutBlock>? {
+        val array = runCatching { Json.parseToJsonElement(jsonText) as? JsonArray }.getOrNull() ?: return null
+        return parseBlocks("draft", array)
     }
 
     private fun parseWorkoutObject(obj: JsonObject): CustomWorkout? {
@@ -348,22 +375,7 @@ object CustomWorkoutCodec {
         val createdAtMs = obj.lng("createdAtMs") ?: 0L
         val updatedAtMs = obj.lng("updatedAtMs") ?: createdAtMs
         val blocksArr = obj["blocks"] as? JsonArray ?: return null
-        val blocks = blocksArr.mapIndexedNotNull { idx, el ->
-            val bo = el as? JsonObject ?: return@mapIndexedNotNull null
-            val type = CustomBlockType.fromJsonName(bo.str("type")) ?: return@mapIndexedNotNull null
-            val ftpPct = bo.int("ftpPercent") ?: return@mapIndexedNotNull null
-            val durationS = bo.int("durationS") ?: return@mapIndexedNotNull null
-            val cadence = bo.int("targetCadenceRpm")
-            val blockId = bo.str("id")?.takeIf { it.isNotBlank() } ?: "${id}_b_$idx"
-            CustomWorkoutBlock(
-                id = blockId,
-                type = type,
-                ftpPercent = ftpPct,
-                durationS = durationS,
-                targetCadenceRpm = cadence,
-            )
-        }
-        if (blocks.size != blocksArr.size) return null
+        val blocks = parseBlocks(id, blocksArr) ?: return null
         val candidate = CustomWorkout(
             id = id,
             name = name,

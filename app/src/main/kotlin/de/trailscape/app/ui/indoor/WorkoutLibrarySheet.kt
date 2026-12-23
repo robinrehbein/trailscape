@@ -51,6 +51,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -164,6 +166,11 @@ internal fun WorkoutProfileGraph(
     }
 }
 
+private val EditingWorkoutSaver = Saver<CustomWorkout?, String>(
+    save = { it?.let { workout -> runCatching { CustomWorkoutCodec.encodeWorkout(workout) }.getOrNull() } },
+    restore = { CustomWorkoutCodec.decodeWorkoutOrNull(it) },
+)
+
 /**
  * Dialog/Blatt fuer die Workout-Bibliothek (20 Vorlagen + eigene + `.zwo`/`.mrc`/`.erg`-Import
  * + vollwertiger Workout-Builder + FTP-Stufentest + 1-Tap „ERG starten“).
@@ -188,8 +195,11 @@ internal fun WorkoutLibraryDialog(
     val readErrorText = stringResource(R.string.indoor_app_workouts_import_read_error)
     val importFailedText = stringResource(R.string.indoor_app_workouts_import_failed)
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
-    var showBuilder by remember { mutableStateOf(false) }
-    var editingWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
+    // Saveable, damit auch der Entwurf im Builder eine Drehung uebersteht.
+    var showBuilder by rememberSaveable { mutableStateOf(false) }
+    var editingWorkout by rememberSaveable(stateSaver = EditingWorkoutSaver) {
+        mutableStateOf<CustomWorkout?>(null)
+    }
     var pendingDelete by remember { mutableStateOf<LibraryWorkout?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 

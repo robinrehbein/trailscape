@@ -586,6 +586,10 @@
     <string name="indoor_app_workouts_select_action">Auswählen</string>
     <string name="indoor_app_workouts_builder_edit_title">Workout bearbeiten</string>
     <string name="indoor_app_workouts_builder_close_cd">Builder schließen</string>
+    <string name="indoor_app_workouts_builder_discard_title">Änderungen verwerfen?</string>
+    <string name="indoor_app_workouts_builder_discard_body">Deine Änderungen an diesem Workout sind noch nicht gespeichert.</string>
+    <string name="indoor_app_workouts_builder_discard_action">Verwerfen</string>
+    <string name="indoor_app_workouts_builder_keep_action">Weiter bearbeiten</string>
     <string name="indoor_app_workouts_builder_desc">Beschreibung (optional)</string>
     <string name="indoor_app_workouts_builder_save">Speichern</string>
     <string name="indoor_app_workouts_builder_start_erg">ERG starten</string>

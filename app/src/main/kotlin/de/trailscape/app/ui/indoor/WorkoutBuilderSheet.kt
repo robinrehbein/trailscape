@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -50,10 +52,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +86,7 @@ import de.trailscape.core.indoor.CustomWorkoutBlock
 import de.trailscape.core.indoor.CustomWorkoutCodec
 import de.trailscape.core.indoor.CustomWorkoutValidationError
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * Interaktiver Bottom-Sheet-Editor fuer eigene Intervall-Workouts:
@@ -103,24 +111,29 @@ fun WorkoutBuilderSheet(
     val safeFtpW = ftpW.takeIf { it.isFinite() && it > 40.0 } ?: 220.0
 
     val defaultName = stringResource(R.string.indoor_app_workouts_builder_default_name)
-    val workoutId = remember(initialWorkout?.id) {
+    // Alles Bearbeitete liegt in rememberSaveable und uebersteht so Drehung und Prozessneustart.
+    val workoutId = rememberSaveable {
         initialWorkout?.id?.takeIf { it.isNotBlank() } ?: "custom_${System.currentTimeMillis()}"
     }
-    var name by remember(workoutId) { mutableStateOf(initialWorkout?.name ?: defaultName) }
-    var description by remember(workoutId) { mutableStateOf(initialWorkout?.description.orEmpty()) }
-    var seq by remember(workoutId) { mutableIntStateOf((initialWorkout?.blocks?.size ?: 5) + 1) }
+    // Stand beim Oeffnen (Name, Beschreibung, Bloecke): Massstab fuer „geaendert?".
+    val baseline = rememberSaveable {
+        val seed = initialWorkout?.blocks?.takeIf { it.isNotEmpty() } ?: defaultTemplateBlocks(workoutId)
+        arrayListOf(
+            initialWorkout?.name ?: defaultName,
+            initialWorkout?.description.orEmpty(),
+            CustomWorkoutCodec.encodeDraftBlocks(
+                seed.mapIndexed { idx, b -> if (b.id.isBlank()) b.copy(id = "${workoutId}_b_$idx") else b },
+            ),
+        )
+    }
+    var name by rememberSaveable { mutableStateOf(baseline[0]) }
+    var description by rememberSaveable { mutableStateOf(baseline[1]) }
+    var seq by rememberSaveable { mutableIntStateOf((initialWorkout?.blocks?.size ?: 5) + 1) }
 
-    val blocks = remember(workoutId) {
-        mutableStateListOf<CustomWorkoutBlock>().apply {
-            val seed = initialWorkout?.blocks?.takeIf { it.isNotEmpty() } ?: defaultTemplateBlocks(workoutId)
-            seed.forEachIndexed { idx, b ->
-                add(if (b.id.isBlank()) b.copy(id = "${workoutId}_b_$idx") else b)
-            }
-        }
+    val blocks = rememberSaveable(saver = DraftBlocksSaver) {
+        CustomWorkoutCodec.decodeDraftBlocks(baseline[2]).orEmpty().toMutableStateList()
     }
-    var selectedIndex by remember(workoutId) {
-        mutableIntStateOf(if (blocks.size > 1) 1 else 0)
-    }
+    var selectedIndex by rememberSaveable { mutableIntStateOf(if (blocks.size > 1) 1 else 0) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val effectiveSelected = selectedIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
@@ -157,9 +170,34 @@ fun WorkoutBuilderSheet(
         return null
     }
 
+    val changed = name != baseline[0] ||
+        description != baseline[1] ||
+        CustomWorkoutCodec.encodeDraftBlocks(blocks) != baseline[2]
+    val currentChanged by rememberUpdatedState(changed)
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    // Wischen und Tippen daneben: Das Blatt bleibt stehen, solange nicht verworfen wurde.
+    // Die Funktion muss dieselbe bleiben, sonst legt Compose den Blattzustand neu an.
+    val mayHide: (SheetValue) -> Boolean = remember {
+        { target ->
+            val veto = target == SheetValue.Hidden && currentChanged
+            if (veto) confirmDiscard = true
+            !veto
+        }
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayHide)
+    val scope = rememberCoroutineScope()
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = {
+            if (currentChanged) {
+                // Zurueck-Taste: Das Blatt ist schon ausgefahren, also wieder zeigen.
+                confirmDiscard = true
+                scope.launch { sheetState.show() }
+            } else {
+                onDismiss()
+            }
+        },
+        sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
@@ -187,7 +225,7 @@ fun WorkoutBuilderSheet(
                         .weight(1f)
                         .semantics { heading() },
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = { if (changed) confirmDiscard = true else onDismiss() }) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = stringResource(R.string.indoor_app_workouts_builder_close_cd),
@@ -398,7 +436,35 @@ fun WorkoutBuilderSheet(
             }
         }
     }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.indoor_app_workouts_builder_discard_title)) },
+            text = { Text(stringResource(R.string.indoor_app_workouts_builder_discard_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        onDismiss()
+                    },
+                ) {
+                    Text(stringResource(R.string.indoor_app_workouts_builder_discard_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.indoor_app_workouts_builder_keep_action))
+                }
+            },
+        )
+    }
 }
+
+private val DraftBlocksSaver = Saver<SnapshotStateList<CustomWorkoutBlock>, String>(
+    save = { CustomWorkoutCodec.encodeDraftBlocks(it) },
+    restore = { CustomWorkoutCodec.decodeDraftBlocks(it)?.toMutableStateList() },
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
