@@ -1098,6 +1098,20 @@ class AppViewModel(
     }
 
     /**
+     * Eine auf der Uhr aufgezeichnete Tour ist angekommen und gespeichert
+     * (`WearTourEingang`). Liste, Kacheln und Segmente ziehen still nach:
+     * Auswahl und Karte bleiben, wie sie sind, denn die Tour kann waehrend
+     * einer laufenden Aufzeichnung eintreffen.
+     */
+    fun onWatchRideSaved() {
+        viewModelScope.launch {
+            reloadRides()
+            refreshExplorerTilesIfEnabled()
+            refreshSegments()
+        }
+    }
+
+    /**
      * Liest den Bestand neu ein — nur noch Zusammenfassungen ueber den
      * Metadaten-Index (siehe [RideStorage.listSummaries]), kein Voll-Parse
      * aller Dateien mehr. Wird nur noch fuer echte Bestandsaenderungen von
