@@ -88,11 +88,13 @@ import de.trailscape.core.applyPlanScheduleOverrides
 import de.trailscape.core.assessPlanFeasibility
 import de.trailscape.core.currentWeekIndex
 import de.trailscape.core.i18n.AppLanguage
+import de.trailscape.app.ui.components.showUndoSnackbar
 import de.trailscape.core.indoor.CustomWorkout
 import de.trailscape.core.predictGoalFinish
 import de.trailscape.core.projectedEventCtl
 import de.trailscape.core.routeTargetForSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -384,6 +386,21 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
         }
     }
 
+    var undoWorkoutJob by remember { mutableStateOf<Job?>(null) }
+    val workoutDeletedText = stringResource(R.string.training_custom_workouts_deleted_status)
+    val undoLabel = stringResource(R.string.training_custom_workouts_undo_action)
+    val deleteCustomWorkout: (String) -> Unit = { id ->
+        val index = customWorkouts.indexOfFirst { it.id == id }
+        customWorkouts.getOrNull(index)?.let { removed ->
+            scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.delete(id) } }
+            undoWorkoutJob = scope.showUndoSnackbar(
+                snackbarHostState, undoWorkoutJob, workoutDeletedText, undoLabel,
+            ) {
+                scope.launch(Dispatchers.IO) { runCatching { customWorkoutStore.restore(removed, index) } }
+            }
+        }
+    }
+
     val customWorkoutsItems: LazyListScope.() -> Unit = {
         item(key = "sec-custom-workouts") {
             SectionEyebrow(stringResource(R.string.training_custom_workouts_eyebrow))
@@ -400,9 +417,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
                     editingCustomWorkoutId = w.id
                     showWorkoutBuilder = true
                 },
-                onDelete = { id ->
-                    scope.launch(Dispatchers.IO) { customWorkoutStore.delete(id) }
-                },
+                onDelete = deleteCustomWorkout,
                 onStartErg = { w ->
                     appViewModel.requestIndoorWorkout(w.toLibraryWorkout(), startImmediately = true)
                 },

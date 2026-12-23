@@ -190,6 +190,7 @@ internal fun WorkoutLibraryDialog(
     var selectedCategory by remember { mutableStateOf<WorkoutCategory?>(null) }
     var showBuilder by remember { mutableStateOf(false) }
     var editingWorkout by remember { mutableStateOf<CustomWorkout?>(null) }
+    var pendingDelete by remember { mutableStateOf<LibraryWorkout?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(customWorkouts.isEmpty()) {
@@ -384,7 +385,7 @@ internal fun WorkoutLibraryDialog(
                                             }
                                         }
                                         IconButton(
-                                            onClick = { onDeleteCustom(workout.id) },
+                                            onClick = { pendingDelete = workout },
                                         ) {
                                             Icon(
                                                 Icons.Filled.Delete,
@@ -515,6 +516,32 @@ internal fun WorkoutLibraryDialog(
             }
         },
     )
+
+    // Nachfrage statt „Rueckgaengig": Eine Snackbar laege hinter diesem Dialog.
+    pendingDelete?.let { workout ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.indoor_app_workouts_delete_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.indoor_app_workouts_delete_confirm_body, workout.title(german)))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDeleteCustom(workout.id)
+                    },
+                ) {
+                    Text(stringResource(R.string.common_action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
+            },
+        )
+    }
 
     if (showBuilder) {
         WorkoutBuilderSheet(

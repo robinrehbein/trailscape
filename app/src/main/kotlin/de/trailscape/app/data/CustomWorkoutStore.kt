@@ -94,6 +94,17 @@ class CustomWorkoutStore(private val dir: File) {
         return current
     }
 
+    /** Macht [delete] rueckgaengig: dasselbe Workout wieder an seiner alten Stelle. */
+    @Synchronized
+    fun restore(workout: CustomWorkout, index: Int): List<CustomWorkout> {
+        val current = ensureLoaded()
+        if (current.any { it.id == workout.id }) return current
+        val updated = current.toMutableList().apply { add(index.coerceIn(0, size), workout) }
+        writeList(updated)
+        _workouts.value = updated
+        return updated
+    }
+
     @Synchronized
     fun delete(id: String): List<CustomWorkout> {
         val updated = ensureLoaded().filterNot { it.id == id }

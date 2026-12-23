@@ -564,6 +564,8 @@
     <string name="indoor_app_workouts_create">Create</string>
     <string name="indoor_app_workouts_import">Import</string>
     <string name="indoor_app_workouts_delete_cd">Delete workout</string>
+    <string name="indoor_app_workouts_delete_confirm_title">Delete workout?</string>
+    <string name="indoor_app_workouts_delete_confirm_body">“%1$s” will be permanently deleted.</string>
     <string name="indoor_app_workouts_cat_all">All</string>
     <string name="indoor_app_workouts_cat_recovery">Recovery</string>
     <string name="indoor_app_workouts_cat_endurance">Endurance</string>
