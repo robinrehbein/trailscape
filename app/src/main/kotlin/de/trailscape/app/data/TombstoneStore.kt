@@ -55,10 +55,17 @@ class TombstoneStore(private val ridesDir: File) {
     }
 
     /**
-     * Ersetzt den kompletten Bestand — benutzt vom Sync, der nach dem
+     * Ersetzt den Bestand durch das Ergebnis von [transform], ohne dass
+     * dazwischen ein [add] verloren gehen kann — benutzt vom Sync, der nach dem
      * Abgleich den bereinigten Satz zurueckschreibt (verfallene Tombstones
      * raus, remote Loeschungen rein).
      */
+    @Synchronized
+    fun update(transform: (List<RideTombstone>) -> List<RideTombstone>) {
+        replaceAll(transform(list()))
+    }
+
+    /** Ersetzt den kompletten Bestand; wer auf dem alten aufbaut, nimmt [update]. */
     @Synchronized
     fun replaceAll(tombstones: List<RideTombstone>) {
         val file = tombstoneFile()

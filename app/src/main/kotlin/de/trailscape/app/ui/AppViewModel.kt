@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.trailscape.app.R
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.data.BackupExtrasStore
+import de.trailscape.app.data.BackupRestoreResult
+import de.trailscape.app.data.BackupRestorer
 import de.trailscape.app.data.ExplorerTilesCacheStore
 import de.trailscape.app.data.FavoriteRoutesStore
 import de.trailscape.app.data.PlanOverridesStore
@@ -26,6 +29,7 @@ import de.trailscape.app.ui.rides.formatImprovementDe
 import de.trailscape.app.update.UpdateCheckResult
 import de.trailscape.app.update.UpdateChecker
 import de.trailscape.core.ActivityFileInput
+import de.trailscape.core.BackupExtras
 import de.trailscape.core.asPlanned
 import de.trailscape.core.asRidden
 import de.trailscape.core.EXPLORER_TILES_CHEAP_REFRESH_MAX
@@ -98,6 +102,7 @@ import de.trailscape.core.updateSegmentRegistry
 import de.trailscape.core.withVitalsDiagnostics
 import de.trailscape.core.writeBackupJson
 import de.trailscape.core.writeVitalsHistory
+import java.io.InputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -1059,8 +1064,43 @@ class AppViewModel(
                 progress = de.trailscape.app.data.ErfolgeStore.shared.value,
                 // Garage: nur, wenn je etwas gewaehlt wurde (sonst bleibt das Backup wie bisher).
                 avatar = runCatching { RiderAvatarStore(keyValueStore).takeIf { it.hasSaved() }?.load() }.getOrNull(),
+                // Raeder, Notizen je Tour und eigene Workouts.
+                extras = backupExtrasStore().collect(summaries.map { it.id }),
             )
         }
+    }
+
+    private fun backupExtrasStore() =
+        BackupExtrasStore(AppServices.localizedContext(), AppServices.appLanguage.value)
+
+    /**
+     * Spielt die Touren einer Sicherung ein und zieht Liste, Segmente und
+     * Kacheln nach (Regeln: [BackupRestorer]). Kehrt erst zurueck, wenn alles
+     * gespeichert ist; ein Fehler steht im Ergebnis statt zu fliegen.
+     */
+    suspend fun restoreBackupRides(open: () -> InputStream): BackupRestoreResult = viewModelScope.async {
+        fileImportMutex.withLock {
+            // Eine noch schwebende Loeschung erst abschliessen: Sonst gaelte die
+            // Tour als vorhanden und verschwaende nach der Frist trotz Import.
+            finalizePendingDeletion()?.join()
+            _ridesLoading.first { loading -> !loading }
+            val existingIds = allSummaries.mapTo(HashSet()) { it.id }
+            val result = withContext(io) {
+                BackupRestorer(rideStorage, tombstoneStore).restore(open, existingIds, AppServices.coreTexts())
+            }
+            if (result.savedIds.isNotEmpty()) {
+                reloadRides()
+                refreshSegments(reportRideIds = result.savedIds)
+                refreshExplorerTilesIfEnabled()
+            }
+            result
+        }
+    }.await()
+
+    /** Uebernimmt Raeder, Notizen und Workouts einer Sicherung; Vorhandenes bleibt (siehe [BackupExtrasStore]). */
+    suspend fun restoreBackupExtras(extras: BackupExtras) {
+        val rideIds = allSummaries.mapTo(HashSet()) { it.id }
+        withContext(io) { backupExtrasStore().restore(extras, rideIds) }
     }
 
     /** Laedt alle gespeicherten Touren neu. Die Auswahl bleibt erhalten. */
@@ -1145,7 +1185,8 @@ class AppViewModel(
      * lokale Bearbeitung darstellt, laeuft hierdurch, damit der Selfhost-Sync
      * die Aenderung per Last-Write-Wins propagiert (siehe [Ride.updatedAt]).
      * Bewusst NICHT beim Speichern gepullter Touren in [syncNow] — die
-     * behalten den `updatedAt` des Servers, sonst entstuende ein Push-Loop.
+     * behalten den `updatedAt` des Servers, sonst entstuende ein Push-Loop —
+     * und nicht beim Einspielen einer Sicherung (siehe [BackupRestorer]).
      */
     private fun Ride.touchedNow(): Ride = copy(updatedAt = System.currentTimeMillis())
 
@@ -1172,27 +1213,42 @@ class AppViewModel(
         }
     }
 
-    /**
-     * Speichert mehrere Touren, ohne die Auswahl zu aendern (z. B. beim
-     * Health-Connect-Import). Die Liste wird inkrementell ergaenzt — kein
-     * Neueinlesen des Bestands.
-     */
-    fun addRides(newRides: List<Ride>) {
-        if (newRides.isEmpty()) return
-        viewModelScope.launch { saveNewRides(newRides) }
-    }
+    /** Ergebnis von [addRides]: [saved] Touren liegen sicher, [error] beendete den Lauf vorzeitig. */
+    data class RideSaveResult(val saved: Int, val error: Throwable? = null)
 
-    /** Der eigentliche Speicherweg von [addRides] — aufrufbar, wo man auf das Ende warten muss. */
-    private suspend fun saveNewRides(newRides: List<Ride>) {
-        if (newRides.isEmpty()) return
-        val touched = newRides.map { it.touchedNow() }
-        withContext(io) { rideStorage.saveRides(touched) }
+    /**
+     * Speichert mehrere neue Touren, ohne die Auswahl zu aendern (z. B. beim
+     * Archiv-Import), und kehrt erst danach zurueck. Die Liste wird
+     * inkrementell ergaenzt — kein Neueinlesen des Bestands. Laeuft im
+     * `viewModelScope` weiter, auch wenn der Aufrufer verschwindet.
+     */
+    suspend fun addRides(newRides: List<Ride>): RideSaveResult =
+        viewModelScope.async { saveNewRides(newRides) }.await()
+
+    /**
+     * Der eigentliche Speicherweg von [addRides]. Ein Fehler (etwa voller
+     * Speicher) steht im Ergebnis; die Touren davor sind dann schon in der Liste.
+     */
+    private suspend fun saveNewRides(newRides: List<Ride>): RideSaveResult {
+        val touched = ArrayList<Ride>(newRides.size)
+        val error = withContext(io) {
+            try {
+                rideStorage.saveRides(newRides.asSequence().map { it.touchedNow() }.asIterable()) { touched += it }
+                null
+            } catch (e: Exception) {
+                e
+            } catch (e: OutOfMemoryError) {
+                e
+            }
+        }
+        if (touched.isEmpty()) return RideSaveResult(saved = 0, error = error)
         val byId = touched.associateBy { it.id }
         allSummaries = (allSummaries.filterNot { it.id in byId } + byId.values.map { it.toSummary() })
             .sortedByDescending { it.createdAt }
         publishRides()
         refreshSegments(reportRideIds = byId.keys)
         refreshExplorerTilesIfEnabled()
+        return RideSaveResult(saved = touched.size, error = error)
     }
 
     // -------------------------------------------------------------------------
@@ -1340,7 +1396,7 @@ class AppViewModel(
                     val result = withContext(computation) {
                         de.trailscape.core.importActivityFiles(files, allSummaries, texts = texts)
                     }
-                    saveNewRides(result.rides)
+                    saveNewRides(result.rides).error?.let { throw it }
                     val single = result.rides.singleOrNull()
                     single?.let { ride ->
                         select(ride.id)
@@ -1388,17 +1444,24 @@ class AppViewModel(
      */
     fun removeRide(id: String) {
         viewModelScope.launch {
-            withContext(io) {
-                rideStorage.deleteRide(id)
-                // Loesch-Merkzettel fuer den Selfhost-Sync, sonst kaeme die
-                // Tour beim naechsten Abgleich vom Server zurueck.
-                tombstoneStore.add(id)
-            }
+            withContext(io) { deleteRideForGood(id) }
             allSummaries = allSummaries.filterNot { it.id == id }
             publishRides()
             // Efforts der geloeschten Tour still aus der Registry raeumen.
             refreshSegments()
         }
+    }
+
+    /**
+     * Loescht die Datei und hinterlaesst den Loesch-Merkzettel fuer den
+     * Selfhost-Sync, sonst kaeme die Tour beim naechsten Abgleich zurueck.
+     *
+     * Der Merkzettel zuerst: Ein gerade laufender Sync, der dieselbe Tour
+     * herunterlaedt, erkennt daran die Loeschung (siehe `syncRides`).
+     */
+    private fun deleteRideForGood(id: String) {
+        tombstoneStore.add(id)
+        rideStorage.deleteRide(id)
     }
 
     /** Eine per [deleteRideWithUndo] optimistisch entfernte, aber noch nicht endgueltig geloeschte Tour. */
@@ -1448,12 +1511,9 @@ class AppViewModel(
         publishRides()
         val job = viewModelScope.launch {
             delay(UNDO_DELETE_GRACE_MS)
-            withContext(io) {
-                rideStorage.deleteRide(id)
-                // Erst nach der Gnadenfrist — ein Undo soll keinen
-                // Loesch-Merkzettel fuer den Selfhost-Sync hinterlassen.
-                tombstoneStore.add(id)
-            }
+            // Erst nach der Gnadenfrist — ein Undo soll keinen
+            // Loesch-Merkzettel fuer den Selfhost-Sync hinterlassen.
+            withContext(io) { deleteRideForGood(id) }
             pendingDeletionIds.remove(id)
             allSummaries = allSummaries.filterNot { it.id == id }
             publishRides()
@@ -1487,17 +1547,16 @@ class AppViewModel(
         publishRides()
     }
 
-    /** Schliesst eine noch laufende Loeschung sofort endgueltig ab (siehe [deleteRideWithUndo]). */
-    private fun finalizePendingDeletion() {
-        val pending = pendingDeletion ?: return
+    /**
+     * Schliesst eine noch laufende Loeschung sofort endgueltig ab (siehe
+     * [deleteRideWithUndo]); der [Job] endet, wenn die Datei weg ist.
+     */
+    private fun finalizePendingDeletion(): Job? {
+        val pending = pendingDeletion ?: return null
         pendingDeletion = null
         pending.job.cancel()
-        viewModelScope.launch {
-            withContext(io) {
-                rideStorage.deleteRide(pending.summary.id)
-                // Endgueltig geloescht — Merkzettel fuer den Selfhost-Sync.
-                tombstoneStore.add(pending.summary.id)
-            }
+        return viewModelScope.launch {
+            withContext(io) { deleteRideForGood(pending.summary.id) }
             pendingDeletionIds.remove(pending.summary.id)
             allSummaries = allSummaries.filterNot { it.id == pending.summary.id }
             publishRides()
@@ -3240,7 +3299,7 @@ class AppViewModel(
                 store = keyValueStore,
                 deleteLocal = { rideStorage.deleteRide(it) },
                 listTombstones = { tombstoneStore.list() },
-                replaceTombstones = { tombstoneStore.replaceAll(it) },
+                updateTombstones = tombstoneStore::update,
                 texts = AppServices.coreTexts(),
             )
         }

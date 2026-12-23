@@ -101,9 +101,7 @@ class RideStorage(private val ridesDir: File) {
     }
 
     private fun rideFile(dir: File, id: String): File {
-        require(id.isNotBlank() && '/' !in id && '\\' !in id && ".." !in id) {
-            "Ungueltige Tour-ID: $id"
-        }
+        require(isValidRideId(id)) { "Ungueltige Tour-ID: $id" }
         return File(dir, "$id.json")
     }
 
@@ -323,16 +321,24 @@ class RideStorage(private val ridesDir: File) {
     /**
      * Speichert bzw. aktualisiert mehrere Touren nacheinander (siehe
      * [saveRide]) — der Index wird dabei nur EINMAL am Ende geschrieben.
+     *
+     * Scheitert eine Tour, fliegt die Ausnahme; die davor bleiben gespeichert.
+     * [onSaved] meldet jede Tour, die sicher liegt — nur so weiss der Aufrufer
+     * bei einem Abbruch, was angekommen ist.
      */
     @Synchronized
-    fun saveRides(rides: Iterable<Ride>) {
+    fun saveRides(rides: Iterable<Ride>, onSaved: (Ride) -> Unit = {}) {
         var any = false
-        rides.forEach {
-            saveRideInternal(it)
-            any = true
-        }
-        if (any) {
-            writeIndex(loadIndex())
+        try {
+            rides.forEach {
+                saveRideInternal(it)
+                any = true
+                onSaved(it)
+            }
+        } finally {
+            if (any) {
+                writeIndex(loadIndex())
+            }
         }
     }
 
@@ -346,7 +352,13 @@ class RideStorage(private val ridesDir: File) {
         val tmpFile = File(dir, "${file.name}.tmp")
 
         val json = ride.toJson().toString()
-        writeAndSync(tmpFile, json)
+        try {
+            writeAndSync(tmpFile, json)
+        } catch (e: Exception) {
+            // Bei vollem Speicher nicht auch noch den halben Rest liegen lassen.
+            tmpFile.delete()
+            throw e
+        }
         if (!tmpFile.renameTo(file)) {
             // Fallback fuer Dateisysteme/Umstaende, in denen rename fehlschlaegt
             // (z. B. Ziel liegt auf einem anderen Mount). Kopieren+Loeschen ist
@@ -489,6 +501,21 @@ class RideStorage(private val ridesDir: File) {
     }
 
     companion object {
+        /**
+         * Ob [id] als Dateiname taugt. Fremde IDs (Backup, Sync) koennen aus
+         * dem Verzeichnis hinausfuehren, eine der [RESERVED_FILE_NAMES]
+         * ueberschreiben oder fuer das Dateisystem zu lang sein.
+         */
+        fun isValidRideId(id: String): Boolean =
+            id.isNotBlank() &&
+                '/' !in id && '\\' !in id && ".." !in id &&
+                id.none { it.isISOControl() } &&
+                id.toByteArray(Charsets.UTF_8).size <= MAX_RIDE_ID_BYTES &&
+                "$id.json" !in RESERVED_FILE_NAMES
+
+        /** 255 Bytes erlaubt das Dateisystem, `.json.tmp` braucht davon 9. */
+        private const val MAX_RIDE_ID_BYTES: Int = 246
+
         /** Dateiname des Metadaten-Index im Touren-Verzeichnis. */
         const val INDEX_FILE_NAME: String = "index.json"
 

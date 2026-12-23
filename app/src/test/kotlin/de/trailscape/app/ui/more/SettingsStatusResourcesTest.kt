@@ -1,5 +1,7 @@
 package de.trailscape.app.ui.more
 
+import de.trailscape.app.data.BackupRestoreResult
+import de.trailscape.core.FormatException
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +23,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import org.junit.Test
@@ -243,5 +246,33 @@ class SettingsStatusResourcesTest {
         val error = assertNotNull(profileFieldError(ProfileField.FTP, "50", confirmed = true))
         assertEquals("Zwischen 100 und 400 Watt.", error.de())
         assertEquals("Between 100 and 400 watts.", error.en())
+    }
+
+    @Test
+    fun `die Meldung nach dem Import nennt nur, was gespeichert ist`() {
+        assertEquals(
+            "2 Touren importiert, 1 übersprungen · 3 nicht lesbar · Profil übernommen",
+            backupImportMessage(2, 1, profileRestored = true, unreadable = 3).de(),
+        )
+        val full = BackupRestoreResult(savedIds = setOf("a"), error = java.io.IOException("ENOSPC"), saveFailed = true)
+        assertEquals(
+            "1 Tour importiert, dann ließ sich nichts mehr speichern. " +
+                "Gib Speicherplatz frei und importiere das Backup noch einmal.",
+            backupImportAbortedMessage(full, "Lesefehler.").de(),
+        )
+        assertEquals(
+            "The rides couldn’t be saved. Free up storage and try again.",
+            backupImportAbortedMessage(full.copy(savedIds = emptySet()), "Lesefehler.").en(),
+        )
+        val broken = BackupRestoreResult(savedIds = setOf("a", "b"), error = FormatException("kaputt"))
+        assertTrue(backupImportAbortedMessage(broken, "Lesefehler.").de().startsWith("2 Touren importiert, dann"))
+        assertEquals("kaputt", backupImportAbortedMessage(broken.copy(savedIds = emptySet()), "Lesefehler.").de())
+        assertEquals(
+            "Lesefehler. (weg)",
+            backupImportAbortedMessage(
+                BackupRestoreResult(savedIds = emptySet(), error = java.io.IOException("weg")),
+                "Lesefehler.",
+            ).de(),
+        )
     }
 }
