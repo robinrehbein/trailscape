@@ -2,6 +2,7 @@ package de.trailscape.app.wear
 
 import android.content.Context
 import de.trailscape.app.data.AppServices
+import de.trailscape.app.data.loadEffectivePlan
 import de.trailscape.app.record.RecordingRepository
 import de.trailscape.app.ui.erfolge.withErfolgeOutsideUi
 import de.trailscape.app.ui.localOfEpochMs
@@ -11,7 +12,6 @@ import de.trailscape.app.widget.ShownWeekTarget
 import de.trailscape.core.AbschlussInfo
 import de.trailscape.core.DiagEvent
 import de.trailscape.core.DiagLog
-import de.trailscape.core.loadPlan
 import de.trailscape.core.rideFacts
 import de.trailscape.core.rideHighlights
 import java.time.LocalDateTime
@@ -77,11 +77,12 @@ object WearAbschluss {
         val today = now.toLocalDate()
         // Dieselbe Tageszuordnung wie die Oberflaeche (`rememberRideFacts`).
         val facts = rideFacts(summaries) { localOfEpochMs(it).toLocalDate() }
+        val nowMs = now.atZone(zone).toInstant().toEpochMilli()
         val weekTargetKm = weekTargetKmOutsideUi(
-            plan = runCatching { loadPlan(AppServices.trainingPlanStore) }.getOrNull(),
+            plan = runCatching { loadEffectivePlan(summaries, nowMs, AppServices.coreTexts()) }.getOrNull(),
             facts = facts,
             today = today,
-            nowMs = now.atZone(zone).toInstant().toEpochMilli(),
+            nowMs = nowMs,
             shown = ShownWeekTarget.decode(
                 runCatching { AppServices.keyValueStore.getString(ShownWeekTarget.STORAGE_KEY) }.getOrNull(),
             ),

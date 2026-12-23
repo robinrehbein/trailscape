@@ -59,7 +59,7 @@ import de.trailscape.app.sensors.indoor.IndoorDevicesSection
 import de.trailscape.app.data.AppServices
 import de.trailscape.app.ui.AppTab
 import de.trailscape.app.ui.AppViewModel
-import de.trailscape.app.ui.decideToday
+import de.trailscape.app.ui.currentTodayDecision
 import de.trailscape.app.ui.components.LocalFloatingNavigationBarSpace
 import de.trailscape.app.ui.components.OneUiDialog
 import de.trailscape.app.ui.components.ScreenHeader
@@ -164,19 +164,12 @@ fun IndoorFlowScreen(
             IndoorViewModel.factory(
                 context = context,
                 profile = { appViewModel.profile.value },
-                plan = { appViewModel.plan.value },
+                // Der wirksame Plan, samt verschobener Tage — wie auf „Heute".
+                plan = { currentTodayDecision(appViewModel).displayPlan },
                 onRideSaved = appViewModel::onIndoorRideSaved,
                 // Dieselbe Tagesentscheidung wie auf „Heute" (decideToday).
                 today = {
-                    runCatching {
-                        decideToday(
-                            insights = appViewModel.insights.value,
-                            plan = appViewModel.plan.value,
-                            rides = appViewModel.rides.value,
-                            nowMs = System.currentTimeMillis(),
-                            texts = AppServices.coreTexts(),
-                        ).route
-                    }.getOrNull()
+                    runCatching { currentTodayDecision(appViewModel).route }.getOrNull()
                 },
             )
         },

@@ -83,10 +83,9 @@ import de.trailscape.app.ui.theme.TabletScreenPadding
 import de.trailscape.app.ui.theme.useTwoPaneLayout
 import de.trailscape.core.PLAN_WEEK_DAYS
 import de.trailscape.core.TrainingSession
-import de.trailscape.core.adaptPlan
-import de.trailscape.core.applyPlanScheduleOverrides
 import de.trailscape.core.assessPlanFeasibility
 import de.trailscape.core.currentWeekIndex
+import de.trailscape.core.effectivePlan
 import de.trailscape.core.i18n.AppLanguage
 import de.trailscape.core.indoor.CustomWorkout
 import de.trailscape.core.predictGoalFinish
@@ -138,9 +137,6 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     val plan by appViewModel.plan.collectAsStateWithLifecycle()
     val planOverrides by appViewModel.planOverrides.collectAsStateWithLifecycle()
     val rides by appViewModel.rides.collectAsStateWithLifecycle()
-    val effectivePlan = remember(plan, planOverrides) {
-        plan?.let { applyPlanScheduleOverrides(it, planOverrides) }
-    }
     val planFeasibilityAckKey by appViewModel.planFeasibilityAckKey.collectAsStateWithLifecycle()
     // Lastwerte je Tour fuer Status-Zuordnung und Plan-Adaption.
     val rideLoadValues = remember(insights) {
@@ -148,12 +144,13 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
     }
     val currentCtl = insights.latest?.ctl
     // Der ANGEZEIGTE Plan: an die gefahrene Realitaet angepasst (`:core`,
-    // adaptPlan). Der gespeicherte Plan bleibt unveraendert — Format und
-    // Referenz fuer kuenftige Vergleiche.
-    val adaptedPlan = remember(effectivePlan, rides, rideLoadValues, currentCtl, coreTexts) {
-        effectivePlan?.let {
-            adaptPlan(
+    // effectivePlan), dann die verschobenen Tage. Der gespeicherte Plan
+    // bleibt unveraendert — Format und Referenz fuer kuenftige Vergleiche.
+    val adaptedPlan = remember(plan, planOverrides, rides, rideLoadValues, currentCtl, coreTexts) {
+        plan?.let {
+            effectivePlan(
                 plan = it,
+                overrides = planOverrides,
                 rides = rides,
                 currentCtl = currentCtl,
                 rideLoads = rideLoadValues,
@@ -294,7 +291,7 @@ fun PlanScreen(appViewModel: AppViewModel, header: @Composable () -> Unit) {
 
         // Plan-Rezepte: Datei oeffnen, Plan/Einheit teilen (docs/plan-rezepte.md).
         item(key = "sec-recipe") { SectionEyebrow(stringResource(R.string.recipe_card_title)) }
-        item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan, showTitle = false) }
+        item(key = "plan-rezept") { PlanRecipeSection(appViewModel, plan, displayPlan, showTitle = false) }
 
         // Die Tragfaehigkeit ist die wichtigste Warnung
         // (trainingNoticeLayout) und steht deshalb immer als Karte.

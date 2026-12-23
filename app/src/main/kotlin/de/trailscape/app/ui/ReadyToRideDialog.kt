@@ -76,7 +76,7 @@ import de.trailscape.app.ui.today.offerHint
  * ## Warum die Tagesentscheidung hier noch einmal gerechnet wird
  * Der Hinweis auf die Tagesempfehlung braucht dasselbe Angebot
  * ([TodayOffer]), das `ui/today/TodayScreen.kt` seinem Knopf unterlegt — und
- * das entsteht in [decideToday] aus `adaptPlan` → `sessionsForDay` →
+ * das entsteht in [decideToday] aus `effectivePlan` → `sessionsForDay` →
  * `decideTodayRoute` → `offeredTarget`. Diese
  * Kette laeuft hier ein zweites Mal, statt das Ergebnis im ViewModel zu
  * hinterlegen: Die Startseite braucht das **ganze** Ergebnis (Notiz,
