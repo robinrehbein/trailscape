@@ -1,9 +1,6 @@
 package de.trailscape.core
 
-import kotlin.math.PI
-import kotlin.math.asinh
 import kotlin.math.floor
-import kotlin.math.tan
 
 /**
  * # Outdoor Open-World RPG-Loop: Fog-of-War-Eroberung & Boss-Anstiege
@@ -109,12 +106,15 @@ class OutdoorGameLoop(
     }
 
     companion object {
-        fun tileKeyZ14(lat: Double, lon: Double): Long {
-            val n = 1 shl 14
-            val x = floor((lon + 180.0) / 360.0 * n).toLong().coerceIn(0L, (n - 1).toLong())
-            val latRad = Math.toRadians(lat.coerceIn(-85.0, 85.0))
-            val y = floor((1.0 - asinh(tan(latRad)) / PI) / 2.0 * n).toLong().coerceIn(0L, (n - 1).toLong())
-            return (x shl 20) or y
-        }
+        /** Der Kachelschluessel an einer Position. */
+        fun tileKeyZ14(lat: Double, lon: Double): Long = tileKey(explorerTileAt(lat, lon))
+
+        /**
+         * Der Kachelschluessel einer Entdeckt-Kachel — dieselbe Stufe
+         * ([EXPLORER_TILE_ZOOM]) wie der gespeicherte Bestand, nur in einen
+         * `Long` gepackt. [tileKeyZ14] geht bewusst denselben Weg, damit Bestand
+         * und laufende Fahrt nie auseinanderlaufen.
+         */
+        fun tileKey(tile: ExplorerTile): Long = (tile.x.toLong() shl 20) or tile.y.toLong()
     }
 }
