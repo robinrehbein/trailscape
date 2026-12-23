@@ -466,6 +466,12 @@
     <string name="more_gear_deleted_status">Rad gelöscht</string>
     <string name="more_gear_reset_status">Komponente zurückgesetzt</string>
     <string name="more_gear_undo_action">Rückgängig</string>
+    <string name="more_gear_component_chain">Kette</string>
+    <string name="more_gear_component_tires">Reifen</string>
+    <string name="more_gear_component_brake_pads">Bremsbeläge</string>
+    <string name="more_gear_component_cassette">Kassette</string>
+    <string name="more_gear_component_bottom_bracket">Tretlager</string>
+    <string name="more_gear_component_bar_tape">Lenkerband</string>
     <string name="more_gear_add_title">Neues Rad</string>
     <string name="more_gear_name_label">Name (z. B. Rennrad, Gravel)</string>
     <string name="more_gear_initial_km_label">Start-Kilometerstand (km)</string>

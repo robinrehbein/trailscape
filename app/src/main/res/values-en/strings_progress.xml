@@ -183,7 +183,7 @@
     <string name="progress_challenges_title">Challenges in %1$s</string>
     <!-- %1$s = Ziel in km bzw. Hm -->
     <string name="progress_challenge_month_distance">Ride %1$s km</string>
-    <string name="progress_challenge_month_ascent">Climb %1$s meters</string>
+    <string name="progress_challenge_month_ascent">Climb %1$s metres</string>
     <plurals name="progress_challenge_month_days_count">
         <item quantity="one">Ride on %1$d day</item>
         <item quantity="other">Ride on %1$d days</item>
@@ -200,7 +200,7 @@
     <string name="progress_challenges_last_month">Last month: %1$d of %2$d done</string>
     <!-- Bonus tier after the target is reached (GoalCards.kt). %1$s = bonus target in km or m -->
     <string name="progress_challenge_bonus_distance">Bonus: ride %1$s km</string>
-    <string name="progress_challenge_bonus_ascent">Bonus: climb %1$s meters</string>
+    <string name="progress_challenge_bonus_ascent">Bonus: climb %1$s metres</string>
     <plurals name="progress_challenge_bonus_days_count">
         <item quantity="one">Bonus: ride on %1$d day</item>
         <item quantity="other">Bonus: ride on %1$d days</item>

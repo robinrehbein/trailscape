@@ -735,7 +735,7 @@
     <!-- Power meter as trainer (PowerMeterTrainer) -->
     <string name="indoor_app_pair_power_meter_title">Use power meter as trainer</string>
     <string name="indoor_app_pair_power_meter_paired">Paired sensor (%1$s) drives indoor rides without a smart trainer.</string>
-    <string name="indoor_app_pair_power_meter_missing">Pair a BLE power meter under “More → Sensors” first.</string>
+    <string name="indoor_app_pair_power_meter_missing">Pair a BLE power meter under “Settings → Sensors &amp; trainer” first.</string>
     <string name="indoor_app_home_trainer_power_meter_body">Power meter active (no controllable resistance).</string>
     <string name="indoor_app_hud_power_meter_no_control">Power meter only · no resistance control</string>
     <!-- Workout export (.fit / .zwo) -->
@@ -766,7 +766,10 @@
     <string name="indoor_app_loot_crowns">Crowns: %1$s</string>
     <string name="indoor_app_loot_quests_ready">Claim completed daily quests</string>
     <string name="indoor_app_today_gamification_meta">LVL %1$d · %2$d 💧 · %3$d badges</string>
-    <string name="indoor_app_today_quest_ready_pill">%1$d quest ready!</string>
+    <plurals name="indoor_app_today_quest_ready_count">
+        <item quantity="one">%1$d quest ready</item>
+        <item quantity="other">%1$d quests ready</item>
+    </plurals>
     <string name="indoor_app_today_rest_calm">Recovery counts too</string>
     <string name="indoor_app_today_gamification_open_cd">Open quests, badges and Drops shop</string>
     <string name="indoor_app_workouts_import_read_error">Could not read file</string>

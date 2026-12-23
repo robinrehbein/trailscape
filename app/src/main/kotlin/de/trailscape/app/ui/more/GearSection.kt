@@ -1,5 +1,6 @@
 package de.trailscape.app.ui.more
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import de.trailscape.app.ui.components.showUndoSnackbar
 import de.trailscape.core.BikeComponent
 import de.trailscape.core.BikeGear
 import de.trailscape.core.BikeType
+import de.trailscape.core.ComponentKind
 import de.trailscape.core.GearTracking
 import de.trailscape.core.RideInfo
 import kotlin.math.roundToInt
@@ -188,7 +190,8 @@ internal fun GearSectionCard(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    text = comp.name,
+                                    // Nach Art uebersetzt; der gespeicherte Name ist nur Altbestand.
+                                    text = stringResource(componentNameRes(comp.kind)),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.width(100.dp),
                                     maxLines = 1,
@@ -324,6 +327,16 @@ private fun AddBikeDialog(
             }
         },
     )
+}
+
+@StringRes
+private fun componentNameRes(kind: ComponentKind): Int = when (kind) {
+    ComponentKind.CHAIN -> R.string.more_gear_component_chain
+    ComponentKind.TIRES -> R.string.more_gear_component_tires
+    ComponentKind.BRAKE_PADS -> R.string.more_gear_component_brake_pads
+    ComponentKind.CASSETTE -> R.string.more_gear_component_cassette
+    ComponentKind.BOTTOM_BRACKET -> R.string.more_gear_component_bottom_bracket
+    ComponentKind.BAR_TAPE -> R.string.more_gear_component_bar_tape
 }
 
 private fun bikeTypeLabel(type: BikeType, german: Boolean): String = when (type) {

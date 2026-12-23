@@ -735,7 +735,7 @@
     <!-- Leistungsmesser als Trainer (PowerMeterTrainer) -->
     <string name="indoor_app_pair_power_meter_title">Leistungsmesser als Trainer nutzen</string>
     <string name="indoor_app_pair_power_meter_paired">Gekoppelter Sensor (%1$s) treibt Indoor-Fahrten ohne Smart-Trainer an.</string>
-    <string name="indoor_app_pair_power_meter_missing">Kopple unter „Mehr → Sensoren“ zuerst einen BLE-Leistungsmesser.</string>
+    <string name="indoor_app_pair_power_meter_missing">Kopple unter „Einstellungen → Sensoren &amp; Trainer“ zuerst einen BLE-Leistungsmesser.</string>
     <string name="indoor_app_home_trainer_power_meter_body">Leistungsmesser aktiv (kein steuerbarer Widerstand).</string>
     <string name="indoor_app_hud_power_meter_no_control">Nur Leistungsmessung · kein Widerstand</string>
     <!-- Workout Export (.fit / .zwo) -->
@@ -766,7 +766,10 @@
     <string name="indoor_app_loot_crowns">Kronen: %1$s</string>
     <string name="indoor_app_loot_quests_ready">Erledigte Tages-Quests einlösen</string>
     <string name="indoor_app_today_gamification_meta">LVL %1$d · %2$d 💧 · %3$d Abzeichen</string>
-    <string name="indoor_app_today_quest_ready_pill">%1$d Quest bereit!</string>
+    <plurals name="indoor_app_today_quest_ready_count">
+        <item quantity="one">%1$d Quest bereit!</item>
+        <item quantity="other">%1$d Quests bereit!</item>
+    </plurals>
     <string name="indoor_app_today_rest_calm">Erholung zählt mit</string>
     <string name="indoor_app_today_gamification_open_cd">Quests, Abzeichen und Drops-Shop öffnen</string>
     <string name="indoor_app_workouts_import_read_error">Datei konnte nicht gelesen werden</string>
