@@ -23,7 +23,8 @@ data class GameCredit(
  * speichern: Quest und Belohnung, Kauf und Preis gehoeren immer zusammen.
  *
  * XP und Drops stehen nicht als Summe, sondern je Geraet als wachsende Zaehler
- * ([credits]).
+ * ([credits]) — nur so laesst sich eine Sicherung sauber einspielen, siehe
+ * [mergedWith].
  */
 data class GameProgress(
     /** Zufaellige Geraete-ID → was dort verdient und ausgegeben wurde. */
@@ -68,6 +69,41 @@ data class GameProgress(
             ownedItemIds = ownedItemIds + item.id,
             equippedItemIds = equippedItemIds + (item.category to item.id),
         )
+    }
+
+    /**
+     * Fuehrt diesen Stand mit dem einer Sicherung ([backup]) zusammen, auf dem
+     * Geraet [deviceId].
+     *
+     * Je Geraet und Zaehler gewinnt der hoehere Wert; Strecken, Quests und
+     * Teile werden vereinigt, die eigene Ausruestung bleibt. Daraus folgt:
+     *  * **Neues Geraet:** Der alte Stand kommt zum hier schon Verdienten dazu.
+     *  * **Dieselbe Datei zweimal:** aendert beim zweiten Mal nichts.
+     *  * **Ausgegebene Drops** kommen nicht zurueck: Eine eigene Sicherung von
+     *    vor dem Kauf kennt dieselben Einnahmen, aber weniger Ausgaben — die
+     *    hoeheren hiesigen gelten weiter.
+     *  * **Nie weniger als vorher:** Kennt die Sicherung mehr Ausgaben als
+     *    Einnahmen dieses Bestands (auf einem dritten Geraet ausgegeben), wird
+     *    die Differenz hier gutgeschrieben, statt Drops abzuziehen.
+     */
+    fun mergedWith(backup: GameProgress, deviceId: String): GameProgress {
+        val merged = GameProgress(
+            credits = (credits.keys + backup.credits.keys).associateWith { id ->
+                val a = credits[id] ?: GameCredit()
+                val b = backup.credits[id] ?: GameCredit()
+                GameCredit(
+                    xp = maxOf(a.xp, b.xp),
+                    dropsEarned = maxOf(a.dropsEarned, b.dropsEarned),
+                    dropsSpent = maxOf(a.dropsSpent, b.dropsSpent),
+                )
+            },
+            completedRoutes = completedRoutes + backup.completedRoutes,
+            claimedQuestIds = claimedQuestIds + backup.claimedQuestIds,
+            ownedItemIds = ownedItemIds + backup.ownedItemIds,
+            equippedItemIds = backup.equippedItemIds.filterValues { it in backup.ownedItemIds } + equippedItemIds,
+        )
+        val balance = merged.credits.values.sumOf { it.dropsEarned - it.dropsSpent }
+        return merged.rewarded(deviceId, xp = 0L, drops = progression.totalDrops - balance)
     }
 
     private fun withCredit(deviceId: String, change: (GameCredit) -> GameCredit): GameProgress {

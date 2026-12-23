@@ -92,6 +92,11 @@ class GameMetaStore(context: Context) {
         update { _, cur -> cur.copy(equippedItemIds = cur.equippedItemIds - category) }
     }
 
+    /** Fuehrt den Spielstand einer Sicherung mit dem hiesigen zusammen, siehe [GameProgress.mergedWith]. */
+    fun restore(backup: GameProgress) {
+        update { id, cur -> cur.mergedWith(backup, id) }
+    }
+
     private fun update(change: (deviceId: String, current: GameProgress) -> GameProgress): GameProgress =
         synchronized(LOCK) {
             val stored = read()

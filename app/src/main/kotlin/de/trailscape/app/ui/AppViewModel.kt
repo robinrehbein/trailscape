@@ -1064,7 +1064,7 @@ class AppViewModel(
                 progress = de.trailscape.app.data.ErfolgeStore.shared.value,
                 // Garage: nur, wenn je etwas gewaehlt wurde (sonst bleibt das Backup wie bisher).
                 avatar = runCatching { RiderAvatarStore(keyValueStore).takeIf { it.hasSaved() }?.load() }.getOrNull(),
-                // Raeder, Notizen je Tour und eigene Workouts.
+                // Raeder, Notizen je Tour, eigene Workouts und Spielstand.
                 extras = backupExtrasStore().collect(summaries.map { it.id }),
             )
         }
@@ -1097,7 +1097,7 @@ class AppViewModel(
         }
     }.await()
 
-    /** Uebernimmt Raeder, Notizen und Workouts einer Sicherung; Vorhandenes bleibt (siehe [BackupExtrasStore]). */
+    /** Uebernimmt Raeder, Notizen, Workouts und Spielstand einer Sicherung; Vorhandenes bleibt (siehe [BackupExtrasStore]). */
     suspend fun restoreBackupExtras(extras: BackupExtras) {
         val rideIds = allSummaries.mapTo(HashSet()) { it.id }
         withContext(io) { backupExtrasStore().restore(extras, rideIds) }

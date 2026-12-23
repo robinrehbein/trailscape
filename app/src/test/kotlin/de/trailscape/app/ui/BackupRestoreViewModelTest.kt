@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
+import de.trailscape.app.data.GameMetaStore
 import de.trailscape.app.data.GearAndNotesStore
 import de.trailscape.app.data.RideStorage
 import de.trailscape.app.data.TombstoneStore
@@ -14,6 +15,7 @@ import de.trailscape.app.testing.TestLocales
 import de.trailscape.core.BackupExtras
 import de.trailscape.core.BikeGear
 import de.trailscape.core.BikeType
+import de.trailscape.core.GameQuestsAndShop
 import de.trailscape.core.Ride
 import de.trailscape.core.RideMeta
 import de.trailscape.core.RideStats
@@ -107,6 +109,34 @@ class BackupRestoreViewModelTest {
         assertEquals(listOf("a"), vm.rides.value.map { it.id })
         // Ein echter Neuimport gilt weiterhin als Bearbeitung von jetzt.
         assertTrue(assertNotNull(storage.loadRide("a")).updatedAt > 2_000L)
+    }
+
+    @Test
+    fun `der Spielstand geht ins Backup und zaehlt auch bei zweimal Einspielen nur einmal`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val game = GameMetaStore(context)
+        val jersey = GameQuestsAndShop.shopCatalog.first { it.id == "kit_neon_pro" }
+        game.addReward(xp = 9_000, drops = 5_000)
+        assertTrue(game.buyOrEquip(jersey, lifetimeAscentM = 0.0))
+        val before = game.load()
+        val vm = viewModel()
+        val text = StringBuilder().also { out -> await { vm.writeBackup(out) } }.toString()
+
+        // Neues Geraet: leerer Speicher, dann schon ein wenig gefahren.
+        context.getSharedPreferences("trailscape.indoor.progression", Context.MODE_PRIVATE).edit().clear().commit()
+        game.addReward(xp = 100, drops = 50)
+        val extras = parseBackupJson(text, CoreTextsDe).extras
+        assertEquals(before, extras.game)
+        repeat(2) {
+            await { vm.restoreBackupExtras(extras) }
+            assertEquals(9_100, game.loadProgression().totalXp)
+            assertEquals(5_050 - jersey.priceDrops, game.loadProgression().totalDrops)
+            assertEquals(setOf(jersey.id), game.ownedItemIds())
+        }
+        // Ein Backup ohne Spielstand laesst ihn in Ruhe.
+        val now = game.load()
+        await { vm.restoreBackupExtras(BackupExtras()) }
+        assertEquals(now, game.load())
     }
 
     @Test

@@ -290,7 +290,7 @@ data class BackupData(
     val progress: AchievementProgressData? = null,
     /** Aussehen von Fahrer und Rad (Garage) aus dem optionalen Feld `avatar`; `null`, wenn es fehlt oder kein Objekt ist. */
     val avatar: RiderAvatar? = null,
-    /** Raeder, Tour-Notizen und eigene Workouts; leer, wenn die Felder fehlen (siehe [BackupExtras]). */
+    /** Raeder, Tour-Notizen, eigene Workouts und Spielstand; leer, wenn die Felder fehlen (siehe [BackupExtras]). */
     val extras: BackupExtras = BackupExtras(),
 )
 
