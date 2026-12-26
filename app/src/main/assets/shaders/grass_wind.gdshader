@@ -47,10 +47,10 @@ void vertex() {
 		vec3 d = vec3(gust + 0.35, 0.0, gust * 0.45) * wind_strength * UV.y * UV.y;
 		d.y = -length(d.xz) * 0.25;
 		VERTEX += d * mat3(MODEL_MATRIX) / max(dot(MODEL_MATRIX[1].xyz, MODEL_MATRIX[1].xyz), 0.0001);
-		VERTEX.y *= fade;
+		VERTEX.y *= fade * (1.0 - 0.55 * snow_amount); // Schnee drueckt die Halme nieder
 		// Unten der Boden, oben heller; ausgeblendet wird in den Bodenton.
 		v_col = is_flower ? wildflower_palette(INSTANCE_CUSTOM.a) * COLOR.rgb
-			: INSTANCE_CUSTOM.rgb * COLOR.rgb * mix(1.0, mix(1.0, 1.45, UV.y), fade);
+			: INSTANCE_CUSTOM.rgb * COLOR.rgb * mix(1.0, mix(1.0, 1.30, UV.y), fade);
 	}
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	NORMAL = vec3(0.0, 1.0, 0.0);
@@ -71,11 +71,12 @@ void fragment() {
 			discard;
 		}
 		ALPHA = a;
-		col *= mix(vec3(1.0), ts_lin(tex.rgb) * 2.9, 0.75 * smoothstep(0.0, 0.7, v_h));
+		ALPHA_SCISSOR_THRESHOLD = 0.04;
+		col *= mix(vec3(1.0), ts_lin(tex.rgb) * 2.2, 0.75 * smoothstep(0.0, 0.7, v_h));
 	}
 	col *= mix(1.0, 0.68, wetness);
 	if (snow_amount > 0.01) {
-		col = mix(col, vec3(0.66, 0.71, 0.79), snow_amount * smoothstep(0.15, 0.9, v_h) * 0.7);
+		col = mix(col, vec3(0.66, 0.71, 0.79), snow_amount * smoothstep(-0.3, 0.7, v_h) * 0.72);
 	}
 	ALBEDO = ts_srgb(min(col, vec3(0.8)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);

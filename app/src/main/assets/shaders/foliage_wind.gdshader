@@ -11,6 +11,7 @@ render_mode cull_disabled, depth_draw_opaque, specular_disabled, alpha_to_covera
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform vec3 tint = vec3(1.0);
+uniform float tile_atlas = 0.0; // 1: gebackene Kachelbaeume, viertes Feld ist Schilf und Kraut
 uniform float atlas_size = 512.0;
 uniform float wind_strength : hint_range(0.0, 2.0) = 1.0;
 uniform float wind_speed : hint_range(0.0, 3.0) = 1.0;
@@ -71,10 +72,29 @@ void fragment() {
 		}
 	}
 	vec4 tex = texture(albedo_tex, UV);
+	if (bark > 0.5) {
+		// Das Rindenbild wird am Stamm auf Meter vergroessert: nur sein Grundton zaehlt,
+		// Furchen und Flecken entstehen aus Umfangswinkel und Hoehe.
+		int column = int(clamp(UV.x, 0.0, 0.999) * 4.0);
+		tex.rgb = vec3(column == 0 ? 0.70 : (column == 1 ? 0.62 : (column == 2 ? 0.90 : 0.82)));
+		float turn = atan(v_normal.z, v_normal.x) / TAU + 0.5;
+		float up = mod(v_world.y, 256.0);
+		float fade = 1.0 - smoothstep(12.0, 45.0, length(CAMERA_POSITION_WORLD - v_world));
+		float bend = ts_noise(vec2(turn * 6.0, up * 1.5) , 1.0) * 1.2;
+		float ridge = abs(ts_noise(vec2(turn * 22.0 + bend, up * 2.5), 1.0) * 2.0 - 1.0);
+		float fine = ts_noise(vec2(turn * 60.0 + bend, up * 12.0), 1.0);
+		float patchy = ts_noise(vec2(turn * 5.0, up * 0.8) + 31.0, 1.0);
+		tex.rgb *= mix(1.0, mix(0.62, 1.10, smoothstep(0.0, 0.40, ridge)) * mix(0.88, 1.12, fine), fade) * mix(0.86, 1.12, patchy);
+	}
 	// Die Vorlagen sind innen fuenfmal dunkler als aussen gefaerbt — auf rund das
 	// Doppelte stauchen, den Rest macht der Schatten.
-	vec3 vc = COLOR.rgb * mix(clamp(pow(ts_lum(COLOR.rgb) / 0.13, -0.60), 0.6, 3.0), 1.0, bark);
+	vec3 vc = COLOR.rgb * clamp(pow(ts_lum(COLOR.rgb) / mix(0.13, 0.20, bark), -0.60), 0.6, 3.0);
 	vec3 col = ts_lin(tex.rgb) * ts_lin(albedo_color.rgb) * vc * tint * mix(v_tone, vec3(1.0), bark);
+	col.r = min(col.r, mix(col.g * 0.86, col.r, bark)); // nie strohgelb leuchtend
+
+	if (tile_atlas > 0.5 && UV.x > 0.5 && UV.y > 0.5) {
+		col *= vec3(0.62, 0.66, 0.95); // sonst leuchtet Schilf heller als jede Wiese
+	}
 
 	if (cutout > 0.5) {
 		// Verkleinerte Mip-Stufen verlieren Deckung: ausgleichen, sonst werden Kronen in der Ferne duenn.
@@ -90,11 +110,16 @@ void fragment() {
 			discard;
 		}
 		ALPHA = a;
+		// Macht das Material opak: schreibt Tiefe (Spiegelung im Wasser) und muss nicht sortiert werden.
+		ALPHA_SCISSOR_THRESHOLD = 0.04;
 	}
 
 	if (snow_amount > 0.01) {
-		float cap = smoothstep(0.05, 0.75, v_normal.y) * snow_amount;
-		col = mix(col, vec3(0.70, 0.75, 0.82), cap * 0.62);
+		// Schnee liegt in Flecken auf den Zweigen; darunter bleibt mattes Wintergruen.
+		float clump = ts_noise(v_world.xz + v_world.y * vec2(0.7, 0.4), 0.5) * 0.6 + ts_noise(v_world.xz - v_world.y * vec2(0.3, 0.8), 0.125) * 0.4;
+		float cap = smoothstep(0.35, 0.75, clump + v_normal.y * 0.28 - 0.10) * snow_amount;
+		col = mix(col, vec3(ts_lum(col)) * vec3(0.95, 1.0, 0.80), 0.55 * snow_amount * (1.0 - bark));
+		col = mix(col, vec3(0.52, 0.56, 0.62), cap * mix(0.75, 0.25, bark));
 	}
 
 	ALBEDO = ts_srgb(min(col, vec3(0.8)));
@@ -110,7 +135,7 @@ void light() {
 		// und gegen die Sonne leuchten die Blaetter gelbgruen.
 		float soft = mix(0.80, 0.10, bark);
 		float wrap = clamp((ndl + soft) / (1.0 + soft), 0.0, 1.0);
-		float shade = mix(mix(0.45, 0.0, bark), 1.0, ATTENUATION);
+		float shade = mix(mix(0.45, 0.22, bark), 1.0, ATTENUATION);
 		float through = (pow(max(dot(VIEW, -LIGHT), 0.0), 3.0) * 0.55 + max(-ndl, 0.0) * 0.30) * (1.0 - bark);
 		DIFFUSE_LIGHT += LIGHT_COLOR / PI * (wrap * shade + vec3(1.30, 1.20, 0.45) * through * shade);
 	} else {

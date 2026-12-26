@@ -56,7 +56,7 @@ void fragment() {
 
 	vec4 tex = has_albedo_tex ? texture(albedo_tex, UV) : vec4(1.0);
 	// Vertexfarbe ist linear, hier wird in sRGB gerechnet; Putz bleibt unter Kalkweiss
-	vec3 base_col = min(tex.rgb * albedo_color.rgb * ts_srgb(COLOR.rgb), vec3(0.86));
+	vec3 base_col = min(tex.rgb * albedo_color.rgb * ts_srgb(COLOR.rgb), vec3(0.75));
 	vec3 col = base_col;
 
 	vec3 n_geo = normalize(v_world_normal);

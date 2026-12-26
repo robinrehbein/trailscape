@@ -709,7 +709,7 @@ func _poll_state(delta: float) -> void:
 		gravel_particles.global_position = p_pos - fwd_vec * 0.72 + Vector3(0.0, 0.18, 0.0)
 		gravel_particles.rotation.y = deg_to_rad(180.0 - heading_deg)
 		if gravel_mat != null and is_instance_valid(gravel_mat) and spray_active:
-			gravel_mat.albedo_color = Color(0.78, 0.86, 0.96, 0.42) if rain_enabled else Color(0.66, 0.58, 0.44, 0.48)
+			gravel_mat.albedo_color = Color(0.62, 0.67, 0.72, 0.20) if rain_enabled else Color(0.60, 0.53, 0.42, 0.22)
 
 	# Smoothly transition road, terrain, water & vegetation wetness for rain reflections & ripples
 	var target_wet := 1.0 if rain_enabled else 0.0
@@ -1136,6 +1136,7 @@ func _make_wind_foliage_material(orig: StandardMaterial3D, tint: Vector3 = FOLIA
 	sh.set_shader_parameter("atlas_size", float(tex.get_width()))
 	sh.set_shader_parameter("cutout", 1.0 if cutout else 0.0)
 	sh.set_shader_parameter("tint", tint)
+	sh.set_shader_parameter("tile_atlas", 1.0 if cutout and tint == FOLIAGE_TINT_BAKED else 0.0)
 	sh.set_shader_parameter("lod_mode", lod)
 	sh.set_shader_parameter("lod_range", Vector2(TREE_LOD_NEAR_M - 12.0, TREE_LOD_NEAR_M))
 	sh.set_shader_parameter("snow_amount", current_snow_amount)
@@ -1175,7 +1176,7 @@ func _foliage_atlas(orig: Texture2D, library: bool) -> Texture2D:
 func _road_tint(mname: String) -> Color:
 	# Trockener Asphalt liegt um Albedo 0,12; die Belagsbilder sind heller.
 	if "asphalt" in mname or "plain" in mname or "patch" in mname:
-		return Color(0.70, 0.69, 0.67)
+		return Color(0.72, 0.68, 0.61)
 	if "gravel" in mname or "compacted" in mname:
 		return Color(0.80, 0.77, 0.72)
 	return Color(0.80, 0.79, 0.77)
@@ -1274,7 +1275,7 @@ func _load_terrain_assets() -> void:
 		if tex != null:
 			terrain_textures[key] = tex
 
-func _make_terrain_detail_material(orig: StandardMaterial3D, fade: bool = false, gain: float = 1.0) -> Material:
+func _make_terrain_detail_material(orig: StandardMaterial3D, fade: bool = false, gain: float = 1.0, aerial: bool = false) -> Material:
 	if terrain_shader == null or terrain_textures.size() < 8:
 		orig.roughness = 0.92
 		orig.metallic = 0.0
@@ -1286,6 +1287,8 @@ func _make_terrain_detail_material(orig: StandardMaterial3D, fade: bool = false,
 	sh.set_shader_parameter("albedo_tex", orig.albedo_texture if has_tex else fallback_white_tex)
 	sh.set_shader_parameter("albedo_color", orig.albedo_color)
 	sh.set_shader_parameter("gain", gain)
+	sh.set_shader_parameter("edge_drop", 0.0125 if fade and gain > 1.0 else 0.0)
+	sh.set_shader_parameter("aerial", 1.0 if aerial and has_tex else 0.0)
 	for key in terrain_textures.keys():
 		sh.set_shader_parameter(key, terrain_textures[key])
 	sh.set_shader_parameter("wetness", current_wetness)
@@ -1451,7 +1454,7 @@ func _enhance_tile_materials(node: Node, depth: int = 0) -> void:
 				elif mname.begins_with("x_mat_route_verge_"):
 					mi.set_surface_override_material(s, _make_terrain_detail_material(sm, "_fade" in mname))
 				elif mname == "mat_terrain" or ("terrain" in nlow and mname.is_empty()):
-					mi.set_surface_override_material(s, _make_terrain_detail_material(sm))
+					mi.set_surface_override_material(s, _make_terrain_detail_material(sm, false, 1.0, true))
 				elif mname == "mat_building_wall" or mname == "mat_building_roof" or mname == "x_mat_roof_aerial" or "building" in mname or "roof" in mname or ("building" in nlow and mname.is_empty()):
 					mi.set_surface_override_material(s, _make_building_material(sm))
 				elif mname.begins_with("mat_route_") or mname.begins_with("x_mat_road_"):
@@ -2797,9 +2800,9 @@ func _sync_bike_lights(weight: float) -> void:
 		if is_instance_valid(ln):
 			(ln as Node3D).visible = show
 	if headlight != null and is_instance_valid(headlight):
-		headlight.light_energy = 7.5 * w
+		headlight.light_energy = 26.0 * w
 	if taillight != null and is_instance_valid(taillight):
-		taillight.light_energy = 2.8 * w
+		taillight.light_energy = 0.32 * w
 	for entry_raw in bike_light_mats:
 		var entry: Dictionary = entry_raw
 		var mat := entry.get("mat", null) as StandardMaterial3D
@@ -2861,7 +2864,7 @@ func _apply_atmosphere() -> void:
 		var winter_light_col: Color = Color(0.84, 0.90, 0.98)
 		sun_light.light_color = day_light_col.lerp(night_light_col, night_f).lerp(winter_light_col, winter_f * 0.85)
 		var day_energy := lerpf(lerpf(1.55, 1.25, warm), 0.45, rain_f)
-		sun_light.light_energy = lerpf(lerpf(day_energy, 0.24, night_f), 0.78, winter_f)
+		sun_light.light_energy = lerpf(lerpf(day_energy, 0.60, night_f), 0.78, winter_f)
 
 	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), maxf(rain_f, winter_f * 0.65))
 	_sync_bike_lights(bike_light_w)
@@ -2885,12 +2888,14 @@ func _apply_atmosphere() -> void:
 		env.fog_sky_affect = lerpf(0.22, 0.42, winter_f)
 		if not garage_mode:
 			env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-			env.ambient_light_sky_contribution = 0.78
+			# Der Himmelswuerfel kommt in gl_compatibility viel zu dunkel an: Schatten unter Baeumen
+			# waeren schwarz. Den Hauptteil traegt deshalb die Umgebungsfarbe.
+			env.ambient_light_sky_contribution = 0.30
 			var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
 			var amb_night := Color(0.18, 0.24, 0.40)
 			var amb_winter: Color = Color(0.76, 0.83, 0.92)
 			env.ambient_light_color = amb_day.lerp(amb_night, night_f).lerp(amb_winter, winter_f)
-			env.ambient_light_energy = lerpf(lerpf(lerpf(0.95, 1.05, rain_f), 0.55, night_f), 0.95, winter_f)
+			env.ambient_light_energy = lerpf(lerpf(lerpf(1.85, 1.45, rain_f), 2.3, night_f), 1.25, winter_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
 			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
@@ -3706,22 +3711,24 @@ func _build_grass_tuft_mesh() -> ArrayMesh:
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 
-	# Ein Rasenfleck von rund 2 m: 42 kleine Karten kreuz und quer, jede ein Ausschnitt
-	# der gezeichneten Halme, dazu drei Bluetenstiele.
-	for c in range(42):
-		var spread := 0.98 * sqrt((float(c) + 0.4) / 42.0)
+	# Ein Rasenfleck von rund 2 m: 46 Horste, jeder eine Karte mit einem der vier
+	# gezeichneten Motive, dazu drei Bluetenstiele.
+	for c in range(46):
+		var spread := 0.98 * sqrt((float(c) + 0.4) / 46.0)
 		var at := Vector3(cos(float(c) * 2.399963), 0.0, sin(float(c) * 2.399963)) * spread
+		at += Vector3(_veg_hash01(c, 13, 3) - 0.5, 0.0, _veg_hash01(c, 17, 3) - 0.5) * 0.16
 		var ang := _veg_hash01(c, 1, 5) * TAU
-		var side := Vector3(cos(ang), 0.0, sin(ang)) * lerpf(0.16, 0.27, _veg_hash01(c, 3, 7))
-		var out_dir := Vector3(-sin(ang), 0.0, cos(ang)) * lerpf(-0.10, 0.10, _veg_hash01(c, 5, 11))
-		var height := lerpf(0.12, 0.34, _veg_hash01(c, 7, 13) * _veg_hash01(c, 7, 23) * 1.3) * lerpf(1.0, 0.72, spread)
-		var tone := lerpf(0.84, 1.16, _veg_hash01(c, 11, 19))
-		var u0 := 0.62 * _veg_hash01(c, 9, 17)
+		var size := lerpf(0.17, 0.36, pow(_veg_hash01(c, 7, 13), 1.6)) * lerpf(1.0, 0.75, spread)
+		var side := Vector3(cos(ang), 0.0, sin(ang)) * size * 0.62
+		var out_dir := Vector3(-sin(ang), 0.0, cos(ang)) * lerpf(-0.35, 0.35, _veg_hash01(c, 5, 11)) * size
+		var height := size
+		var tone := lerpf(0.88, 1.12, _veg_hash01(c, 11, 19))
+		var u0 := 0.25 * floorf(4.0 * _veg_hash01(c, 9, 17))
 		var base := verts.size()
 		for row in range(2):
 			for sgn in [0.0, 1.0]:
 				verts.append(at + side * (float(sgn) * 2.0 - 1.0) + out_dir * float(row) + Vector3(0.0, height * float(row), 0.0))
-				uvs.append(Vector2(u0 + 0.38 * float(sgn), float(row)))
+				uvs.append(Vector2(u0 + 0.004 + 0.242 * float(sgn), float(row)))
 				colors.append(Color(tone, tone, tone))
 		for idx in [0, 1, 2, 1, 3, 2]:
 			indices.append(base + int(idx))
@@ -4206,7 +4213,7 @@ func _choose_tuft_custom_color(
 			var b := clampf(lin.b, lin.g * 0.27 * green, lin.g * 0.60)
 			var target := ll / (1.0 + lerpf(2.2, 5.5, green) * ll) * lerpf(0.86, 0.66, green) + 0.006
 			ground = Vector3(r, lin.g, b) * (target / maxf(r * 0.2126 + lin.g * 0.7152 + b * 0.0722, 0.001))
-			ground = ground.lerp(Vector3(0.060, 0.088, 0.026), lerpf(0.40, 0.15, green))
+			ground = ground.lerp(Vector3(0.060, 0.088, 0.026), lerpf(0.72, 0.15, green))
 	ground *= lerpf(0.90, 1.14, r_shade)
 	var patch := 0.5 + 0.5 * sin(e * 0.21 + sin(n * 0.17) * 2.0)
 	ground.x *= lerpf(0.92, 1.16, patch)
@@ -4670,12 +4677,12 @@ func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: boo
 func _setup_bike_lights(parent: Node3D) -> void:
 	headlight = SpotLight3D.new()
 	headlight.light_color = Color(1.0, 0.96, 0.86)
-	headlight.light_energy = 7.5
-	headlight.spot_range = 42.0
+	headlight.light_energy = 26.0
+	headlight.spot_range = 55.0
 	headlight.spot_angle = 34.0
-	headlight.spot_attenuation = 1.35
+	headlight.spot_attenuation = 1.1
 	headlight.position = Vector3(0.0, 0.96, 0.56)
-	headlight.rotation_degrees = Vector3(-11.0, 180.0, 0.0)
+	headlight.rotation_degrees = Vector3(-7.0, 180.0, 0.0)
 	headlight.visible = false
 	parent.add_child(headlight)
 	bike_light_nodes.append(headlight)
@@ -4699,8 +4706,8 @@ func _setup_bike_lights(parent: Node3D) -> void:
 
 	taillight = OmniLight3D.new()
 	taillight.light_color = Color(1.0, 0.12, 0.10)
-	taillight.light_energy = 2.8
-	taillight.omni_range = 5.5
+	taillight.light_energy = 0.32
+	taillight.omni_range = 3.2
 	taillight.position = Vector3(0.0, 0.88, -0.58)
 	taillight.visible = false
 	parent.add_child(taillight)
@@ -4848,7 +4855,7 @@ func _setup_particles() -> void:
 	add_child(powerup_particles)
 
 	rain_particles = GPUParticles3D.new()
-	rain_particles.amount = 220
+	rain_particles.amount = 520
 	rain_particles.lifetime = 0.65
 	rain_particles.emitting = false
 	var rain_m := ParticleProcessMaterial.new()
@@ -4859,9 +4866,9 @@ func _setup_particles() -> void:
 	rain_m.initial_velocity_max = 18.0
 	rain_particles.process_material = rain_m
 	var drop := BoxMesh.new()
-	drop.size = Vector3(0.014, 0.52, 0.014)
+	drop.size = Vector3(0.006, 0.42, 0.006)
 	var drop_mat := StandardMaterial3D.new()
-	drop_mat.albedo_color = Color(0.76, 0.86, 0.98, 0.52)
+	drop_mat.albedo_color = Color(0.80, 0.87, 0.95, 0.34)
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop.material = drop_mat
@@ -4880,13 +4887,41 @@ func _setup_particles() -> void:
 	gm.initial_velocity_max = 3.5
 	gm.gravity = Vector3(0.0, -2.0, 0.0)
 	gravel_particles.process_material = gm
-	var dust := SphereMesh.new()
-	dust.radius = 0.07
-	dust.height = 0.14
+	# Weiche Woelkchen, die aufgehen und verblassen — keine Kugeln
+	gm.scale_min = 0.5
+	gm.scale_max = 1.1
+	var grow := Curve.new()
+	grow.add_point(Vector2(0.0, 0.25))
+	grow.add_point(Vector2(1.0, 1.0))
+	var grow_tex := CurveTexture.new()
+	grow_tex.curve = grow
+	gm.scale_curve = grow_tex
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	fade.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var fade_tex := GradientTexture1D.new()
+	fade_tex.gradient = fade
+	gm.color_ramp = fade_tex
+	var puff := Gradient.new()
+	puff.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	puff.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var puff_tex := GradientTexture2D.new()
+	puff_tex.gradient = puff
+	puff_tex.width = 32
+	puff_tex.height = 32
+	puff_tex.fill = GradientTexture2D.FILL_RADIAL
+	puff_tex.fill_from = Vector2(0.5, 0.5)
+	puff_tex.fill_to = Vector2(1.0, 0.5)
+	var dust := QuadMesh.new()
+	dust.size = Vector2(0.42, 0.42)
 	gravel_mat = StandardMaterial3D.new()
 	gravel_mat.albedo_color = Color(0.66, 0.58, 0.44, 0.48)
 	gravel_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gravel_mat.roughness = 0.95
+	gravel_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gravel_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	gravel_mat.billboard_keep_scale = true
+	gravel_mat.vertex_color_use_as_albedo = true
+	gravel_mat.albedo_texture = puff_tex
 	dust.material = gravel_mat
 	gravel_particles.draw_pass_1 = dust
 	add_child(gravel_particles)

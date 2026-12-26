@@ -6,6 +6,8 @@
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform bool has_albedo_tex = false;
 uniform vec4 albedo_color : source_color = vec4(1.0);
+uniform float aerial = 0.0; // 1: Textur ist das Luftbild der 256-m-Kachel
+uniform float edge_drop = 0.0; // Saum aussen auf den Streifen absenken, sonst schaut im Spalt der Asphalt durch
 uniform float gain = 1.0; // hebt den Grassaum am Belag auf den Ton des Streifens
 
 uniform sampler2D meadow_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -41,6 +43,9 @@ vec3 detail(sampler2D t, vec2 xz, vec2 dx, vec2 dy, float rep1, float rep2, floa
 }
 
 void vertex() {
+#ifdef TS_GROUND_FADE
+	VERTEX.y -= edge_drop * step(0.9, UV.y);
+#endif
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
@@ -50,7 +55,21 @@ void fragment() {
 	vec3 dwdy = dFdy(v_world_pos);
 	vec2 xz = v_world_pos.xz;
 
-	vec4 tex = has_albedo_tex ? texture(albedo_tex, UV) : vec4(1.0);
+	vec2 uv = UV;
+#ifdef TS_GROUND_FADE
+	// Quer zum Weg nie umbrechen: sonst mischt sich die durchsichtige Gegenkante als helle Linie ein.
+	uv.y = clamp(uv.y, 0.03, 0.94);
+#endif
+	if (aerial > 0.5) {
+		// Aus der Naehe ist das Luftbild unscharf: Farbgrenzen mit feinem Rauschen ausfransen.
+		float fray = 1.0 - smoothstep(60.0, 180.0, length(CAMERA_POSITION_WORLD - v_world_pos));
+		if (fray > 0.0) {
+			vec2 w = vec2(ts_noise(xz, 1.0), ts_noise(xz + vec2(19.0, 83.0), 1.0)) - 0.5;
+			w += (vec2(ts_noise(xz + vec2(5.0, 3.0), 0.25), ts_noise(xz + vec2(61.0, 29.0), 0.25)) - 0.5) * 0.7;
+			uv += w * fray * 1.3 / 256.0;
+		}
+	}
+	vec4 tex = has_albedo_tex ? textureGrad(albedo_tex, uv, dFdx(UV), dFdy(UV)) : vec4(1.0);
 	vec3 base = ts_natural_albedo(ts_lin(tex.rgb) * ts_lin(albedo_color.rgb) * COLOR.rgb * gain);
 
 	vec3 n_geo = normalize(v_world_normal);

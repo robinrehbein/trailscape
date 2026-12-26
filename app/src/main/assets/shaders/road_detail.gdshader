@@ -42,7 +42,7 @@ void fragment() {
 		float g0 = ts_noise(xz, cell);
 		float gx = ts_noise(xz + vec2(cell * 0.4, 0.0), cell);
 		float gz = ts_noise(xz + vec2(0.0, cell * 0.4), cell);
-		col *= 1.0 + (g0 - 0.5) * grain_strength * 3.0 * near_w;
+		col *= 1.0 + (g0 - 0.5) * grain_strength * 1.6 * near_w;
 		grad = vec2(gx - g0, gz - g0) * grain_strength * 4.0 * near_w;
 		rough -= (g0 - 0.5) * 0.12 * near_w;
 	}
@@ -52,8 +52,8 @@ void fragment() {
 	if (wetness > 0.01) {
 		puddle = smoothstep(0.52, 0.70, m1 * 0.45 + m2 * 0.55);
 		col *= mix(1.0, 0.52, wetness * (0.65 + 0.35 * puddle));
-		rough = mix(rough, mix(0.34, 0.06, puddle), wetness);
-		spec = mix(spec, 0.55, wetness);
+		rough = mix(rough, mix(0.26, 0.05, puddle), wetness);
+		spec = mix(spec, 0.80, wetness);
 		grad *= 1.0 - puddle * 0.9 * wetness;
 	}
 	if (snow_amount > 0.01) {

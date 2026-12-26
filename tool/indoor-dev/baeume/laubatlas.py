@@ -290,39 +290,35 @@ def weich(a, rad):
 
 
 def grasbueschel(seed):
-    """512 x 128: dichtes Bueschel, unten geschlossen, oben in Spitzen aufgeloest."""
-    W, H = 512, 128
+    """512 x 128: vier Horste zu 128 x 128, deren Halme aus einem Punkt auffaechern.
+
+    Kein Horst hat eine gerade Unterkante; so liest sich die Karte nie als Streifen.
+    """
+    W, H, N = 512, 128, 4
     im = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = random.Random(seed)
-    halme = sorted((r.random(), r.random()) for _ in range(250))
-    for z, u in halme:
-        rand = min(1, 5 * min(u, 1 - u))          # zu den Seiten niedriger
-        h = (.22 + .74 * r.random() ** 1.5) * (.35 + .65 * rand) * (1 - .25 * z)
-        lean = r.gauss(0, .075); knick = r.uniform(1.6, 3.0); w = r.uniform(.0028, .0055)
-        x = .03 + .94 * u
-        basis = .52 + .48 * z
-        warm = r.random()
-        for k in range(10):
-            t0, t1 = k / 10, (k + 1) / 10
+    for feld in range(N):
+        halme = sorted((r.random(), r.random()) for _ in range([34, 26, 40, 22][feld]))
+        for z, u in halme:
+            seite = (u - .5) * 2                      # -1 links aussen, 1 rechts aussen
+            fuss = .5 + seite * .13
+            weit = seite * r.uniform(.20, .36) + r.gauss(0, .04)
+            h = (.42 + .52 * r.random()) * (1 - .42 * abs(seite) ** 1.5)
+            haengt = r.uniform(0, .30) * abs(seite)
+            w = r.uniform(.011, .019)
+            basis = .55 + .45 * z; warm = r.random()
             def q(t):
-                return (x + lean * t ** knick, 1 - h * t * (1 - .12 * t * abs(lean) * 8))
-            (ax, ay), (bx, by) = q(t0), q(t1)
-            w0, w1 = w * (1 - t0 ** 1.7), w * (1 - t1 ** 1.7)
-            v = basis * (.62 + .38 * min(1, (t0 * h + .05) / .55))
-            c = (int(255 * min(1, v * (.92 + .22 * warm))), int(255 * min(1, v)), int(255 * v * (.92 - .25 * warm)), 255)
-            d.polygon([((ax - w0) * W * S, ay * H * S), ((ax + w0) * W * S, ay * H * S), ((bx + w1) * W * S, by * H * S), ((bx - w1) * W * S, by * H * S)], fill=c)
-    for _ in range(26):                             # Aehren
-        x = r.uniform(.12, .88); h = r.uniform(.72, .97); lean = r.gauss(0, .03)
-        d.line([(x * W * S, H * S), ((x + lean) * W * S, (1 - h) * H * S)], fill=(205, 190, 135, 255), width=3)
-        for k in range(9):
-            y = 1 - h + .016 * k; b = .0042 * math.sin(math.pi * (k + .7) / 9.5)
-            cx = x + lean * (1 - .016 * k / h)
-            d.ellipse([(cx - b) * W * S, (y - .014) * H * S, (cx + b) * W * S, (y + .014) * H * S], fill=(225, 205, 145, 255))
-    a = np.array(ausbluten(im.resize((W, H), Image.Resampling.LANCZOS)))
-    # Fuss ausduennen, sonst steht jede Karte mit gerader Kante auf dem Boden
-    k = np.random.default_rng(seed).random((1, W)).repeat(4, 1)[:, :W]
-    y = np.linspace(1, 0, H)[:, None]
-    a[..., 3] = (a[..., 3] * np.clip((y - .10 * k) / .07, 0, 1)).astype(np.uint8)
-    return Image.fromarray(a)
+                x = fuss + weit * t ** 1.5
+                y = h * (t - haengt * t ** 3)
+                return min(.985, max(.015, x)), 1 - y
+            for k in range(12):
+                t0, t1 = k / 12, (k + 1) / 12
+                (ax, ay), (bx, by) = q(t0), q(t1)
+                w0, w1 = w * (1 - t0 ** 2), w * (1 - t1 ** 2)
+                v = basis * (.66 + .34 * t0)
+                c = (int(255 * min(1, v * (.92 + .16 * warm))), int(255 * min(1, v)), int(255 * v * (.90 - .18 * warm)), 255)
+                f = lambda x, y: ((feld + x) / N * W * S, y * H * S)
+                d.polygon([f(ax - w0, ay), f(ax + w0, ay), f(bx + w1, by), f(bx - w1, by)], fill=c)
+    return ausbluten(im.resize((W, H), Image.Resampling.LANCZOS))
 
 
 def ausbluten(im):
