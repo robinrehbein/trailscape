@@ -1,5 +1,7 @@
 # Indoor — Wasser (Flüsse, Seen, Meer)
 
+> Beschreibt den früheren Filament-Renderer. Das heutige Bild: [`godot-bild.md`](godot-bild.md).
+
 Stand: 25.11.2026, Branch `claude/grafik-wasser`. Teil des Grafik-Schwarms
 „deutlicher Schritt nach vorne“. **Alles unten ist im Filament-Referenzrenderer
 (1.75.1, Desktop-GL auf llvmpipe) gesehen, nicht auf einem Gerät.** Der App-Bau

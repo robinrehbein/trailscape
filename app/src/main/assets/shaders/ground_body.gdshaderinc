@@ -73,6 +73,14 @@ void fragment() {
 	vec3 base = ts_natural_albedo(ts_lin(tex.rgb) * ts_lin(albedo_color.rgb) * COLOR.rgb * gain);
 
 	vec3 n_geo = normalize(v_world_normal);
+	// Helle, fast farblose Flaechen in der Ebene sind auf dem Luftbild ausgeblichene Wiesen
+	// und Hoefe, kein Kalkfels: abdunkeln und Richtung trockenes Gras ziehen.
+	float bl = ts_lum(base);
+	float pale = smoothstep(0.11, 0.21, bl) * smoothstep(0.93, 0.985, n_geo.y);
+	base = mix(base, vec3(0.125, 0.140, 0.062) * mix(0.8, 1.25, smoothstep(0.1, 0.3, bl)), pale * 0.72);
+	// Fels und Hang: grauer Kalk statt Creme
+	float slope_pale = smoothstep(0.12, 0.24, bl) * (1.0 - pale);
+	base = mix(base, vec3(0.215, 0.205, 0.178) * (bl / 0.22), slope_pale * 0.55) * mix(1.0, 0.80, slope_pale);
 	float dist = length(CAMERA_POSITION_WORLD - v_world_pos);
 	float near_w = 1.0 - smoothstep(detail_fade_start, detail_fade_end, dist);
 
@@ -82,7 +90,7 @@ void fragment() {
 	float lum = ts_lum(base);
 	float green = (base.g - base.r) * inv;
 	float sat = (mx - min(base.r, min(base.g, base.b))) * inv;
-	float steep = smoothstep(0.86, 0.66, n_geo.y);
+	float steep = smoothstep(0.90, 0.72, n_geo.y);
 	float w_rock = max(steep, smoothstep(0.42, 0.20, sat) * smoothstep(0.13, 0.22, lum));
 	float w_soil = smoothstep(-0.02, -0.22, green) * (1.0 - w_rock) * smoothstep(0.90, 0.985, n_geo.y);
 	float w_forest = smoothstep(0.055, 0.030, lum) * (1.0 - w_rock) * (1.0 - w_soil);
@@ -94,6 +102,17 @@ void fragment() {
 	float m3 = ts_noise(xz + vec2(11.0, 53.0), 2.0);
 	float macro = (m1 - 0.5) * 0.20 + (m2 - 0.5) * 0.18 + (m3 - 0.5) * 0.16 * (1.0 - smoothstep(60.0, 220.0, dist));
 	vec3 col = base * (1.0 + macro);
+	// Gestruepp und Rinnen am Hang; ueber die Hoehe versetzt, damit nichts nach unten verzieht.
+	float hill = smoothstep(0.975, 0.86, n_geo.y);
+	if (hill > 0.01 && aerial > 0.5) {
+		vec2 hp = xz + v_world_pos.y * vec2(0.62, 0.37);
+		float far = 1.0 - smoothstep(250.0, 900.0, dist);
+		float scrub = ts_noise(hp, 2.0) * 0.45 + ts_noise(hp + vec2(3.0, 9.0), 1.0) * 0.25 + ts_noise(hp, 16.0) * 0.30;
+		float s = smoothstep(0.53, 0.63, scrub) * hill * far;
+		col = mix(col, vec3(0.062, 0.076, 0.030) * (0.7 + 0.6 * m3), s * 0.72);
+		float gully = smoothstep(0.42, 0.24, ts_noise(hp + vec2(40.0, 0.0), 8.0)) * hill;
+		col *= 1.0 - 0.35 * gully;
+	}
 	// Trockene Halme: gelblicher Stich in einzelnen Flecken
 	col *= mix(vec3(1.0), vec3(1.16, 1.02, 0.86), w_meadow * smoothstep(0.45, 0.85, m2 * 0.6 + m1 * 0.4));
 

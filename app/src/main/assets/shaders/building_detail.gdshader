@@ -56,7 +56,9 @@ void fragment() {
 
 	vec4 tex = has_albedo_tex ? texture(albedo_tex, UV) : vec4(1.0);
 	// Vertexfarbe ist linear, hier wird in sRGB gerechnet; Putz bleibt unter Kalkweiss
-	vec3 base_col = min(tex.rgb * albedo_color.rgb * ts_srgb(COLOR.rgb), vec3(0.75));
+	vec3 base_col = min(tex.rgb * albedo_color.rgb * ts_srgb(COLOR.rgb), is_roof ? vec3(0.56, 0.55, 0.54) : vec3(0.75, 0.735, 0.70));
+	// Putz und Ziegel altern fleckig
+	base_col *= 0.92 + 0.14 * periodic_noise(v_world_pos.xz + v_world_pos.y * vec2(0.7, 0.4), 0.5, 128.0);
 	vec3 col = base_col;
 
 	vec3 n_geo = normalize(v_world_normal);

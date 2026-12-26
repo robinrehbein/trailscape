@@ -3,10 +3,11 @@
 
 #include "res://shaders/common.gdshaderinc"
 
-uniform vec4 albedo_color : source_color = vec4(0.25, 0.29, 0.21, 1.0);
+uniform vec4 albedo_color : source_color = vec4(0.15, 0.20, 0.155, 1.0);
 uniform vec3 sky_top_color : source_color = vec3(0.16, 0.36, 0.70);
 uniform vec3 sky_horizon_color : source_color = vec3(0.74, 0.83, 0.92);
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float wave_strength : hint_range(0.0, 2.0) = 1.0;
 
 #ifdef TS_SCREEN_REFLECTIONS
@@ -82,7 +83,7 @@ void fragment() {
 	slope *= amp;
 	if (wetness > 0.05) {
 		slope += (rain_rings(xz, 0.5, vec2(17.0)) + rain_rings(xz + 0.21, 0.8, vec2(73.0))) * 0.5
-			* wetness * (1.0 - smoothstep(12.0, 45.0, dist));
+			* wetness * (1.0 - smoothstep(8.0, 22.0, dist));
 	}
 	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
@@ -106,6 +107,7 @@ void fragment() {
 	float prev = 0.0;
 	vec2 huv = vec2(-1.0);
 	float side_exit = 0.0;
+	vec2 last_uv = SCREEN_UV;
 	for (int i = 0; i < 30; i++) {
 		vec3 p = VERTEX + r_view * t;
 		if (p.z > -0.1) {
@@ -115,6 +117,7 @@ void fragment() {
 		vec2 uv = c.xy / c.w * 0.5 + 0.5;
 		if (uv.x < 0.0 || uv.x > 1.0) {
 			side_exit = 1.0;
+			last_uv = vec2(clamp(uv.x, 0.02, 0.98), clamp(uv.y, 0.62, 0.98)); // tiefer stuende dort Boden statt Ufer
 			break;
 		}
 		if (uv.y < 0.0 || uv.y > 1.0) {
@@ -142,12 +145,15 @@ void fragment() {
 		prev = t;
 		t = t * 1.20 + 0.22;
 	}
-	// Was seitlich aus dem Bild faellt, war meist Ufer: dunkel statt Himmel, sonst steht dort eine Lichtkante.
-	vec3 bank = ts_lin(sky_horizon_color) * vec3(0.085, 0.115, 0.070);
-	float low = 1.0 - smoothstep(0.25, 0.75, r.y);
-	refl = mix(refl, bank, low * 0.85 * (huv.x >= 0.0 ? 1.0 - smoothstep(0.0, 0.10, min(huv.x, 1.0 - huv.x)) : side_exit));
+	// Was seitlich aus dem Bild faellt, setzt der Bildrand auf dieser Hoehe fort: Baeume
+	// bleiben Baeume, Himmel bleibt Himmel, statt einer senkrechten Kante.
+	if (side_exit > 0.5) {
+		vec3 rim = textureLod(screen_tex, last_uv, 0.0).rgb * 0.5
+			+ textureLod(screen_tex, vec2(mix(last_uv.x, 0.5, 0.04), last_uv.y), 0.0).rgb * 0.5;
+		refl = mix(refl, undo_tonemap(rim), 0.8);
+	}
 	if (huv.x >= 0.0) {
-		vec2 e = smoothstep(vec2(0.0), vec2(0.10, 0.06), huv) * smoothstep(vec2(0.0), vec2(0.10, 0.18), 1.0 - huv);
+		vec2 e = vec2(1.0, smoothstep(0.0, 0.06, huv.y) * smoothstep(0.0, 0.18, 1.0 - huv.y));
 		// Ueber fuenf Punkte mitteln: einzelne Fehltreffer flimmern sonst als Pixel.
 		vec2 o = 1.5 / VIEWPORT_SIZE;
 		vec3 s = textureLod(screen_tex, huv, 0.0).rgb * 2.0;
@@ -155,8 +161,11 @@ void fragment() {
 		s += textureLod(screen_tex, huv + vec2(o.x, -o.y), 0.0).rgb + textureLod(screen_tex, huv - vec2(o.x, -o.y), 0.0).rgb;
 		refl = mix(refl, undo_tonemap(s / 6.0), e.x * e.y);
 	}
+	// Treffer und Fehltreffer im 2x2-Block mitteln: keine einzelnen Punkte am Rand der Spiegelung
+	vec2 side = vec2(fract(FRAGCOORD.x * 0.5) < 0.5 ? 0.5 : -0.5, fract(FRAGCOORD.y * 0.5) < 0.5 ? 0.5 : -0.5);
+	refl = max(refl + dFdx(refl) * side.x + dFdy(refl) * side.y, vec3(0.0));
 	float bed = max(0.0, VERTEX.z - SCENE_Z(SCREEN_UV)) * v.y;
-	ALPHA = smoothstep(0.0, 0.18, bed);
+	ALPHA = smoothstep(0.0, 0.05, bed);
 #endif
 
 	float nv = clamp(dot(n, v), 0.0, 1.0);
@@ -169,6 +178,7 @@ void fragment() {
 	if (COLOR.r + COLOR.g + COLOR.b < 2.85) {
 		body = mix(body, vec3(min(COLOR.r, COLOR.g), COLOR.g, min(COLOR.b, COLOR.g)), 0.25);
 	}
+	body = mix(body, vec3(0.022, 0.030, 0.037), snow_amount * 0.8);
 	ALBEDO = ts_srgb(body * (1.0 - fresnel));
 	EMISSION = ts_srgb(refl * fresnel);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

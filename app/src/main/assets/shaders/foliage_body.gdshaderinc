@@ -87,9 +87,18 @@ void fragment() {
 	}
 	// Die Vorlagen sind innen fuenfmal dunkler als aussen gefaerbt — auf rund das
 	// Doppelte stauchen, den Rest macht der Schatten.
-	vec3 vc = COLOR.rgb * clamp(pow(ts_lum(COLOR.rgb) / mix(0.13, 0.20, bark), -0.60), 0.6, 3.0);
+	vec3 vc = COLOR.rgb * clamp(pow(ts_lum(COLOR.rgb) / mix(0.13, 0.20, bark), mix(-0.50, -0.60, bark)), 0.6, 3.0);
 	vec3 col = ts_lin(tex.rgb) * ts_lin(albedo_color.rgb) * vc * tint * mix(v_tone, vec3(1.0), bark);
-	col.r = min(col.r, mix(col.g * 0.86, col.r, bark)); // nie strohgelb leuchtend
+	if (bark < 0.5) {
+		// Alle Baumarten auf eine Farbfamilie ziehen: echtes Laub ist oliv (Rot fast wie Gruen,
+		// etwas Blau), Nadeln sind dunkler und graugruen, nie tuerkis.
+		float l = ts_lum(col);
+		float needle = smoothstep(0.42, 0.72, col.b / max(col.g, 0.001));
+		vec3 family = mix(vec3(0.86, 1.09, 0.38), vec3(0.76, 1.10, 0.55), needle) * mix(1.0, 0.62, needle);
+		vec3 hue = mix(vec3(1.08, 0.98, 0.90), vec3(0.93, 1.02, 1.08), ts_noise(v_world.xz + vec2(13.0, 57.0), 16.0));
+		col = mix(col, l * family * hue, 0.72);
+		col.r = min(col.r, col.g * 0.90);
+	}
 
 	if (tile_atlas > 0.5 && UV.x > 0.5 && UV.y > 0.5) {
 		col *= vec3(0.62, 0.66, 0.95); // sonst leuchtet Schilf heller als jede Wiese
@@ -100,6 +109,12 @@ void fragment() {
 		vec2 px = max(abs(dFdx(UV)), abs(dFdy(UV))) * atlas_size;
 		float lod = max(0.0, log2(max(max(px.x, px.y), 0.0001)));
 		float a = tex.a * (1.0 + 0.10 * lod);
+		// Winter: Laubbaeume behalten nur einzelne braune Blaetter, Nadeln bleiben.
+		bool leafy_card = tile_atlas > 0.5 ? (UV.y < 0.5 ? UV.x < 0.5 : UV.x < 0.24) : !(UV.x > 0.5 && UV.y < 0.5);
+		if (snow_amount > 0.01 && leafy_card) {
+			a *= step(snow_amount * 0.62, ts_hash21(floor(UV * 44.0)));
+			col = mix(col, ts_lum(col) * vec3(1.35, 0.95, 0.60), snow_amount * 0.8);
+		}
 		// Karten von der Kante gesehen sind nur Striche — ausblenden.
 		vec3 fn = cross(dFdx(v_world), dFdy(v_world));
 		float facing = abs(dot(normalize(fn + vec3(1e-9)), normalize(CAMERA_POSITION_WORLD - v_world)));
@@ -130,9 +145,12 @@ void fragment() {
 		float fine = 1.0 - smoothstep(40.0, 140.0, dist);
 		float leafy = mix(n1, n1 * 0.45 + n2 * 0.55, fine);
 		col *= mix(1.0, 0.45 + 1.10 * leafy, 0.85 * (1.0 - smoothstep(150.0, 500.0, dist)));
+		float crowns = ts_noise(v_world.xz + v_world.y * vec2(0.6, 0.3), 8.0) * 0.7 + ts_noise(v_world.xz, 4.0) * 0.3;
+		col *= mix(1.0, 0.55 + 0.90 * crowns, smoothstep(40.0, 160.0, dist));
 		vec3 fn = normalize(cross(dFdx(v_world), dFdy(v_world)) + vec3(1e-9));
 		float edge = abs(dot(fn, normalize(CAMERA_POSITION_WORLD - v_world)));
-		if (leafy > 0.30 + edge * 1.1) {
+		// Weit weg bleibt die Kronendecke geschlossen, sonst blitzt der Himmel durch.
+		if (dist < 130.0 && leafy > 0.30 + edge * 1.1 + smoothstep(70.0, 130.0, dist)) {
 			discard;
 		}
 	}
@@ -159,7 +177,7 @@ void light() {
 		// und gegen die Sonne leuchten die Blaetter gelbgruen.
 		float soft = mix(0.80, 0.10, bark);
 		float wrap = clamp((ndl + soft) / (1.0 + soft), 0.0, 1.0);
-		float shade = mix(mix(0.45, 0.22, bark), 1.0, ATTENUATION);
+		float shade = mix(mix(0.32, 0.22, bark), 1.0, ATTENUATION);
 		float through = (pow(max(dot(VIEW, -LIGHT), 0.0), 3.0) * 0.55 + max(-ndl, 0.0) * 0.30) * (1.0 - bark);
 		DIFFUSE_LIGHT += LIGHT_COLOR / PI * (wrap * shade + vec3(1.30, 1.20, 0.45) * through * shade);
 	} else {

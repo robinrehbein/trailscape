@@ -1,5 +1,7 @@
 # Indoor — Slice indoor-render (3D-Darstellung mit Filament)
 
+> Beschreibt den früheren Filament-Renderer. Das heutige Bild: [`godot-bild.md`](godot-bild.md).
+
 Stand: 23.11.2026, Branch `claude/indoor-render`. Vertrag: `docs/indoor.md`
 (vor allem 7.6–7.9), Schnittstelle `core/…/indoor/world/WorldRenderer.kt`.
 Filament **1.75.1** (so steht es in `app/build.gradle.kts`; die Aufgabe nannte

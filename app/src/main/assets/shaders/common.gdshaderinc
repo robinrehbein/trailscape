@@ -59,7 +59,8 @@ vec3 ts_natural_albedo(vec3 c) {
 	float green = smoothstep(0.02, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 0.002));
 	// Gras auf Fotos: Blau rund ein Drittel von Gruen, nie Neongelb
 	c.b = max(c.b, c.g * 0.27 * green);
-	c.r = min(c.r, mix(c.r, c.g * 0.74, green));
+	c.b = min(c.b, mix(c.b, c.g * 0.42, green)); // Blaustich im Schatten der Aufnahme
+	c.r = clamp(c.r, c.g * 0.60 * green, mix(c.r + 0.001, c.g * 0.74, green) + 0.0001);
 	c = mix(vec3(ts_lum(c)), c, mix(0.90, 0.80, green));
 	float target = l / (1.0 + mix(2.2, 5.5, green) * l) * mix(0.86, 0.66, green) + 0.006;
 	return c * (target / max(ts_lum(c), 0.0005));

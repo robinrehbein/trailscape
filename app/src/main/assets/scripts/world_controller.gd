@@ -232,6 +232,7 @@ func _ready() -> void:
 	player_actor = _setup_rider_actor(player_rig, "res://indoor/models/rider.glb", false, {})
 	_build_player_gear_attachments(player_actor)
 	_setup_bike_lights(player_rig)
+	_attach_contact_shadow(player_rig)
 	_build_cockpit(player_rig)
 
 	ghost_actor = _setup_rider_actor(ghost_rig, "res://indoor/models/ghost.glb", true, {})
@@ -1184,7 +1185,7 @@ func _foliage_atlas(orig: Texture2D, library: bool) -> Texture2D:
 func _road_tint(mname: String) -> Color:
 	# Trockener Asphalt liegt um Albedo 0,12; die Belagsbilder sind heller.
 	if "asphalt" in mname or "plain" in mname or "patch" in mname:
-		return Color(0.72, 0.68, 0.61)
+		return Color(0.50, 0.475, 0.43)
 	if "gravel" in mname or "compacted" in mname:
 		return Color(0.80, 0.77, 0.72)
 	return Color(0.80, 0.79, 0.77)
@@ -1217,6 +1218,7 @@ func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Mate
 	sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
 	sh.set_shader_parameter("albedo_color", orig.albedo_color)
 	var is_asphalt := "asphalt" in mname
+	sh.set_shader_parameter("route_lanes", 1.0 if mname == "mat_route_asphalt" else 0.0)
 	sh.set_shader_parameter("base_roughness", 0.80 if is_asphalt else 0.92)
 	var rt := _road_tint(mname)
 	sh.set_shader_parameter("surface_tint", Vector3(rt.r, rt.g, rt.b))
@@ -1238,6 +1240,7 @@ func _sync_shader_param(refs: Array, param_name: String, val: float) -> Array:
 
 func _sync_shader_snow_amount() -> void:
 	road_materials = _sync_shader_param(road_materials, "snow_amount", current_snow_amount)
+	water_materials = _sync_shader_param(water_materials, "snow_amount", current_snow_amount)
 	matte_materials = _sync_shader_param(matte_materials, "snow_amount", current_snow_amount)
 	foliage_materials = _sync_shader_param(foliage_materials, "snow_amount", current_snow_amount)
 	terrain_materials = _sync_shader_param(terrain_materials, "snow_amount", current_snow_amount)
@@ -1322,6 +1325,7 @@ func _make_water_material(orig: StandardMaterial3D) -> Material:
 	sh.set_shader_parameter("sky_top_color", current_sky_top)
 	sh.set_shader_parameter("sky_horizon_color", current_sky_horizon)
 	sh.set_shader_parameter("wetness", current_wetness)
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
 	water_materials.append(weakref(sh))
 	return sh
 
@@ -2808,9 +2812,9 @@ func _sync_bike_lights(weight: float) -> void:
 		if is_instance_valid(ln):
 			(ln as Node3D).visible = show
 	if headlight != null and is_instance_valid(headlight):
-		headlight.light_energy = 26.0 * w
+		headlight.light_energy = 13.0 * w
 	if taillight != null and is_instance_valid(taillight):
-		taillight.light_energy = 0.32 * w
+		taillight.light_energy = 0.16 * w
 	for entry_raw in bike_light_mats:
 		var entry: Dictionary = entry_raw
 		var mat := entry.get("mat", null) as StandardMaterial3D
@@ -2871,8 +2875,8 @@ func _apply_atmosphere() -> void:
 		var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
 		var winter_light_col: Color = Color(0.84, 0.90, 0.98)
 		sun_light.light_color = day_light_col.lerp(night_light_col, night_f).lerp(winter_light_col, winter_f * 0.85)
-		var day_energy := lerpf(lerpf(1.55, 1.25, warm), 0.45, rain_f)
-		sun_light.light_energy = lerpf(lerpf(day_energy, 0.60, night_f), 0.78, winter_f)
+		var day_energy := lerpf(lerpf(1.80, 1.35, warm), 0.16, rain_f)
+		sun_light.light_energy = lerpf(lerpf(day_energy, 0.60, night_f), 0.48, winter_f)
 
 	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), maxf(rain_f, winter_f * 0.65))
 	_sync_bike_lights(bike_light_w)
@@ -2903,7 +2907,7 @@ func _apply_atmosphere() -> void:
 			var amb_night := Color(0.18, 0.24, 0.40)
 			var amb_winter: Color = Color(0.76, 0.83, 0.92)
 			env.ambient_light_color = amb_day.lerp(amb_night, night_f).lerp(amb_winter, winter_f)
-			env.ambient_light_energy = lerpf(lerpf(lerpf(1.85, 1.45, rain_f), 2.3, night_f), 1.25, winter_f)
+			env.ambient_light_energy = lerpf(lerpf(lerpf(1.70, 2.0, rain_f), 5.0, night_f), 1.55, winter_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
 			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
@@ -2924,7 +2928,7 @@ func _apply_atmosphere() -> void:
 			sm.set_shader_parameter("ground_color", ground_col)
 			sm.set_shader_parameter("cloud_color", cld_col)
 			sm.set_shader_parameter("cloud_shadow_color", cld_shd)
-			sm.set_shader_parameter("cloud_coverage", lerpf(lerpf(0.46, 0.86, rain_f), 0.84, winter_f))
+			sm.set_shader_parameter("cloud_coverage", lerpf(lerpf(0.36, 0.86, rain_f), 0.84, winter_f))
 			sm.set_shader_parameter("night_factor", night_f)
 			sm.set_shader_parameter("winter_factor", winter_f)
 			env.fog_light_color = hor_col
@@ -4685,12 +4689,13 @@ func _build_fallback_rider(parent: Node3D, jersey_color: Color, translucent: boo
 func _setup_bike_lights(parent: Node3D) -> void:
 	headlight = SpotLight3D.new()
 	headlight.light_color = Color(1.0, 0.96, 0.86)
-	headlight.light_energy = 26.0
+	headlight.light_energy = 13.0
 	headlight.spot_range = 55.0
-	headlight.spot_angle = 34.0
-	headlight.spot_attenuation = 1.1
+	headlight.spot_angle = 40.0
+	headlight.spot_angle_attenuation = 2.4 # weicher Kegelrand statt Scheibe
+	headlight.spot_attenuation = 0.25 # nahe am Rad nicht ueberstrahlen
 	headlight.position = Vector3(0.0, 0.96, 0.56)
-	headlight.rotation_degrees = Vector3(-7.0, 180.0, 0.0)
+	headlight.rotation_degrees = Vector3(-5.0, 180.0, 0.0)
 	headlight.visible = false
 	parent.add_child(headlight)
 	bike_light_nodes.append(headlight)
@@ -4714,13 +4719,40 @@ func _setup_bike_lights(parent: Node3D) -> void:
 
 	taillight = OmniLight3D.new()
 	taillight.light_color = Color(1.0, 0.12, 0.10)
-	taillight.light_energy = 0.32
+	taillight.light_energy = 0.16
 	taillight.omni_range = 3.2
 	taillight.position = Vector3(0.0, 0.88, -0.58)
 	taillight.visible = false
 	parent.add_child(taillight)
 	bike_light_nodes.append(taillight)
 	_attach_taillight_lens(parent)
+
+# Dunkler Kontakt unter den Reifen: der Sonnenschatten allein laesst das Rad schweben.
+func _attach_contact_shadow(parent: Node3D) -> void:
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.0, 0.0, 0.0, 0.62))
+	ramp.set_color(1, Color(0.0, 0.0, 0.0, 0.0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = ramp
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Breiter weicher Schatten unter dem Rad, dazu je Reifen ein enger dunkler Fleck
+	for spec in [[0.0, 0.50, 1.95, 0.012], [0.50, 0.13, 0.46, 0.016], [-0.50, 0.13, 0.46, 0.016]]:
+		var quad := PlaneMesh.new()
+		quad.size = Vector2(float(spec[1]), float(spec[2]))
+		quad.material = mat
+		var mi := MeshInstance3D.new()
+		mi.mesh = quad
+		mi.position = Vector3(0.0, float(spec[3]), float(spec[0]))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mi)
 
 func _attach_taillight_lens(parent: Node3D) -> void:
 	var rear_lens := MeshInstance3D.new()
@@ -4863,7 +4895,7 @@ func _setup_particles() -> void:
 	add_child(powerup_particles)
 
 	rain_particles = GPUParticles3D.new()
-	rain_particles.amount = 520
+	rain_particles.amount = 1100
 	rain_particles.lifetime = 0.65
 	rain_particles.emitting = false
 	var rain_m := ParticleProcessMaterial.new()
@@ -4874,9 +4906,9 @@ func _setup_particles() -> void:
 	rain_m.initial_velocity_max = 18.0
 	rain_particles.process_material = rain_m
 	var drop := BoxMesh.new()
-	drop.size = Vector3(0.006, 0.42, 0.006)
+	drop.size = Vector3(0.0035, 0.36, 0.0035)
 	var drop_mat := StandardMaterial3D.new()
-	drop_mat.albedo_color = Color(0.80, 0.87, 0.95, 0.34)
+	drop_mat.albedo_color = Color(0.80, 0.87, 0.95, 0.26)
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop.material = drop_mat
