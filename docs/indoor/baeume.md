@@ -1,5 +1,7 @@
 # Indoor — Bäume aus der Nähe
 
+> Beschreibt den früheren Filament-Renderer. Das heutige Bild: [`godot-bild.md`](godot-bild.md).
+
 Stand: 25.11.2026, Branch `claude/grafik-baumwechsel` (Wechselring; der Einbau
 selbst: `claude/grafik-baeume-einbau`). Teil des Grafik-Schwarms
 (Auftrag: „deutlicher Schritt nach vorn, quasi fotorealistisch“); dieser Teil

@@ -1,5 +1,7 @@
 # PBR-Texturen für Fahrbahn, Randstreifen und Gelände
 
+> Beschreibt den früheren Filament-Renderer. Das heutige Bild: [`godot-bild.md`](godot-bild.md).
+
 Branch `claude/grafik-pbr-texturen` (Start: `claude/grafik-nahdetail`). Ziel: ein deutlicher
 Schritt Richtung Fotorealismus aus der Nähe — echte, fotografierte Oberflächen (Farbdetail,
 Normale, Rauheit) statt Farbe plus prozeduraler Körnung. Streckenformat und Streckenbau sind
