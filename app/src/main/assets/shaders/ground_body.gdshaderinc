@@ -164,6 +164,8 @@ void fragment() {
 		}
 		ratio = clamp(ratio, vec3(0.25), vec3(2.6));
 		vec3 near_col = mix(col * ratio, own * (1.0 + macro), 0.38);
+		// Die Wiesentextur ist sattgruen; im Licht stehende Wiesen sind matter und gelblicher.
+		near_col = mix(near_col, ts_lum(near_col) * vec3(0.98, 1.06, 0.46), 0.42 * w_meadow);
 		col = mix(col, near_col, near_w);
 		bump *= near_w * (1.0 - smoothstep(25.0, 110.0, dist));
 	}

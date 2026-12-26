@@ -150,7 +150,7 @@ void fragment() {
 	if (side_exit > 0.5) {
 		vec3 rim = textureLod(screen_tex, last_uv, 0.0).rgb * 0.5
 			+ textureLod(screen_tex, vec2(mix(last_uv.x, 0.5, 0.04), last_uv.y), 0.0).rgb * 0.5;
-		refl = mix(refl, undo_tonemap(rim), 0.8);
+		refl = mix(refl, undo_tonemap(rim), 0.8 * (1.0 - smoothstep(0.30, 0.65, r.y)));
 	}
 	if (huv.x >= 0.0) {
 		vec2 e = vec2(1.0, smoothstep(0.0, 0.06, huv.y) * smoothstep(0.0, 0.18, 1.0 - huv.y));
@@ -159,7 +159,7 @@ void fragment() {
 		vec3 s = textureLod(screen_tex, huv, 0.0).rgb * 2.0;
 		s += textureLod(screen_tex, huv + o, 0.0).rgb + textureLod(screen_tex, huv - o, 0.0).rgb;
 		s += textureLod(screen_tex, huv + vec2(o.x, -o.y), 0.0).rgb + textureLod(screen_tex, huv - vec2(o.x, -o.y), 0.0).rgb;
-		refl = mix(refl, undo_tonemap(s / 6.0), e.x * e.y);
+		refl = mix(refl, undo_tonemap(s / 6.0), e.x * e.y * (1.0 - 0.7 * smoothstep(0.45, 0.80, r.y)));
 	}
 	// Treffer und Fehltreffer im 2x2-Block mitteln: keine einzelnen Punkte am Rand der Spiegelung
 	vec2 side = vec2(fract(FRAGCOORD.x * 0.5) < 0.5 ? 0.5 : -0.5, fract(FRAGCOORD.y * 0.5) < 0.5 ? 0.5 : -0.5);

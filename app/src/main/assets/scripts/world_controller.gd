@@ -2875,6 +2875,10 @@ func _apply_atmosphere() -> void:
 		var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
 		var winter_light_col: Color = Color(0.84, 0.90, 0.98)
 		sun_light.light_color = day_light_col.lerp(night_light_col, night_f).lerp(winter_light_col, winter_f * 0.85)
+		# Bedeckter Himmel wirft nur weiche, blasse Schatten
+		var overcast := maxf(rain_f, winter_f)
+		sun_light.shadow_opacity = lerpf(1.0, 0.40, overcast)
+		sun_light.shadow_blur = lerpf(1.3, 3.0, overcast)
 		var day_energy := lerpf(lerpf(1.80, 1.35, warm), 0.16, rain_f)
 		sun_light.light_energy = lerpf(lerpf(day_energy, 0.60, night_f), 0.48, winter_f)
 
