@@ -96,10 +96,13 @@ void fragment() {
 	refl = mix(refl, ts_lin(sky_horizon_color) * 1.02, cloud * 0.75);
 
 #ifdef TS_SCREEN_REFLECTIONS
-	vec3 r_view = normalize((VIEW_MATRIX * vec4(r, 0.0)).xyz);
-	float jitter = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+	// Der Strahl folgt nur den groben Wellen: Kraeusel reissen das Spiegelbild in Einzelpixel.
+	vec3 rs = reflect(-v, normalize(vec3(-slope.x * 0.45, 1.0, -slope.y * 0.45)));
+	rs.y = abs(rs.y) + 0.004;
+	rs = normalize(rs);
+	vec3 r_view = normalize((VIEW_MATRIX * vec4(rs, 0.0)).xyz);
 	// Strahl im Kameraraum verfolgen, bis er hinter etwas Sichtbarem verschwindet
-	float t = 0.4 + jitter * 0.25;
+	float t = 0.5;
 	float prev = 0.0;
 	vec2 huv = vec2(-1.0);
 	float side_exit = 0.0;

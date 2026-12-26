@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, specular_disabled, alpha_to_coverage;
+render_mode cull_disabled, depth_draw_opaque, specular_disabled;
 
 #include "res://shaders/common.gdshaderinc"
 
@@ -67,11 +67,11 @@ void fragment() {
 		vec3 fn = cross(dFdx(v_world), dFdy(v_world));
 		a *= smoothstep(0.06, 0.28, abs(dot(normalize(fn + vec3(1e-9)), normalize(CAMERA_POSITION_WORLD - v_world))));
 		a = clamp((a - 0.5) / max(fwidth(a), 0.02) + 0.5, 0.0, 1.0);
-		if (a < 0.04) {
+		if (a < 0.5) {
 			discard;
 		}
-		ALPHA = a;
-		ALPHA_SCISSOR_THRESHOLD = 0.04;
+		ALPHA = 1.0;
+		ALPHA_SCISSOR_THRESHOLD = 0.5;
 		col *= mix(vec3(1.0), ts_lin(tex.rgb) * 2.2, 0.75 * smoothstep(0.0, 0.7, v_h));
 	}
 	col *= mix(1.0, 0.68, wetness);

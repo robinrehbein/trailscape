@@ -135,6 +135,7 @@ var current_night_factor: float = 0.0
 var foliage_materials: Array = []
 var matte_materials: Array = []
 var matte_shader: Shader = null
+var foliage_fringe_shader: Shader = null
 var matte_blend_shader: Shader = null
 var foliage_atlases: Dictionary = {}
 var tree_library_mats: Dictionary = {}
@@ -214,6 +215,7 @@ func _ready() -> void:
 	foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
+	foliage_fringe_shader = load("res://shaders/foliage_fringe.gdshader") as Shader
 	matte_shader = load("res://shaders/tile_matte.gdshader") as Shader
 	matte_blend_shader = load("res://shaders/tile_matte_blend.gdshader") as Shader
 	verge_fade_shader = load("res://shaders/verge_fade.gdshader") as Shader
@@ -1112,7 +1114,7 @@ func _clear_tiles() -> void:
 # die Bibliothek — ohne Abgleich springt die Farbe, wo der eine in den anderen uebergeht.
 const TREE_LOD_NEAR_M: float = 52.0
 const FOLIAGE_TINT_LIBRARY := Vector3(0.76, 0.80, 1.05)
-const FOLIAGE_TINT_BAKED := Vector3(1.45, 1.12, 2.00)
+const FOLIAGE_TINT_BAKED := Vector3(1.18, 1.00, 1.85)
 const FOLIAGE_TINT_BARK := Vector3(0.72, 0.68, 0.62)
 const FOLIAGE_TINT_BLOB := Vector3(0.95, 0.90, 0.90)
 
@@ -1141,6 +1143,12 @@ func _make_wind_foliage_material(orig: StandardMaterial3D, tint: Vector3 = FOLIA
 	sh.set_shader_parameter("lod_range", Vector2(TREE_LOD_NEAR_M - 12.0, TREE_LOD_NEAR_M))
 	sh.set_shader_parameter("snow_amount", current_snow_amount)
 	foliage_materials.append(weakref(sh))
+	# Weicher Blattsaum: ab "Hoch" fuer nahe Baeume, auf "Ultra" fuer alle
+	if cutout and foliage_fringe_shader != null and vegetation_quality >= (1 if lod > 0.0 else 2):
+		var fringe := sh.duplicate() as ShaderMaterial
+		fringe.shader = foliage_fringe_shader
+		sh.next_pass = fringe
+		foliage_materials.append(weakref(fringe))
 	return sh
 
 # Rinde laeuft ueber denselben Shader, damit sie beim Stufenwechsel mitblendet.
@@ -2891,7 +2899,7 @@ func _apply_atmosphere() -> void:
 			# Der Himmelswuerfel kommt in gl_compatibility viel zu dunkel an: Schatten unter Baeumen
 			# waeren schwarz. Den Hauptteil traegt deshalb die Umgebungsfarbe.
 			env.ambient_light_sky_contribution = 0.30
-			var amb_day := Color(0.82, 0.88, 0.96).lerp(Color(0.58, 0.64, 0.72), rain_f)
+			var amb_day := Color(0.86, 0.89, 0.90).lerp(Color(0.58, 0.64, 0.72), rain_f)
 			var amb_night := Color(0.18, 0.24, 0.40)
 			var amb_winter: Color = Color(0.76, 0.83, 0.92)
 			env.ambient_light_color = amb_day.lerp(amb_night, night_f).lerp(amb_winter, winter_f)
