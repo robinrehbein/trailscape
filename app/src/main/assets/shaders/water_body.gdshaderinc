@@ -1,0 +1,159 @@
+// Fluss, Teich, Meer. `water_surface.gdshader` spiegelt die Umgebung aus dem Bild
+// (Hoch/Ultra), `water_surface_simple.gdshader` nur den Himmel (Standard).
+
+#include "res://shaders/common.gdshaderinc"
+
+uniform vec4 albedo_color : source_color = vec4(0.13, 0.17, 0.12, 1.0);
+uniform vec3 sky_top_color : source_color = vec3(0.16, 0.36, 0.70);
+uniform vec3 sky_horizon_color : source_color = vec3(0.74, 0.83, 0.92);
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float wave_strength : hint_range(0.0, 2.0) = 1.0;
+
+#ifdef TS_SCREEN_REFLECTIONS
+uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear;
+uniform highp sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
+
+// Als Makro und ohne Hilfsfunktion: gl_compatibility deklariert Bildpuffer erst
+// NACH den eigenen Funktionen, sie sind nur in fragment() sichtbar.
+#define SCENE_Z(uv) (INV_PROJECTION_MATRIX[3][2] / (INV_PROJECTION_MATRIX[2][3] * (textureLod(depth_tex, uv, 0.0).r * 2.0 - 1.0) + INV_PROJECTION_MATRIX[3][3]))
+
+// Das Bild ist schon tonwertkorrigiert (Filmic, Weiss 6, Belichtung `screen_exposure`)
+// und sRGB-kodiert: zurueckrechnen, sonst waere die Spiegelung doppelt entwickelt.
+uniform float screen_exposure = 1.0;
+vec3 undo_tonemap(vec3 c) {
+	vec3 y = min(ts_lin(c), vec3(0.98)) * 0.8736 + 0.03333;
+	vec3 qa = 0.88 * (1.0 - y);
+	vec3 qb = 0.06 - 0.6 * y;
+	vec3 qc = 0.002 - 0.06 * y;
+	return (-qb + sqrt(max(qb * qb - 4.0 * qa * qc, vec3(0.0)))) / (2.0 * qa) / screen_exposure;
+}
+#endif
+
+varying vec3 v_world;
+
+// Rauschen mit Ableitung: Wellenneigung einer Schicht (Zellgroesse cell_m, wandert mit move Zellen/s).
+vec2 wave(vec2 xz, float cell_m, vec2 move) {
+	float period = 256.0 / cell_m;
+	vec2 p = xz / cell_m + mod(move * TIME, period);
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+	vec2 i0 = mod(i, period);
+	vec2 i1 = mod(i + 1.0, period);
+	float a = ts_hash21(i0);
+	float b = ts_hash21(vec2(i1.x, i0.y));
+	float c = ts_hash21(vec2(i0.x, i1.y));
+	float d = ts_hash21(i1);
+	float k = a - b - c + d;
+	return vec2((b - a + k * u.y) * du.x, (c - a + k * u.x) * du.y);
+}
+
+vec2 rain_rings(vec2 xz, float cell_m, vec2 seed) {
+	vec2 p = xz / cell_m;
+	vec2 cell = mod(floor(p), 256.0 / cell_m) + seed;
+	vec2 rnd = ts_hash22(cell);
+	vec2 diff = fract(p) - 0.5 - (rnd - 0.5) * 0.3;
+	float d = length(diff);
+	float age = fract(TIME * mix(1.0, 1.5, rnd.y) + rnd.x * 7.0);
+	float dr = d - age * 0.33;
+	float amp = sin(dr * 58.0) * exp(-dr * dr * 420.0) * (1.0 - age) * smoothstep(0.5, 0.36, d);
+	return diff / max(d, 0.001) * amp;
+}
+
+void vertex() {
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 xz = mod(v_world.xz, 256.0);
+	vec3 to_cam = CAMERA_POSITION_WORLD - v_world;
+	float dist = length(to_cam);
+	vec3 v = to_cam / dist;
+
+	// Windflecken: glatte und gekraeuselte Bereiche wechseln sich ab wie auf einem echten Fluss.
+	float calm = smoothstep(0.30, 0.72, ts_noise(xz + vec2(TIME * 0.12, 0.0), 32.0) * 0.6 + ts_noise(xz, 8.0) * 0.4);
+	float amp = mix(0.25, 1.0, calm) * wave_strength;
+	// Unter Pixelgroesse mitteln sich Wellen weg — ausblenden, sonst flimmert es.
+	float px = dist * 0.0016 / max(v.y, 0.05);
+	vec2 slope = wave(xz, 4.0, vec2(0.12, 0.05)) * 0.030 * (1.0 - smoothstep(1.2, 4.0, px));
+	slope += wave(xz.yx, 1.0, vec2(0.45, -0.32)).yx * 0.034 * (1.0 - smoothstep(0.3, 1.0, px));
+	slope += wave(xz, 0.5, vec2(-0.75, 0.62)) * 0.026 * (1.0 - smoothstep(0.15, 0.5, px));
+	slope *= amp;
+	if (wetness > 0.05) {
+		slope += (rain_rings(xz, 0.5, vec2(17.0)) + rain_rings(xz + 0.21, 0.8, vec2(73.0))) * 0.5
+			* wetness * (1.0 - smoothstep(12.0, 45.0, dist));
+	}
+	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+
+	vec3 r = reflect(-v, n);
+	r.y = abs(r.y) + 0.004;
+	r = normalize(r);
+	vec3 refl = ts_lin(ts_clear_sky(r, sky_top_color, sky_horizon_color));
+
+#ifdef TS_SCREEN_REFLECTIONS
+	vec3 r_view = normalize((VIEW_MATRIX * vec4(r, 0.0)).xyz);
+	float jitter = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+	// Strahl im Kameraraum verfolgen, bis er hinter etwas Sichtbarem verschwindet
+	float t = 0.4 + jitter * 0.5;
+	float prev = 0.0;
+	vec2 huv = vec2(-1.0);
+	for (int i = 0; i < 22; i++) {
+		vec3 p = VERTEX + r_view * t;
+		if (p.z > -0.1) {
+			break;
+		}
+		vec4 c = PROJECTION_MATRIX * vec4(p, 1.0);
+		vec2 uv = c.xy / c.w * 0.5 + 0.5;
+		if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+			break;
+		}
+		float behind = SCENE_Z(uv) - p.z;
+		if (behind > 0.0 && behind < 1.5 + t * 0.5) {
+			float lo = prev;
+			float hi = t;
+			huv = uv;
+			for (int k = 0; k < 5; k++) {
+				float m = (lo + hi) * 0.5;
+				vec3 q = VERTEX + r_view * m;
+				vec4 cq = PROJECTION_MATRIX * vec4(q, 1.0);
+				vec2 uq = cq.xy / cq.w * 0.5 + 0.5;
+				if (SCENE_Z(uq) > q.z) {
+					hi = m;
+					huv = uq;
+				} else {
+					lo = m;
+				}
+			}
+			break;
+		}
+		prev = t;
+		t = t * 1.28 + 0.25;
+	}
+	if (huv.x >= 0.0) {
+		vec2 e = smoothstep(vec2(0.0), vec2(0.10, 0.06), huv) * smoothstep(vec2(0.0), vec2(0.10, 0.06), 1.0 - huv);
+		refl = mix(refl, undo_tonemap(textureLod(screen_tex, huv, 0.0).rgb), e.x * e.y);
+	}
+	float bed = max(0.0, VERTEX.z - SCENE_Z(SCREEN_UV)) * v.y;
+	ALPHA = smoothstep(0.0, 0.18, bed);
+#endif
+
+	float nv = clamp(dot(n, v), 0.0, 1.0);
+	float fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+	// Weit weg sieht man gekippte Wellenflanken: der Mittelwert spiegelt weniger als ein ebener Spiegel.
+	fresnel = min(fresnel, 0.82);
+
+	vec3 body = COLOR.r + COLOR.g + COLOR.b < 2.85 ? mix(COLOR.rgb, ts_lin(albedo_color.rgb), 0.45) : ts_lin(albedo_color.rgb);
+	ALBEDO = ts_srgb(body * (1.0 - fresnel));
+	EMISSION = ts_srgb(refl * fresnel);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ROUGHNESS = 0.12;
+	SPECULAR = 0.0;
+}
+
+void light() {
+	DIFFUSE_LIGHT += clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * mix(0.45, 1.0, ATTENUATION) * LIGHT_COLOR / PI;
+	vec3 h = normalize(VIEW + LIGHT);
+	float glint = pow(max(dot(NORMAL, h), 0.0), 900.0) * 14.0;
+	SPECULAR_LIGHT += LIGHT_COLOR / PI * glint * ATTENUATION;
+}

@@ -1,105 +1,91 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, diffuse_burley;
+render_mode cull_disabled, depth_draw_opaque, specular_disabled, alpha_to_coverage;
 
-uniform float wind_strength : hint_range(0.0, 0.5) = 0.095;
+#include "res://shaders/common.gdshaderinc"
+
+// Grasbueschel am Wegrand: gekreuzte Karten plus einzelne Blueten.
+// INSTANCE_CUSTOM.rgb ist die Farbe des Bodens darunter (linear, aus dem Luftbild),
+// .a waehlt eine Bluete (< 0,1: keine). UV.x < 0 kennzeichnet Bluetenflaechen.
+
+uniform sampler2D blades_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform float wind_strength : hint_range(0.0, 0.5) = 0.06;
 uniform float wind_speed : hint_range(0.0, 5.0) = 1.85;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
-uniform float fade_start : hint_range(20.0, 120.0) = 55.0;
-uniform float fade_end : hint_range(35.0, 160.0) = 75.0;
+uniform float fade_start : hint_range(20.0, 120.0) = 45.0;
+uniform float fade_end : hint_range(35.0, 160.0) = 85.0;
 
-varying vec3 v_tint;
-varying vec3 v_meta; // x: blade height [0..1], y: is_flower {0,1}, z: dist_fade
+varying vec3 v_col;
+varying vec3 v_world;
+varying float v_h;
 
 vec3 wildflower_palette(float code) {
 	if (code < 0.40) {
-		return vec3(0.95, 0.92, 0.80); // Chamomile / daisy cream-white
+		return vec3(0.62, 0.60, 0.50); // Margerite
 	} else if (code < 0.65) {
-		return vec3(0.95, 0.78, 0.22); // Buttercup / dandelion gold
+		return vec3(0.62, 0.42, 0.03); // Loewenzahn
 	} else if (code < 0.85) {
-		return vec3(0.46, 0.56, 0.88); // Cornflower / meadow sage blue
+		return vec3(0.17, 0.18, 0.50); // Wiesensalbei
 	}
-	return vec3(0.88, 0.44, 0.56); // Red clover / wild poppy pink
+	return vec3(0.45, 0.10, 0.20); // Rotklee
 }
 
 void vertex() {
-	vec3 root_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-	vec3 root_view = (VIEW_MATRIX * vec4(root_world, 1.0)).xyz;
-	float cam_dist = length(root_view);
-
-	// Per-tuft distance jitter (+/- 3 m) prevents a harsh shrink ring on the horizon
-	float dist_jitter = (fract(sin(dot(root_world.xz, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 6.0;
-	float dist_fade = 1.0 - smoothstep(fade_start + dist_jitter, fade_end + dist_jitter, cam_dist);
-
-	float is_flower = step(0.5, UV.x);
-	float flower_code = INSTANCE_CUSTOM.a;
-	bool hide_flower = (is_flower > 0.5) && (flower_code < 0.10);
-
-	if (dist_fade <= 0.002 || hide_flower) {
+	vec3 root = MODEL_MATRIX[3].xyz;
+	float cam_dist = length(CAMERA_POSITION_WORLD - root);
+	float rnd = ts_hash21(mod(floor(root.xz * 8.0), 2048.0));
+	float fade = 1.0 - smoothstep(fade_start, fade_end, cam_dist + (rnd - 0.5) * 24.0);
+	bool is_flower = UV.x < -0.5;
+	v_h = UV.y;
+	if (fade <= 0.002 || (is_flower && INSTANCE_CUSTOM.a < 0.10)) {
 		VERTEX = vec3(0.0);
-		v_tint = vec3(0.0);
-		v_meta = vec3(0.0);
+		v_col = vec3(0.0);
 	} else {
-		float raw_h = max(VERTEX.y, 0.0);
-		float h_norm = clamp(raw_h / 0.36, 0.0, 1.25);
-		// Quadratic height weighting keeps roots locked at VERTEX.y == 0.0
-		float sway_w = h_norm * h_norm;
-
-		// Periodic wave frequencies over 256 m floating_origin step avoid phase snaps
-		float phase = root_world.x * 0.3926991 + root_world.z * 0.2699806 + TIME * wind_speed;
-		float gust = sin(phase) * 0.65 + sin(phase * 1.97 + root_world.z * 0.1472622 - TIME * wind_speed * 0.43) * 0.35;
-		float cross_gust = cos(phase * 0.82 + 1.1) * 0.42;
-
-		// Project coherent world-space wind displacement into instance-local XZ space
-		vec3 ax = MODEL_MATRIX[0].xyz;
-		vec3 az = MODEL_MATRIX[2].xyz;
-		float inv_sx2 = 1.0 / max(dot(ax, ax), 0.0001);
-		float inv_sz2 = 1.0 / max(dot(az, az), 0.0001);
-		vec3 world_disp = vec3(gust, 0.0, cross_gust) * (wind_strength * sway_w);
-
-		VERTEX.x += dot(world_disp, ax) * inv_sx2;
-		VERTEX.z += dot(world_disp, az) * inv_sz2;
-		VERTEX.y -= min(raw_h * 0.12, length(world_disp.xz) * 0.24);
-
-		// Shrink smoothly toward root (0, 0, 0) beyond fade_start..fade_end
-		VERTEX *= dist_fade;
-
-		if (is_flower > 0.5) {
-			v_tint = wildflower_palette(flower_code);
-		} else {
-			// Map INSTANCE_CUSTOM.rgb [0..1] safely to [0.65..1.35] sRGB variation
-			v_tint = vec3(0.65) + INSTANCE_CUSTOM.rgb * 0.70;
-		}
-		v_meta = vec3(clamp(UV.y, 0.0, 1.0), is_flower, dist_fade);
+		vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		float ph = (wp.x * 16.0 + wp.z * 11.0) * (TAU / 256.0) - TIME * wind_speed;
+		float gust = sin(ph) * 0.6 + sin(ph * 2.0 + wp.z * (TAU * 9.0 / 256.0) - TIME * 0.7) * 0.4;
+		vec3 d = vec3(gust + 0.35, 0.0, gust * 0.45) * wind_strength * UV.y * UV.y;
+		d.y = -length(d.xz) * 0.25;
+		VERTEX += d * mat3(MODEL_MATRIX) / max(dot(MODEL_MATRIX[1].xyz, MODEL_MATRIX[1].xyz), 0.0001);
+		VERTEX.y *= fade;
+		// Unten der Boden, oben heller; ausgeblendet wird in den Bodenton.
+		v_col = is_flower ? wildflower_palette(INSTANCE_CUSTOM.a) * COLOR.rgb
+			: INSTANCE_CUSTOM.rgb * COLOR.rgb * mix(1.0, mix(1.0, 1.45, UV.y), fade);
 	}
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	NORMAL = vec3(0.0, 1.0, 0.0);
 }
 
 void fragment() {
-	float h = v_meta.x;
-	float is_flower = v_meta.y;
-
-	// sRGB-calibrated vertex COLOR provides base-to-tip AO & petal center shading
-	vec3 col = COLOR.rgb * v_tint;
-	if (is_flower < 0.5) {
-		float root_ao = mix(0.68, 1.08, smoothstep(0.0, 0.85, h));
-		col *= root_ao;
+	vec3 col = v_col;
+	if (UV.x > -0.5) {
+		vec2 uv = vec2(UV.x, 1.0 - UV.y);
+		vec4 tex = texture(blades_tex, uv);
+		vec2 px = max(abs(dFdx(uv)), abs(dFdy(uv))) * vec2(512.0, 128.0);
+		float a = tex.a * (1.0 + 0.14 * max(0.0, log2(max(max(px.x, px.y), 0.0001))));
+		// Von oben oder von der Kante gesehen sind Karten nur Striche.
+		vec3 fn = cross(dFdx(v_world), dFdy(v_world));
+		a *= smoothstep(0.06, 0.28, abs(dot(normalize(fn + vec3(1e-9)), normalize(CAMERA_POSITION_WORLD - v_world))));
+		a = clamp((a - 0.5) / max(fwidth(a), 0.02) + 0.5, 0.0, 1.0);
+		if (a < 0.04) {
+			discard;
+		}
+		ALPHA = a;
+		col *= mix(vec3(1.0), ts_lin(tex.rgb) * 2.9, 0.75 * smoothstep(0.0, 0.7, v_h));
 	}
-
-	// Rain wetness: darker damp foliage and glossy surface sheen
-	float wet_darken = mix(1.0, 0.72, wetness * (1.0 - is_flower * 0.35));
-	col *= wet_darken;
-
+	col *= mix(1.0, 0.68, wetness);
 	if (snow_amount > 0.01) {
-		float tip_frost = smoothstep(0.20, 0.90, h) * (1.0 - is_flower * 0.25);
-		col = mix(col, vec3(0.80, 0.85, 0.91), snow_amount * tip_frost * 0.68);
+		col = mix(col, vec3(0.66, 0.71, 0.79), snow_amount * smoothstep(0.15, 0.9, v_h) * 0.7);
 	}
+	ALBEDO = ts_srgb(min(col, vec3(0.8)));
+	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.0;
+}
 
-	float dry_rough = mix(0.88, 0.74, h) - is_flower * 0.08;
-	float wet_rough = mix(0.32, 0.22, h);
-
-	ALBEDO = clamp(col, vec3(0.0), vec3(0.95));
-	ROUGHNESS = clamp(mix(dry_rough, wet_rough, wetness * 0.85), 0.18, 0.94);
-	METALLIC = 0.0;
-	SPECULAR = mix(0.24, 0.68, wetness);
-	BACKLIGHT = ALBEDO * mix(0.26, 0.10, wetness) * (1.0 - is_flower * 0.40);
+void light() {
+	// Halme leuchten im Gegenlicht
+	float through = pow(max(dot(VIEW, -LIGHT), 0.0), 3.0) * 0.6 * v_h;
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * ATTENUATION
+		* (max(dot(NORMAL, LIGHT), 0.0) + vec3(1.2, 1.1, 0.5) * through);
 }

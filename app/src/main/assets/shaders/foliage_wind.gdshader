@@ -1,29 +1,119 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, depth_draw_opaque, specular_disabled, alpha_to_coverage;
+
+#include "res://shaders/common.gdshaderinc"
+
+// Laub, Nadeln, Gebuesch: Karten aus dem Baumatlas (nah: trees.glb, fern:
+// in die Kachel gebacken). Die Normalen der Karten sind kugelig aufgeweicht und
+// zeigen vom Stamm weg — sie duerfen auf Rueckseiten NICHT umgedreht werden,
+// sonst wird die halbe Krone schwarz.
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform vec4 albedo_color : source_color = vec4(1.0);
-uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.45;
-uniform float wind_strength : hint_range(0.0, 0.5) = 0.14;
-uniform float wind_speed : hint_range(0.0, 5.0) = 1.65;
-uniform vec3 backlight_color : source_color = vec3(0.28, 0.42, 0.14);
+uniform vec3 tint = vec3(1.0);
+uniform float atlas_size = 512.0;
+uniform float wind_strength : hint_range(0.0, 2.0) = 1.0;
+uniform float wind_speed : hint_range(0.0, 3.0) = 1.0;
+uniform float cutout : hint_range(0.0, 1.0) = 1.0;
+uniform float bark : hint_range(0.0, 1.0) = 0.0;
+// Stufenwechsel: +1 nahe Stufe (blendet aus), -1 mittlere (blendet ein), 0 immer sichtbar
+uniform float lod_mode : hint_range(-1.0, 1.0) = 0.0;
+uniform vec2 lod_range = vec2(40.0, 52.0);
+uniform float snow_amount : hint_range(0.0, 1.0) = 0.0;
+
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec3 v_tone;
+varying float v_cam_dist; // waagrecht zur Hauptkamera, auch im Schattendurchgang
+
+// Wie stark sich ein Motiv im Wind bewegt (x: wiegen, y: flattern).
+vec2 wind_weight(vec2 uv) {
+	if (uv.x < 0.5) {
+		if (uv.y < 0.5) {
+			return vec2(0.5, 0.4 + 0.6 * clamp((0.5 - uv.y) * 2.0, 0.0, 1.0));
+		}
+		float t = clamp((1.0 - uv.y) * 2.0, 0.0, 1.0);
+		return vec2(t * t, 0.3 * t);
+	}
+	return uv.y < 0.5 ? vec2(0.5, 0.6) : vec2(0.45, 0.5);
+}
 
 void vertex() {
-	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	// Sway stronger higher up in the canopy; keep trunk base grounded
-	float height_factor = clamp(VERTEX.y * 0.16, 0.0, 1.4);
-	float phase = world_pos.x * 0.35 + world_pos.z * 0.27 + TIME * wind_speed;
-	float gust = sin(phase) * 0.65 + sin(phase * 2.13 + world_pos.y * 0.5) * 0.35;
-	VERTEX.x += gust * wind_strength * height_factor;
-	VERTEX.z += cos(phase * 0.85) * wind_strength * 0.6 * height_factor;
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float dist = length(CAMERA_POSITION_WORLD - wp);
+	float near = 1.0 - smoothstep(50.0, 90.0, dist);
+	if (near > 0.0 && cutout > 0.5) {
+		vec2 w = wind_weight(UV) * wind_strength;
+		float t = TIME * wind_speed;
+		float ph = (wp.x * 7.0 + wp.z * 3.0) * (TAU / 256.0);
+		float gust = 0.55 + 0.45 * sin(t * 0.31 - ph * 0.25);
+		float sway = (sin(t * 1.25 - ph) * 0.7 + sin(t * 2.05 - ph * 2.0) * 0.3) * gust;
+		float flutter = sin(t * 5.3 + dot(wp, vec3(2.9, 2.1, 3.7)));
+		vec3 d = vec3(0.92, 0.0, 0.38) * (0.045 * w.x * (sway + 0.35 * gust))
+			+ vec3(0.6, 0.35, 0.6) * (0.016 * w.y * flutter);
+		VERTEX += (d * near) * mat3(MODEL_MATRIX) / max(dot(MODEL_MATRIX[1].xyz, MODEL_MATRIX[1].xyz), 0.0001);
+	}
+	v_world = wp;
+	v_cam_dist = distance(MAIN_CAM_INV_VIEW_MATRIX[3].xz, wp.xz);
+	// Kein Baum wie der andere: heller, gelber, dunkler je Standort.
+	float a = ts_noise(wp.xz, 8.0);
+	float b = ts_noise(wp.xz + vec2(91.0, 37.0), 32.0);
+	v_tone = mix(vec3(0.84, 0.88, 0.96), vec3(1.26, 1.13, 0.98), clamp(a * 0.65 + b * 0.35, 0.0, 1.0));
 }
 
 void fragment() {
+	if (abs(lod_mode) > 0.5) {
+		float f = clamp((v_cam_dist - lod_range.x) / (lod_range.y - lod_range.x), 0.0, 1.0);
+		float ign = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+		if ((f > ign) == (lod_mode > 0.0)) {
+			discard;
+		}
+	}
 	vec4 tex = texture(albedo_tex, UV);
-	ALBEDO = tex.rgb * albedo_color.rgb * COLOR.rgb;
-	ALPHA = tex.a * albedo_color.a;
-	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
-	ROUGHNESS = 0.82;
-	METALLIC = 0.0;
-	BACKLIGHT = backlight_color;
+	// Die Vorlagen sind innen fuenfmal dunkler als aussen gefaerbt — auf rund das
+	// Doppelte stauchen, den Rest macht der Schatten.
+	vec3 vc = COLOR.rgb * mix(clamp(pow(ts_lum(COLOR.rgb) / 0.13, -0.60), 0.6, 3.0), 1.0, bark);
+	vec3 col = ts_lin(tex.rgb) * ts_lin(albedo_color.rgb) * vc * tint * mix(v_tone, vec3(1.0), bark);
+
+	if (cutout > 0.5) {
+		// Verkleinerte Mip-Stufen verlieren Deckung: ausgleichen, sonst werden Kronen in der Ferne duenn.
+		vec2 px = max(abs(dFdx(UV)), abs(dFdy(UV))) * atlas_size;
+		float lod = max(0.0, log2(max(max(px.x, px.y), 0.0001)));
+		float a = tex.a * (1.0 + 0.10 * lod);
+		// Karten von der Kante gesehen sind nur Striche — ausblenden.
+		vec3 fn = cross(dFdx(v_world), dFdy(v_world));
+		float facing = abs(dot(normalize(fn + vec3(1e-9)), normalize(CAMERA_POSITION_WORLD - v_world)));
+		a *= smoothstep(0.08, 0.30, facing);
+		a = clamp((a - 0.5) / max(fwidth(a), 0.02) + 0.5, 0.0, 1.0);
+		if (a < 0.04) {
+			discard;
+		}
+		ALPHA = a;
+	}
+
+	if (snow_amount > 0.01) {
+		float cap = smoothstep(0.05, 0.75, v_normal.y) * snow_amount;
+		col = mix(col, vec3(0.70, 0.75, 0.82), cap * 0.62);
+	}
+
+	ALBEDO = ts_srgb(min(col, vec3(0.8)));
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_normal, 0.0)).xyz);
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.0;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	if (LIGHT_IS_DIRECTIONAL) {
+		// Licht streut in der Krone: weicher Terminator, Schatten nie ganz schwarz,
+		// und gegen die Sonne leuchten die Blaetter gelbgruen.
+		float soft = mix(0.80, 0.10, bark);
+		float wrap = clamp((ndl + soft) / (1.0 + soft), 0.0, 1.0);
+		float shade = mix(mix(0.45, 0.0, bark), 1.0, ATTENUATION);
+		float through = (pow(max(dot(VIEW, -LIGHT), 0.0), 3.0) * 0.55 + max(-ndl, 0.0) * 0.30) * (1.0 - bark);
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * (wrap * shade + vec3(1.30, 1.20, 0.45) * through * shade);
+	} else {
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * (max(ndl, 0.0) * 0.7 + 0.3) * ATTENUATION;
+	}
 }

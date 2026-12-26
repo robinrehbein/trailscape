@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
 
+#include "res://shaders/common.gdshaderinc"
+
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform bool has_albedo_tex = false;
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -53,7 +55,8 @@ void fragment() {
 	vec2 duvdy = dFdy(UV);
 
 	vec4 tex = has_albedo_tex ? texture(albedo_tex, UV) : vec4(1.0);
-	vec3 base_col = tex.rgb * albedo_color.rgb * COLOR.rgb;
+	// Vertexfarbe ist linear, hier wird in sRGB gerechnet; Putz bleibt unter Kalkweiss
+	vec3 base_col = min(tex.rgb * albedo_color.rgb * ts_srgb(COLOR.rgb), vec3(0.86));
 	vec3 col = base_col;
 
 	vec3 n_geo = normalize(v_world_normal);

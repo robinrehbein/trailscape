@@ -128,9 +128,17 @@ var current_hour: float = 15.5
 var current_haze: float = 0.25
 var current_wetness: float = 0.0
 var current_snow_amount: float = 0.0
-var current_water_sky_tint: Color = Color(0.38, 0.64, 0.92)
+var current_sky_top: Color = Color(0.16, 0.36, 0.70)
+var current_sky_horizon: Color = Color(0.74, 0.83, 0.92)
 var current_building_night: float = 0.0
 var current_night_factor: float = 0.0
+var foliage_materials: Array = []
+var matte_materials: Array = []
+var matte_shader: Shader = null
+var matte_blend_shader: Shader = null
+var foliage_atlases: Dictionary = {}
+var tree_library_mats: Dictionary = {}
+var tree_meshes_mid: Dictionary = {}
 var road_materials: Array = []
 var terrain_materials: Array = []
 var water_materials: Array = []
@@ -141,7 +149,9 @@ var frame_count: int = 0
 var foliage_shader: Shader = null
 var road_shader: Shader = null
 var terrain_shader: Shader = null
+var verge_fade_shader: Shader = null
 var water_shader: Shader = null
+var water_simple_shader: Shader = null
 var building_shader: Shader = null
 var grass_shader: Shader = null
 var ghost_shader: Shader = null
@@ -204,6 +214,9 @@ func _ready() -> void:
 	foliage_shader = load("res://shaders/foliage_wind.gdshader") as Shader
 	road_shader = load("res://shaders/road_detail.gdshader") as Shader
 	terrain_shader = load("res://shaders/terrain_detail.gdshader") as Shader
+	matte_shader = load("res://shaders/tile_matte.gdshader") as Shader
+	matte_blend_shader = load("res://shaders/tile_matte_blend.gdshader") as Shader
+	verge_fade_shader = load("res://shaders/verge_fade.gdshader") as Shader
 	_load_water_shader()
 	_load_building_shader()
 	grass_shader = load("res://shaders/grass_wind.gdshader") as Shader
@@ -479,6 +492,7 @@ func _poll_commands() -> void:
 					vegetation_quality = new_veg_q
 					_update_vegetation_quality()
 				_sync_streetlight_quality(new_veg_q)
+				_sync_water_atmosphere()
 
 func _apply_powerup_material(kind: String) -> void:
 	if powerup_mat == null or not is_instance_valid(powerup_mat):
@@ -704,6 +718,7 @@ func _poll_state(delta: float) -> void:
 		if absf(current_wetness - target_wet) <= 0.005:
 			current_wetness = target_wet
 		road_materials = _sync_shader_param(road_materials, "wetness", current_wetness)
+		matte_materials = _sync_shader_param(matte_materials, "wetness", current_wetness)
 		terrain_materials = _sync_shader_param(terrain_materials, "wetness", current_wetness)
 		water_materials = _sync_shader_param(water_materials, "wetness", current_wetness)
 		if grass_material != null and is_instance_valid(grass_material):
@@ -1077,6 +1092,8 @@ func _clear_tiles() -> void:
 			if is_instance_valid(wchild) and wchild.has_meta("tile_meta"):
 				world_root.remove_child(wchild)
 				wchild.queue_free()
+	foliage_materials.clear()
+	matte_materials.clear()
 	road_materials.clear()
 	terrain_materials.clear()
 	water_materials.clear()
@@ -1091,7 +1108,15 @@ func _clear_tiles() -> void:
 				arch_root.remove_child(child)
 				child.queue_free()
 
-func _make_wind_foliage_material(orig: StandardMaterial3D) -> Material:
+# Ton je Herkunft: In die Kachel gebackene Baeume sind dunkler und gruener gefaerbt als
+# die Bibliothek — ohne Abgleich springt die Farbe, wo der eine in den anderen uebergeht.
+const TREE_LOD_NEAR_M: float = 52.0
+const FOLIAGE_TINT_LIBRARY := Vector3(0.76, 0.80, 1.05)
+const FOLIAGE_TINT_BAKED := Vector3(1.45, 1.12, 2.00)
+const FOLIAGE_TINT_BARK := Vector3(0.72, 0.68, 0.62)
+const FOLIAGE_TINT_BLOB := Vector3(0.95, 0.90, 0.90)
+
+func _make_wind_foliage_material(orig: StandardMaterial3D, tint: Vector3 = FOLIAGE_TINT_LIBRARY, cutout: bool = true, lod: float = 0.0) -> Material:
 	if foliage_shader == null or orig.albedo_texture == null:
 		var sm := orig.duplicate() as StandardMaterial3D
 		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1101,14 +1126,76 @@ func _make_wind_foliage_material(orig: StandardMaterial3D) -> Material:
 		sm.backlight_enabled = true
 		sm.backlight = Color(0.28, 0.40, 0.14)
 		return sm
+	var tex: Texture2D = orig.albedo_texture
+	if cutout:
+		tex = _foliage_atlas(tex, tint == FOLIAGE_TINT_LIBRARY)
 	var sh := ShaderMaterial.new()
 	sh.shader = foliage_shader
-	sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
+	sh.set_shader_parameter("albedo_tex", tex)
 	sh.set_shader_parameter("albedo_color", orig.albedo_color)
-	sh.set_shader_parameter("alpha_scissor", 0.45)
-	sh.set_shader_parameter("wind_strength", 0.13)
-	sh.set_shader_parameter("wind_speed", 1.55)
-	sh.set_shader_parameter("backlight_color", Color(0.28, 0.42, 0.14))
+	sh.set_shader_parameter("atlas_size", float(tex.get_width()))
+	sh.set_shader_parameter("cutout", 1.0 if cutout else 0.0)
+	sh.set_shader_parameter("tint", tint)
+	sh.set_shader_parameter("lod_mode", lod)
+	sh.set_shader_parameter("lod_range", Vector2(TREE_LOD_NEAR_M - 12.0, TREE_LOD_NEAR_M))
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
+	foliage_materials.append(weakref(sh))
+	return sh
+
+# Rinde laeuft ueber denselben Shader, damit sie beim Stufenwechsel mitblendet.
+func _make_bark_material(orig: StandardMaterial3D, lod: float) -> Material:
+	var mat := _make_wind_foliage_material(orig, FOLIAGE_TINT_BARK, false, lod)
+	if mat is ShaderMaterial:
+		(mat as ShaderMaterial).set_shader_parameter("bark", 1.0)
+	return mat
+
+# Feiner gezeichneter Laubatlas (`tool/indoor-dev/baeume/laubatlas.py`) mit denselben
+# Feldern. Kennt das Paket eine andere Aufteilung, bleibt seine eigene Textur.
+func _foliage_atlas(orig: Texture2D, library: bool) -> Texture2D:
+	var key := "bibliothek" if library else "kachel"
+	if not foliage_atlases.has(key):
+		foliage_atlases[key] = _load_image_texture_res("res://textures/foliage/atlas_%s.png" % key, false)
+	var fine: Texture2D = foliage_atlases[key]
+	if fine == null or orig.get_width() != 512 or orig.get_height() != 512:
+		return orig
+	if library:
+		return fine
+	# Stichprobe: Boden zwischen den Feldern leer, Motivmitten belegt (512er-Raster)
+	var img := orig.get_image()
+	if img == null or img.is_compressed():
+		return orig
+	for p in [Vector2i(128, 110), Vector2i(384, 160), Vector2i(64, 370), Vector2i(192, 440), Vector2i(320, 375), Vector2i(320, 445)]:
+		if img.get_pixelv(p).a < 0.5:
+			return orig
+	for p in [Vector2i(20, 230), Vector2i(260, 10), Vector2i(128, 270), Vector2i(500, 270)]:
+		if img.get_pixelv(p).a > 0.5:
+			return orig
+	return fine
+
+func _road_tint(mname: String) -> Color:
+	# Trockener Asphalt liegt um Albedo 0,12; die Belagsbilder sind heller.
+	if "asphalt" in mname or "plain" in mname or "patch" in mname:
+		return Color(0.70, 0.69, 0.67)
+	if "gravel" in mname or "compacted" in mname:
+		return Color(0.80, 0.77, 0.72)
+	return Color(0.80, 0.79, 0.77)
+
+# Alles ohne eigenen Shader: Kanten, Markierungen, Pfosten, Zaeune, Bordsteine.
+func _make_matte_material(orig: StandardMaterial3D, mname: String) -> Material:
+	if matte_shader == null or matte_blend_shader == null:
+		orig.metallic_specular = 0.12
+		return orig
+	var sh := ShaderMaterial.new()
+	sh.shader = matte_blend_shader if orig.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or orig.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS else matte_shader
+	if orig.albedo_texture != null:
+		sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
+	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	var is_road := (mname.begins_with("x_mat_route_") or mname.begins_with("x_mat_road_")) and not ("marking" in mname)
+	var t := _road_tint(mname) if is_road else Color(1.0, 1.0, 1.0)
+	sh.set_shader_parameter("tint", Vector3(t.r, t.g, t.b))
+	sh.set_shader_parameter("wetness", current_wetness)
+	sh.set_shader_parameter("snow_amount", current_snow_amount)
+	matte_materials.append(weakref(sh))
 	return sh
 
 func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Material:
@@ -1121,9 +1208,9 @@ func _make_road_detail_material(orig: StandardMaterial3D, mname: String) -> Mate
 	sh.set_shader_parameter("albedo_tex", orig.albedo_texture)
 	sh.set_shader_parameter("albedo_color", orig.albedo_color)
 	var is_asphalt := "asphalt" in mname
-	var is_gravel := "gravel" in mname or "compacted" in mname or "dirt" in mname
 	sh.set_shader_parameter("base_roughness", 0.80 if is_asphalt else 0.92)
-	sh.set_shader_parameter("grain_scale", 24.0 if is_asphalt else (12.0 if is_gravel else 9.0))
+	var rt := _road_tint(mname)
+	sh.set_shader_parameter("surface_tint", Vector3(rt.r, rt.g, rt.b))
 	sh.set_shader_parameter("grain_strength", 0.08 if is_asphalt else 0.13)
 	sh.set_shader_parameter("wetness", current_wetness)
 	sh.set_shader_parameter("snow_amount", current_snow_amount)
@@ -1142,6 +1229,8 @@ func _sync_shader_param(refs: Array, param_name: String, val: float) -> Array:
 
 func _sync_shader_snow_amount() -> void:
 	road_materials = _sync_shader_param(road_materials, "snow_amount", current_snow_amount)
+	matte_materials = _sync_shader_param(matte_materials, "snow_amount", current_snow_amount)
+	foliage_materials = _sync_shader_param(foliage_materials, "snow_amount", current_snow_amount)
 	terrain_materials = _sync_shader_param(terrain_materials, "snow_amount", current_snow_amount)
 	building_materials = _sync_shader_param(building_materials, "snow_amount", current_snow_amount)
 	if grass_material != null and is_instance_valid(grass_material):
@@ -1185,17 +1274,18 @@ func _load_terrain_assets() -> void:
 		if tex != null:
 			terrain_textures[key] = tex
 
-func _make_terrain_detail_material(orig: StandardMaterial3D) -> Material:
+func _make_terrain_detail_material(orig: StandardMaterial3D, fade: bool = false, gain: float = 1.0) -> Material:
 	if terrain_shader == null or terrain_textures.size() < 8:
 		orig.roughness = 0.92
 		orig.metallic = 0.0
 		return orig
 	var sh := ShaderMaterial.new()
-	sh.shader = terrain_shader
+	sh.shader = verge_fade_shader if fade else terrain_shader
 	var has_tex := orig.albedo_texture != null
 	sh.set_shader_parameter("has_albedo_tex", has_tex)
 	sh.set_shader_parameter("albedo_tex", orig.albedo_texture if has_tex else fallback_white_tex)
 	sh.set_shader_parameter("albedo_color", orig.albedo_color)
+	sh.set_shader_parameter("gain", gain)
 	for key in terrain_textures.keys():
 		sh.set_shader_parameter(key, terrain_textures[key])
 	sh.set_shader_parameter("wetness", current_wetness)
@@ -1205,6 +1295,7 @@ func _make_terrain_detail_material(orig: StandardMaterial3D) -> Material:
 
 func _load_water_shader() -> void:
 	water_shader = load("res://shaders/water_surface.gdshader") as Shader
+	water_simple_shader = load("res://shaders/water_surface_simple.gdshader") as Shader
 
 func _make_water_material(orig: StandardMaterial3D) -> Material:
 	if water_shader == null:
@@ -1216,41 +1307,25 @@ func _make_water_material(orig: StandardMaterial3D) -> Material:
 		fallback.clearcoat_roughness = 0.08
 		return fallback
 	var sh := ShaderMaterial.new()
-	sh.shader = water_shader
-	var base_col := Color(0.11, 0.25, 0.33, 1.0)
-	if orig != null:
-		var oc := orig.albedo_color
-		if oc.r < 0.95 or oc.g < 0.95 or oc.b < 0.95:
-			base_col = oc
-	sh.set_shader_parameter("albedo_color", base_col)
-	sh.set_shader_parameter("sky_tint", current_water_sky_tint)
+	sh.shader = water_shader if vegetation_quality > 0 else water_simple_shader
+	sh.set_shader_parameter("sky_top_color", current_sky_top)
+	sh.set_shader_parameter("sky_horizon_color", current_sky_horizon)
 	sh.set_shader_parameter("wetness", current_wetness)
 	water_materials.append(weakref(sh))
 	return sh
 
 func _sync_water_atmosphere() -> void:
-	var hour := fposmod(current_hour, 24.0)
-	var night_f := clampf(current_night_factor, 0.0, 1.0)
-	var t := clampf((hour - 6.0) / 14.0, 0.0, 1.0)
-	var sun_elev := sin(t * PI) * 52.0 + 12.0
-	var warm := clampf(1.0 - (sun_elev - 12.0) / 28.0, 0.0, 1.0)
-	var rain_f := 1.0 if rain_enabled else 0.0
-	var winter_f: float = 1.0 if _is_winter_active() else 0.0
-
-	var day_tint := Color(0.38, 0.64, 0.92)
-	var sunset_tint := Color(0.95, 0.68, 0.36)
-	var night_tint := Color(0.08, 0.12, 0.28)
-	var rain_tint := Color(0.42, 0.47, 0.54).lerp(Color(0.11, 0.13, 0.20), night_f)
-	var winter_tint: Color = Color(0.58, 0.66, 0.76)
-	current_water_sky_tint = day_tint.lerp(sunset_tint, warm).lerp(night_tint, night_f).lerp(rain_tint, rain_f).lerp(winter_tint, winter_f)
-
 	var alive: Array = []
+	var shader_now: Shader = water_shader if vegetation_quality > 0 else water_simple_shader
 	for wr in water_materials:
 		if wr is WeakRef:
 			var ref: Variant = (wr as WeakRef).get_ref()
 			if ref != null and is_instance_valid(ref) and ref is ShaderMaterial:
 				var sm := ref as ShaderMaterial
-				sm.set_shader_parameter("sky_tint", current_water_sky_tint)
+				if sm.shader != shader_now:
+					sm.shader = shader_now
+				sm.set_shader_parameter("sky_top_color", current_sky_top)
+				sm.set_shader_parameter("sky_horizon_color", current_sky_horizon)
 				sm.set_shader_parameter("wetness", current_wetness)
 				alive.append(wr)
 	water_materials = alive
@@ -1317,21 +1392,24 @@ func _collect_tree_meshes(node: Node, depth: int = 0) -> void:
 			var is_mid := body.ends_with("_mid")
 			if is_near or is_mid:
 				var key := body.substr(0, body.length() - (5 if is_near else 4))
-				if is_near or not tree_meshes.has(key):
-					var mesh_copy: Mesh = mi.mesh.duplicate()
-					for s in range(mesh_copy.get_surface_count()):
-						var mat := mesh_copy.surface_get_material(s)
-						if mat is StandardMaterial3D:
-							var sm := mat as StandardMaterial3D
+				var lod := 1.0 if is_near else -1.0
+				var mesh_copy: Mesh = mi.mesh.duplicate()
+				for s in range(mesh_copy.get_surface_count()):
+					var mat := mesh_copy.surface_get_material(s)
+					if mat is StandardMaterial3D:
+						var sm := mat as StandardMaterial3D
+						var mat_key := "%s|%s" % [sm.resource_name, lod]
+						if not tree_library_mats.has(mat_key):
 							var mname := sm.resource_name.to_lower()
 							if "card" in mname or "leave" in mname or sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-								mesh_copy.surface_set_material(s, _make_wind_foliage_material(sm))
+								tree_library_mats[mat_key] = _make_wind_foliage_material(sm, FOLIAGE_TINT_LIBRARY, true, lod)
 							else:
-								var bark := sm.duplicate() as StandardMaterial3D
-								bark.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-								bark.roughness = 0.90
-								mesh_copy.surface_set_material(s, bark)
+								tree_library_mats[mat_key] = _make_bark_material(sm, lod)
+						mesh_copy.surface_set_material(s, tree_library_mats[mat_key])
+				if is_near:
 					tree_meshes[key] = mesh_copy
+				else:
+					tree_meshes_mid[key] = mesh_copy
 	for c in node.get_children():
 		_collect_tree_meshes(c, depth + 1)
 
@@ -1362,10 +1440,16 @@ func _enhance_tile_materials(node: Node, depth: int = 0) -> void:
 
 				if mname == "mat_water" or "water" in mname or "water" in nlow:
 					mi.set_surface_override_material(s, _make_water_material(sm))
-				elif "tree_cards" in mname or "tree_leaves" in mname:
-					mi.set_surface_override_material(s, _make_wind_foliage_material(sm))
+				elif "tree_cards" in mname:
+					mi.set_surface_override_material(s, _make_wind_foliage_material(sm, FOLIAGE_TINT_BAKED))
+				elif "tree_leaves" in mname:
+					mi.set_surface_override_material(s, _make_wind_foliage_material(sm, FOLIAGE_TINT_BLOB, false))
 				elif mname == "mat_tree_trunk":
-					sm.roughness = 0.90
+					mi.set_surface_override_material(s, _make_bark_material(sm, 0.0))
+				elif mname == "x_mat_route_fringe":
+					mi.set_surface_override_material(s, _make_terrain_detail_material(sm, true, 1.9))
+				elif mname.begins_with("x_mat_route_verge_"):
+					mi.set_surface_override_material(s, _make_terrain_detail_material(sm, "_fade" in mname))
 				elif mname == "mat_terrain" or ("terrain" in nlow and mname.is_empty()):
 					mi.set_surface_override_material(s, _make_terrain_detail_material(sm))
 				elif mname == "mat_building_wall" or mname == "mat_building_roof" or mname == "x_mat_roof_aerial" or "building" in mname or "roof" in mname or ("building" in nlow and mname.is_empty()):
@@ -1373,6 +1457,10 @@ func _enhance_tile_materials(node: Node, depth: int = 0) -> void:
 				elif mname.begins_with("mat_route_") or mname.begins_with("x_mat_road_"):
 					if not mname.ends_with("_edge"):
 						mi.set_surface_override_material(s, _make_road_detail_material(sm, mname))
+					else:
+						mi.set_surface_override_material(s, _make_matte_material(sm, mname))
+				else:
+					mi.set_surface_override_material(s, _make_matte_material(sm, mname))
 
 	for c in node.get_children():
 		_enhance_tile_materials(c, depth + 1)
@@ -1404,30 +1492,46 @@ func _upgrade_tile_trees(tile_root: Node3D) -> void:
 		if not tree_meshes.has(kind_var):
 			skipped_bins[bin_str] = true
 			continue
-		if not groups.has(kind_var):
-			groups[kind_var] = []
-		groups[kind_var].append(mnode.transform)
+		var gkey := kind_var + "|" + bin_str
+		if not groups.has(gkey):
+			groups[gkey] = []
+		groups[gkey].append(mnode.transform)
 		covered_bins[bin_str] = true
 
 	var spawned_any := false
-	for kind_var in groups.keys():
-		var xforms: Array = groups[kind_var]
-		if xforms.is_empty():
-			continue
-		var tree_mesh_raw: Variant = tree_meshes.get(kind_var, null)
-		if tree_mesh_raw == null or not (tree_mesh_raw is Mesh):
-			continue
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = tree_mesh_raw as Mesh
-		mm.instance_count = xforms.size()
-		for i in range(xforms.size()):
-			mm.set_instance_transform(i, xforms[i])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		tile_root.add_child(mmi)
-		spawned_any = true
+	for gkey in groups.keys():
+		var xforms: Array = groups[gkey]
+		var kind_var: String = str(gkey).get_slice("|", 0)
+		# Nahstufe (rund 5000 Dreiecke) nur im Umkreis, dahinter die mittlere (rund 700).
+		# Der Shader rastert im Ring dazwischen beide ineinander.
+		for near in [true, false]:
+			var tree_mesh_raw: Variant = tree_meshes.get(kind_var) if near else tree_meshes_mid.get(kind_var)
+			if tree_mesh_raw == null or not (tree_mesh_raw is Mesh):
+				continue
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = tree_mesh_raw as Mesh
+			mm.instance_count = xforms.size()
+			var center := Vector3.ZERO
+			for i in range(xforms.size()):
+				center += (xforms[i] as Transform3D).origin
+			center /= float(xforms.size())
+			var reach := 12.0
+			for i in range(xforms.size()):
+				var xf: Transform3D = xforms[i]
+				reach = maxf(reach, xf.origin.distance_to(center) + 12.0)
+				xf.origin -= center
+				mm.set_instance_transform(i, xf)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.position = center
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if near:
+				mmi.visibility_range_end = TREE_LOD_NEAR_M + reach
+			else:
+				mmi.visibility_range_begin = maxf(TREE_LOD_NEAR_M - 12.0 - reach, 0.0)
+			tile_root.add_child(mmi)
+			spawned_any = true
 
 	if spawned_any:
 		for bin_str in covered_bins.keys():
@@ -2756,7 +2860,7 @@ func _apply_atmosphere() -> void:
 		var night_light_col := Color(0.32, 0.42, 0.68).lerp(Color(0.28, 0.34, 0.48), rain_f * 0.5)
 		var winter_light_col: Color = Color(0.84, 0.90, 0.98)
 		sun_light.light_color = day_light_col.lerp(night_light_col, night_f).lerp(winter_light_col, winter_f * 0.85)
-		var day_energy := lerpf(lerpf(1.32, 1.04, warm), 0.64, rain_f)
+		var day_energy := lerpf(lerpf(1.55, 1.25, warm), 0.45, rain_f)
 		sun_light.light_energy = lerpf(lerpf(day_energy, 0.24, night_f), 0.78, winter_f)
 
 	var bike_light_w := maxf(_bike_light_weight_for_hour(hour), maxf(rain_f, winter_f * 0.65))
@@ -2773,7 +2877,7 @@ func _apply_atmosphere() -> void:
 
 	if world_env != null and is_instance_valid(world_env) and world_env.environment != null:
 		var env := world_env.environment
-		var base_fog := lerpf(0.00006, 0.00038, clampf(haze, 0.0, 1.0))
+		var base_fog := lerpf(0.00010, 0.00048, clampf(haze, 0.0, 1.0))
 		var night_fog := lerpf(base_fog, maxf(base_fog, 0.00018), night_f)
 		var weather_fog: float = lerpf(night_fog, 0.00145, rain_f)
 		env.fog_density = lerpf(weather_fog, 0.00185, winter_f)
@@ -2786,7 +2890,7 @@ func _apply_atmosphere() -> void:
 			var amb_night := Color(0.18, 0.24, 0.40)
 			var amb_winter: Color = Color(0.76, 0.83, 0.92)
 			env.ambient_light_color = amb_day.lerp(amb_night, night_f).lerp(amb_winter, winter_f)
-			env.ambient_light_energy = lerpf(lerpf(lerpf(0.48, 0.42, rain_f), 0.24, night_f), 0.58, winter_f)
+			env.ambient_light_energy = lerpf(lerpf(lerpf(0.95, 1.05, rain_f), 0.55, night_f), 0.95, winter_f)
 		if env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm := env.sky.sky_material as ShaderMaterial
 			var top_day := Color(lerpf(0.14, 0.22, warm), lerpf(0.40, 0.34, warm), lerpf(0.78, 0.58, warm)).lerp(Color(0.28, 0.33, 0.40), rain_f)
@@ -2811,6 +2915,8 @@ func _apply_atmosphere() -> void:
 			sm.set_shader_parameter("night_factor", night_f)
 			sm.set_shader_parameter("winter_factor", winter_f)
 			env.fog_light_color = hor_col
+			current_sky_top = top_col
+			current_sky_horizon = hor_col
 
 	if not has_prev_rider_dist and absf(current_snow_amount - winter_f) > 0.005:
 		current_snow_amount = winter_f
@@ -3293,7 +3399,7 @@ func _setup_km_markers() -> void:
 
 		var post := MeshInstance3D.new()
 		post.mesh = post_mesh
-		post.position = Vector3(0.0, 0.65, 0.0)
+		post.position = Vector3(0.0, 0.40, 0.012)
 		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		marker.add_child(post)
 
@@ -3315,7 +3421,7 @@ func _setup_km_markers() -> void:
 		lbl.font_size = 56
 		lbl.outline_size = 8
 		lbl.pixel_size = 0.0042
-		lbl.position = Vector3(0.0, 1.31, -0.028)
+		lbl.position = Vector3(0.0, 1.31, -0.034)
 		lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 		marker.add_child(lbl)
 
@@ -3455,9 +3561,9 @@ func _place_roadside_posts() -> void:
 # 3D Roadside Vegetation (MultiMeshInstance3D + GLES3 Wind Grass Shader)
 # ==============================================================================
 
-const VEG_STATION_STEP_M: float = 1.15
+const VEG_STATION_STEP_M: float = 0.90
 const VEG_TEST_STEP_M: float = 1.50
-const VEG_MAX_TUFTS_PER_TILE: int = 1600
+const VEG_MAX_TUFTS_PER_TILE: int = 3000
 const VEG_MAX_TEST_TUFTS: int = 6000
 const VEG_TILE_HALF_M: float = 128.0
 const VEG_GRID_CELLS: int = 32
@@ -3583,83 +3689,74 @@ func _build_grass_tuft_mesh() -> ArrayMesh:
 	if grass_shader != null:
 		var sh := ShaderMaterial.new()
 		sh.shader = grass_shader
-		sh.set_shader_parameter("wind_strength", 0.095)
+		sh.set_shader_parameter("blades_tex", _load_image_texture_res("res://textures/foliage/gras.png", false))
+		sh.set_shader_parameter("wind_strength", 0.06)
 		sh.set_shader_parameter("wind_speed", 1.85)
 		sh.set_shader_parameter("wetness", current_wetness)
 		sh.set_shader_parameter("snow_amount", current_snow_amount)
-		sh.set_shader_parameter("fade_start", 55.0)
-		sh.set_shader_parameter("fade_end", 75.0)
+		sh.set_shader_parameter("fade_start", 45.0)
+		sh.set_shader_parameter("fade_end", 85.0)
 		grass_material = sh
 	else:
 		grass_material = null
 
 	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
+	var widths := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 
-	# 3 crossed curved grass blades (5 tris each = 15 tris)
-	var blade_angles := [0.08, 1.98, 4.33]
-	var blade_heights := [0.31, 0.27, 0.34]
-	var blade_roots := [0.025, 0.032, 0.028]
-	var blade_leans := [0.13, 0.16, 0.11]
-	var blade_hws := [0.028, 0.026, 0.029]
-	for b in range(3):
-		_append_grass_blade(
-			verts, normals, uvs, colors, indices,
-			float(blade_angles[b]),
-			float(blade_heights[b]),
-			float(blade_roots[b]),
-			float(blade_leans[b]),
-			float(blade_hws[b]),
-			false,
-		)
+	# Ein Rasenfleck von rund 2 m: 42 kleine Karten kreuz und quer, jede ein Ausschnitt
+	# der gezeichneten Halme, dazu drei Bluetenstiele.
+	for c in range(42):
+		var spread := 0.98 * sqrt((float(c) + 0.4) / 42.0)
+		var at := Vector3(cos(float(c) * 2.399963), 0.0, sin(float(c) * 2.399963)) * spread
+		var ang := _veg_hash01(c, 1, 5) * TAU
+		var side := Vector3(cos(ang), 0.0, sin(ang)) * lerpf(0.16, 0.27, _veg_hash01(c, 3, 7))
+		var out_dir := Vector3(-sin(ang), 0.0, cos(ang)) * lerpf(-0.10, 0.10, _veg_hash01(c, 5, 11))
+		var height := lerpf(0.12, 0.34, _veg_hash01(c, 7, 13) * _veg_hash01(c, 7, 23) * 1.3) * lerpf(1.0, 0.72, spread)
+		var tone := lerpf(0.84, 1.16, _veg_hash01(c, 11, 19))
+		var u0 := 0.62 * _veg_hash01(c, 9, 17)
+		var base := verts.size()
+		for row in range(2):
+			for sgn in [0.0, 1.0]:
+				verts.append(at + side * (float(sgn) * 2.0 - 1.0) + out_dir * float(row) + Vector3(0.0, height * float(row), 0.0))
+				uvs.append(Vector2(u0 + 0.38 * float(sgn), float(row)))
+				colors.append(Color(tone, tone, tone))
+		for idx in [0, 1, 2, 1, 3, 2]:
+			indices.append(base + int(idx))
 
-	# 4th taller slender stalk (3 tris) + 4-petal wildflower cup (4 tris) = 22 tris total
-	var stalk_angle := 1.04
-	var stalk_height := 0.40
-	var stalk_root := 0.018
-	var stalk_lean := 0.075
-	_append_grass_blade(
-		verts, normals, uvs, colors, indices,
-		stalk_angle, stalk_height, stalk_root, stalk_lean, 0.018, true,
-	)
-
-	var stalk_dir := Vector3(cos(stalk_angle), 0.0, sin(stalk_angle))
-	var tip_pos := stalk_dir * (stalk_root + stalk_lean) + Vector3(0.0, stalk_height, 0.0)
-	var flower_base_idx := verts.size()
-	verts.append(tip_pos + Vector3(0.0, -0.008, 0.0))
-	normals.append(Vector3.UP)
-	uvs.append(Vector2(1.0, 0.92))
-	colors.append(Color(0.86, 0.80, 0.56))
-
-	var petal_r := 0.044
-	for p in range(4):
-		var pa := stalk_angle + 0.22 + float(p) * (TAU * 0.25)
-		var pdir := Vector3(cos(pa), 0.0, sin(pa))
-		verts.append(tip_pos + pdir * petal_r + Vector3(0.0, 0.022, 0.0))
-		normals.append((Vector3.UP + pdir * 0.45).normalized())
-		uvs.append(Vector2(1.0, 1.0))
-		colors.append(Color(1.0, 1.0, 1.0))
-
-	for p in range(4):
-		var next_p := (p + 1) % 4
-		indices.append(flower_base_idx)
-		indices.append(flower_base_idx + 1 + p)
-		indices.append(flower_base_idx + 1 + next_p)
+	for f in range(3):
+		var root := Vector3(cos(float(f) * 2.3) * 0.55, 0.0, sin(float(f) * 2.3) * 0.55)
+		var top := root + Vector3(0.03, 0.27 + 0.05 * float(f), 0.02)
+		var stem := verts.size()
+		for v in [root - Vector3(0.004, 0.0, 0.0), root + Vector3(0.004, 0.0, 0.0), top]:
+			verts.append(v)
+			colors.append(Color(0.12, 0.20, 0.08))
+		uvs.append_array([Vector2(-1.0, 0.0), Vector2(-1.0, 0.0), Vector2(-1.0, 0.9)])
+		indices.append_array([stem, stem + 1, stem + 2])
+		var hub := verts.size()
+		verts.append(top - Vector3(0.0, 0.006, 0.0))
+		uvs.append(Vector2(-1.0, 0.9))
+		colors.append(Color(0.75, 0.62, 0.30))
+		for p in range(5):
+			var pa := float(p) * TAU / 5.0
+			verts.append(top + Vector3(cos(pa) * 0.024, 0.008, sin(pa) * 0.024))
+			uvs.append(Vector2(-1.0, 1.0))
+			colors.append(Color(1.0, 1.0, 1.0))
+		for p in range(5):
+			indices.append_array([hub, hub + 1 + p, hub + 1 + (p + 1) % 5])
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.custom_aabb = AABB(Vector3(-0.35, -0.05, -0.35), Vector3(0.70, 0.60, 0.70))
+	mesh.custom_aabb = AABB(Vector3(-1.5, -0.1, -1.5), Vector3(3.0, 0.80, 3.0))
 	if grass_material != null:
 		mesh.surface_set_material(0, grass_material)
 	else:
@@ -3670,75 +3767,6 @@ func _build_grass_tuft_mesh() -> ArrayMesh:
 		mesh.surface_set_material(0, fallback)
 	grass_tuft_mesh = mesh
 	return mesh
-
-func _append_grass_blade(
-	verts: PackedVector3Array,
-	normals: PackedVector3Array,
-	uvs: PackedVector2Array,
-	colors: PackedColorArray,
-	indices: PackedInt32Array,
-	angle: float,
-	height: float,
-	root_r: float,
-	lean: float,
-	base_hw: float,
-	two_segment: bool,
-) -> void:
-	var dir := Vector3(cos(angle), 0.0, sin(angle))
-	var side := Vector3(-sin(angle), 0.0, cos(angle))
-	var origin := dir * root_r
-	var base_idx := verts.size()
-
-	var col_root := Color(0.21, 0.24, 0.14)
-	var col_mid1 := Color(0.31, 0.38, 0.19)
-	var col_mid2 := Color(0.41, 0.48, 0.25)
-	var col_tip := Color(0.47, 0.52, 0.29)
-
-	var n_left := Vector3(dir.x * 0.35 - side.x * 0.25, 0.90, dir.z * 0.35 - side.z * 0.25).normalized()
-	var n_right := Vector3(dir.x * 0.35 + side.x * 0.25, 0.90, dir.z * 0.35 + side.z * 0.25).normalized()
-
-	var rings: Array = (
-		[[0.0, 0.0, 1.0, col_root], [0.52, 0.32, 0.62, col_mid1]]
-		if two_segment
-		else [[0.0, 0.0, 1.0, col_root], [0.36, 0.18, 0.78, col_mid1], [0.73, 0.56, 0.44, col_mid2]]
-	)
-
-	for r in rings:
-		var hf := float(r[0])
-		var af := float(r[1])
-		var wf := float(r[2])
-		var col: Color = r[3]
-		var center := origin + dir * (lean * af) + Vector3(0.0, height * hf, 0.0)
-		var hw := base_hw * wf
-		verts.append(center - side * hw)
-		normals.append(n_left)
-		uvs.append(Vector2(0.0, hf))
-		colors.append(col)
-
-		verts.append(center + side * hw)
-		normals.append(n_right)
-		uvs.append(Vector2(0.0, hf))
-		colors.append(col)
-
-	var tip_idx := verts.size()
-	verts.append(origin + dir * lean + Vector3(0.0, height, 0.0))
-	normals.append(Vector3.UP)
-	uvs.append(Vector2(0.0, 1.0))
-	colors.append(col_tip)
-
-	var ring_count := rings.size()
-	for r_idx in range(ring_count - 1):
-		var i0 := base_idx + r_idx * 2
-		var i1 := i0 + 1
-		var i2 := i0 + 2
-		var i3 := i0 + 3
-		indices.append(i0); indices.append(i1); indices.append(i2)
-		indices.append(i1); indices.append(i3); indices.append(i2)
-
-	var top_ring := base_idx + (ring_count - 1) * 2
-	indices.append(top_ring)
-	indices.append(top_ring + 1)
-	indices.append(tip_idx)
 
 func _build_track_seg_grid() -> void:
 	track_seg_grid.clear()
@@ -3867,6 +3895,20 @@ func _point_to_seg_dist_sq(px: float, pz: float, ax: float, az: float, bx: float
 	var qz := az + dz * t - pz
 	return qx * qx + qz * qz
 
+# Verteilt das Setzen des Grases auf mehrere Bilder: Eine Kachel braucht am Stueck
+# auf dem Telefon mehrere hundert Millisekunden — genau das waere ein Ruckler.
+var veg_jobs_active: int = 0
+const VEG_SLICE_US: int = 2500
+var veg_slice_frame: int = -1
+var veg_slice_end_us: int = 0
+
+func _veg_out_of_time() -> bool:
+	var frame := Engine.get_process_frames()
+	if frame != veg_slice_frame:
+		veg_slice_frame = frame
+		veg_slice_end_us = Time.get_ticks_usec() + VEG_SLICE_US
+	return Time.get_ticks_usec() > veg_slice_end_us
+
 func _spawn_roadside_vegetation(tile_root: Node3D = null, tile_meta: Dictionary = {}) -> void:
 	if track_e.size() < 2 or track_length_m < 10.0:
 		return
@@ -3905,11 +3947,21 @@ func _spawn_roadside_vegetation(tile_root: Node3D = null, tile_meta: Dictionary 
 		var cz := clampi(int((lz + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
 		active_cells[cz * VEG_GRID_CELLS + cx] = 1
 
-	var lookup := _extract_tile_veg_lookup(tile_root, active_cells)
+	veg_jobs_active += 1
+	var lookup: Dictionary = await _extract_tile_veg_lookup(tile_root, active_cells)
+	veg_jobs_active -= 1
+	if not is_instance_valid(tile_root) or tile_root.is_queued_for_deletion() or lookup.is_empty():
+		return
 	var grid_cells: Dictionary = lookup["cells"]
 	var terrain_img: Image = lookup["terrain_img"] as Image
 
 	for cand_raw in candidates:
+		if _veg_out_of_time():
+			veg_jobs_active += 1
+			await get_tree().process_frame
+			veg_jobs_active -= 1
+			if not is_instance_valid(tile_root) or tile_root.is_queued_for_deletion():
+				return
 		if high_xforms.size() + extra_xforms.size() >= VEG_MAX_TUFTS_PER_TILE:
 			break
 		var cand: Dictionary = cand_raw
@@ -3935,8 +3987,22 @@ func _spawn_roadside_vegetation(tile_root: Node3D = null, tile_meta: Dictionary 
 			continue
 		var sxz := float(cand["sxz"])
 		var sy := float(cand["sy"])
-		var xform := _build_tuft_transform(lx, ground_ly - 0.025, lz, station_k, band, side_idx, sxz, sy)
-		if _veg_hash01(station_k, band, side_idx + 911) < 0.60:
+		# Der Fleck ist rund 2 m breit: nicht auf Nachbarwege, Wasser oder Haeuser ragen lassen
+		var spills := false
+		for edge in range(3):
+			var ea := float(edge) * TAU / 3.0 + float(station_k)
+			var ex := lx + cos(ea) * 0.85 * sxz
+			var ez := lz + sin(ea) * 0.85 * sxz
+			var ecx := clampi(int((ex + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+			var ecz := clampi(int((ez + VEG_TILE_HALF_M) / VEG_CELL_SIZE_M), 0, VEG_GRID_CELLS - 1)
+			var ecell := ecz * VEG_GRID_CELLS + ecx
+			if grid_cells.has(ecell) and not bool(_query_tile_ground(ex, ez, grid_cells, ecell)["ok"]):
+				spills = true
+				break
+		if spills:
+			continue
+		var xform := _build_tuft_transform(lx, ground_ly - 0.025, lz, station_k, band, side_idx, sxz, sy, hit["n"])
+		if _veg_hash01(station_k, band, side_idx + 911) < 0.88:
 			high_xforms.append(xform)
 			high_customs.append(custom_col)
 		else:
@@ -3988,7 +4054,7 @@ func _spawn_corridor_vegetation(
 				var sy := lerpf(0.74, 1.42, _veg_hash01(k, band, side_idx + 193))
 				var custom_col := _choose_tuft_custom_color(cand_e, cand_n, k, band, side_idx, 0.0, 0.0, null)
 				var xform := _build_tuft_transform(cand_e, pos.y - 0.025, -cand_n, k, band, side_idx, sxz, sy)
-				if _veg_hash01(k, band, side_idx + 911) < 0.60:
+				if _veg_hash01(k, band, side_idx + 911) < 0.88:
 					high_xforms.append(xform)
 					high_customs.append(custom_col)
 				else:
@@ -4047,18 +4113,23 @@ func _collect_tile_candidates(min_e: float, max_e: float, min_n: float, max_n: f
 
 			for side_idx in range(2):
 				var side_sign := -1.0 if side_idx == 0 else 1.0
-				for band in range(3):
+				for band in range(4):
 					var prob: float
 					var off_lo: float
 					var off_hi: float
 					if is_urban:
+						if band == 3:
+							continue
 						prob = 0.44 if band == 0 else (0.36 if band == 1 else 0.26)
 						off_lo = 1.85 if band == 0 else (2.65 if band == 1 else 3.60)
 						off_hi = 2.65 if band == 0 else (3.60 if band == 1 else 4.50)
 					else:
-						prob = 0.86 if band == 0 else (0.82 if band == 1 else 0.68)
-						off_lo = 1.20 if band == 0 else (2.15 if band == 1 else 3.40)
-						off_hi = 2.15 if band == 0 else (3.40 if band == 1 else 4.50)
+						# Am Belag schmale Flecken an jeder Station, weiter aussen grosse versetzt
+						if band > 0 and (k + band) % 2 != 0:
+							continue
+						prob = [1.0, 0.98, 0.94, 0.86][band]
+						off_lo = [0.50, 1.45, 3.10, 5.10][band]
+						off_hi = [0.68, 1.95, 3.90, 6.30][band]
 					if _veg_hash01(k, band, side_idx + 17) > prob:
 						continue
 					var lat := hw + lerpf(off_lo, off_hi, _veg_hash01(k, band, side_idx + 53))
@@ -4070,10 +4141,8 @@ func _collect_tile_candidates(min_e: float, max_e: float, min_n: float, max_n: f
 					if _is_near_other_track(cand_e, cand_n, d, 1.05):
 						continue
 					var clump := 0.88 + 0.24 * sin(cand_e * 0.085) * cos(cand_n * 0.075)
-					var sxz := lerpf(0.78, 1.32, _veg_hash01(k, band, side_idx + 151)) * clump
-					var sy_lo := 0.68 if band == 0 else (0.82 if band == 1 else 0.94)
-					var sy_hi := 1.08 if band == 0 else (1.30 if band == 1 else 1.48)
-					var sy := lerpf(sy_lo, sy_hi, _veg_hash01(k, band, side_idx + 193)) * clump
+					var sxz := lerpf(0.90, 1.18, _veg_hash01(k, band, side_idx + 151)) * (0.50 if band == 0 else 1.0)
+					var sy := lerpf(0.75, 1.30, _veg_hash01(k, band, side_idx + 193)) * clump * (0.62 if band == 0 else (0.90 if band == 1 else 1.12))
 					out.append({
 						"e": cand_e,
 						"n": cand_n,
@@ -4095,11 +4164,10 @@ func _build_tuft_transform(
 	side_idx: int,
 	scale_xz: float,
 	scale_y: float,
+	ground_n: Vector3 = Vector3.UP,
 ) -> Transform3D:
 	var yaw := _veg_hash01(station_k, band, side_idx + 241) * TAU
-	var tilt_x := (_veg_hash01(station_k, band, side_idx + 283) - 0.5) * 0.20
-	var tilt_z := (_veg_hash01(station_k, band, side_idx + 331) - 0.5) * 0.20
-	var basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)) * Basis.from_scale(Vector3(scale_xz, scale_y, scale_xz))
+	var basis := Basis(Quaternion(Vector3.UP, ground_n.normalized())) * Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(scale_xz, scale_y, scale_xz))
 	return Transform3D(basis, Vector3(lx, ly, lz))
 
 func _choose_tuft_custom_color(
@@ -4112,82 +4180,43 @@ func _choose_tuft_custom_color(
 	lz: float,
 	terrain_img: Image,
 ) -> Color:
-	var r_biome := _veg_hash01(station_k, band, side_idx + 409)
+	# Liefert die lineare Bodenfarbe unter dem Bueschel; der Shader hellt die Spitzen auf.
 	var r_flower := _veg_hash01(station_k, band, side_idx + 503)
 	var r_shade := _veg_hash01(station_k, band, side_idx + 607)
-
-	var mode := 0 # 0 = meadow, 1 = field/wheat, 2 = forest
+	var ground := Vector3(0.062, 0.090, 0.026)
 	if terrain_img != null:
 		var img_w := terrain_img.get_width()
 		var img_h := terrain_img.get_height()
 		if img_w > 0 and img_h > 0:
 			var u := clampf((lx + VEG_TILE_HALF_M) / (VEG_TILE_HALF_M * 2.0), 0.0, 1.0)
 			var v := clampf((lz + VEG_TILE_HALF_M) / (VEG_TILE_HALF_M * 2.0), 0.0, 1.0)
-			var px := clampi(int(u * float(img_w - 1)), 0, img_w - 1)
-			var py := clampi(int(v * float(img_h - 1)), 0, img_h - 1)
-			var gc := terrain_img.get_pixel(px, py)
+			var gc := terrain_img.get_pixel(clampi(int(u * float(img_w - 1)), 0, img_w - 1), clampi(int(v * float(img_h - 1)), 0, img_h - 1))
 			var mx := maxf(gc.r, maxf(gc.g, gc.b))
 			var mn := minf(gc.r, minf(gc.g, gc.b))
 			var sat := (mx - mn) / maxf(mx, 0.01)
 			var lum := gc.r * 0.2126 + gc.g * 0.7152 + gc.b * 0.0722
-			# Thin out paved gray plazas / gravel yards if detected in aerial/ground texture
+			# Graue Plaetze und Kieshoefe duenn bewachsen
 			if sat < 0.065 and lum > 0.28 and band < 2 and r_shade > 0.32:
 				return Color(0.0, 0.0, 0.0, -1.0)
-			if (gc.r - gc.b) > 0.06 and gc.r >= gc.g - 0.02:
-				mode = 1
-			elif lum < 0.21:
-				mode = 2
-	else:
-		var macro := 0.5 + 0.5 * sin(e * 0.021 + cos(n * 0.017))
-		if macro > 0.68:
-			mode = 1
-		elif macro < 0.24:
-			mode = 2
+			# Bodenton wie `ts_natural_albedo` im Shader, etwas zum Gruen gezogen
+			var lin := gc.srgb_to_linear()
+			var ll := lin.r * 0.2126 + lin.g * 0.7152 + lin.b * 0.0722
+			var green := smoothstep(0.02, 0.22, (lin.g - maxf(lin.r, lin.b)) / maxf(lin.g, 0.002))
+			var r := minf(lin.r, lin.g * lerpf(1.30, 0.74, green))
+			var b := clampf(lin.b, lin.g * 0.27 * green, lin.g * 0.60)
+			var target := ll / (1.0 + lerpf(2.2, 5.5, green) * ll) * lerpf(0.86, 0.66, green) + 0.006
+			ground = Vector3(r, lin.g, b) * (target / maxf(r * 0.2126 + lin.g * 0.7152 + b * 0.0722, 0.001))
+			ground = ground.lerp(Vector3(0.060, 0.088, 0.026), lerpf(0.40, 0.15, green))
+	ground *= lerpf(0.90, 1.14, r_shade)
+	var patch := 0.5 + 0.5 * sin(e * 0.21 + sin(n * 0.17) * 2.0)
+	ground.x *= lerpf(0.92, 1.16, patch)
 
-	var tint_r: float
-	var tint_g: float
-	var tint_b: float
-	var flower_prob: float
-
-	if mode == 1:
-		# Field / wheat-gold edge mix
-		if r_biome < 0.58:
-			tint_r = lerpf(0.76, 0.94, r_shade)
-			tint_g = lerpf(0.56, 0.72, r_shade)
-			tint_b = lerpf(0.14, 0.26, r_shade)
-		else:
-			tint_r = lerpf(0.38, 0.54, r_shade)
-			tint_g = lerpf(0.56, 0.72, r_shade)
-			tint_b = lerpf(0.24, 0.36, r_shade)
-		flower_prob = 0.20 if band >= 1 else 0.14
-	elif mode == 2:
-		# Woodland / forest edge olive-green
-		tint_r = lerpf(0.20, 0.34, r_shade)
-		tint_g = lerpf(0.36, 0.54, r_shade)
-		tint_b = lerpf(0.18, 0.30, r_shade)
-		flower_prob = 0.07
-	else:
-		# Meadow green + occasional wheat-gold highlight stalks
-		if r_biome < 0.16 or (band == 2 and r_biome < 0.34):
-			tint_r = lerpf(0.74, 0.90, r_shade)
-			tint_g = lerpf(0.58, 0.70, r_shade)
-			tint_b = lerpf(0.16, 0.26, r_shade)
-		else:
-			tint_r = lerpf(0.28, 0.48, r_shade)
-			tint_g = lerpf(0.52, 0.76, r_shade)
-			tint_b = lerpf(0.22, 0.38, r_shade)
-		flower_prob = 0.24 if band >= 1 else 0.16
-
+	# Blumen wachsen in Gruppen
 	var flower_code := 0.0
-	if r_flower < flower_prob:
-		var f_pick := _veg_hash01(station_k, band, side_idx + 719)
-		if mode == 1:
-			# Cornflower blue, poppy pink, or chamomile white
-			flower_code = 0.72 if f_pick < 0.45 else (0.92 if f_pick < 0.80 else 0.25)
-		else:
-			flower_code = lerpf(0.16, 0.98, f_pick)
-
-	return Color(clampf(tint_r, 0.0, 1.0), clampf(tint_g, 0.0, 1.0), clampf(tint_b, 0.0, 1.0), flower_code)
+	var colony := sin(e * 0.13 + 1.7) * sin(n * 0.11 + 0.6)
+	if r_flower < clampf(colony * 0.75, 0.02, 0.5):
+		flower_code = clampf(0.16 + 0.8 * (0.5 + 0.5 * sin(e * 0.05 + n * 0.043)) + (r_shade - 0.5) * 0.12, 0.12, 0.98)
+	return Color(ground.x, ground.y, ground.z, flower_code)
 
 func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) -> Dictionary:
 	var cells: Dictionary = {}
@@ -4196,6 +4225,10 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 	_collect_tile_veg_meshes(tile_root, meshes)
 
 	for item in meshes:
+		if _veg_out_of_time():
+			await get_tree().process_frame
+			if not is_instance_valid(tile_root) or tile_root.is_queued_for_deletion():
+				return {}
 		if item == null or not is_instance_valid(item) or not (item is MeshInstance3D):
 			continue
 		var mi: MeshInstance3D = item as MeshInstance3D
@@ -4262,6 +4295,10 @@ func _extract_tile_veg_lookup(tile_root: Node3D, active_cells: PackedByteArray) 
 				var i1 := indices[k + 1] if has_idx else (k + 1)
 				var i2 := indices[k + 2] if has_idx else (k + 2)
 				k += 3
+				if (k & 63) < 3 and _veg_out_of_time():
+					await get_tree().process_frame
+					if not is_instance_valid(tile_root) or tile_root.is_queued_for_deletion():
+						return {}
 				if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
 					continue
 
@@ -4334,6 +4371,8 @@ func _query_tile_ground(lx: float, lz: float, grid_cells: Dictionary, cell_idx: 
 	var terrain_ny := 1.0
 	var verge_hit := false
 	var verge_y := -1e9
+	var terrain_n := Vector3.UP
+	var verge_n := Vector3.UP
 
 	for tri_raw in tris:
 		var tri: Array = tri_raw
@@ -4374,16 +4413,23 @@ func _query_tile_ground(lx: float, lz: float, grid_cells: Dictionary, cell_idx: 
 			terrain_hit = true
 			terrain_y = ty
 			terrain_ny = float(tri[6])
+			terrain_n = (v1 - v0).cross(v2 - v0)
 		elif kind == 2:
 			verge_hit = true
-			verge_y = maxf(verge_y, ty)
+			if ty > verge_y:
+				verge_y = ty
+				verge_n = (v1 - v0).cross(v2 - v0)
 
 	if not terrain_hit and not verge_hit:
 		return {"ok": false, "y": 0.0}
 	if terrain_hit and terrain_ny < 0.58:
 		return {"ok": false, "y": 0.0}
 	var final_y := maxf(terrain_y, verge_y) if (terrain_hit and verge_hit) else (terrain_y if terrain_hit else verge_y)
-	return {"ok": true, "y": final_y}
+	var gn := verge_n if verge_hit and verge_y >= final_y - 0.001 else terrain_n
+	return {"ok": true, "y": final_y, "n": (gn if gn.y >= 0.0 else -gn).normalized()}
+
+# Je 64-m-Feld ein MultiMesh: So bleiben ferne Flecken ganz aus dem Vertexdurchlauf.
+const VEG_CHUNK_M: float = 64.0
 
 func _create_vegetation_multimesh(
 	parent: Node3D,
@@ -4392,48 +4438,60 @@ func _create_vegetation_multimesh(
 	extra_xforms: Array[Transform3D],
 	extra_customs: Array[Color],
 ) -> void:
-	var high_count := high_xforms.size()
-	var total := high_count + extra_xforms.size()
-	if total == 0:
-		return
-
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_custom_data = true
-	mm.mesh = grass_tuft_mesh
-	mm.instance_count = total
-
-	for i in range(high_count):
-		mm.set_instance_transform(i, high_xforms[i])
-		mm.set_instance_custom_data(i, high_customs[i])
-	for j in range(extra_xforms.size()):
-		var idx := high_count + j
-		mm.set_instance_transform(idx, extra_xforms[j])
-		mm.set_instance_custom_data(idx, extra_customs[j])
-
-	if vegetation_quality == 0:
-		mm.visible_instance_count = 0
-	elif vegetation_quality == 1:
-		mm.visible_instance_count = high_count
-	else:
-		mm.visible_instance_count = -1
-
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "roadside_vegetation"
-	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visible = (vegetation_quality > 0)
 	if parent == null or not is_instance_valid(parent):
-		mmi.queue_free()
 		return
-	parent.add_child(mmi)
+	var chunks: Dictionary = {}
+	for tier in range(2):
+		var xforms: Array[Transform3D] = high_xforms if tier == 0 else extra_xforms
+		var customs: Array[Color] = high_customs if tier == 0 else extra_customs
+		for i in range(xforms.size()):
+			var o := xforms[i].origin
+			var key := Vector2i(floori(o.x / VEG_CHUNK_M), floori(o.z / VEG_CHUNK_M))
+			if not chunks.has(key):
+				chunks[key] = {"x": [], "c": [], "high": 0}
+			var chunk: Dictionary = chunks[key]
+			chunk["x"].append(xforms[i])
+			chunk["c"].append(customs[i])
+			if tier == 0:
+				chunk["high"] = int(chunk["high"]) + 1
 
-	vegetation_nodes.append({
-		"mmi": mmi,
-		"owner": parent,
-		"high_count": high_count,
-		"full_count": total,
-	})
+	for key in chunks.keys():
+		var chunk: Dictionary = chunks[key]
+		var xs: Array = chunk["x"]
+		var cs: Array = chunk["c"]
+		var center: Vector3 = (xs[0] as Transform3D).origin
+		center.x = (float((key as Vector2i).x) + 0.5) * VEG_CHUNK_M
+		center.z = (float((key as Vector2i).y) + 0.5) * VEG_CHUNK_M
+
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true # ohne Instanzfarbe liefert gl_compatibility COLOR = 0
+		mm.use_custom_data = true
+		mm.mesh = grass_tuft_mesh
+		mm.instance_count = xs.size()
+		for i in range(xs.size()):
+			var xf: Transform3D = xs[i]
+			xf.origin -= center
+			mm.set_instance_transform(i, xf)
+			mm.set_instance_color(i, Color.WHITE)
+			mm.set_instance_custom_data(i, cs[i])
+
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "roadside_vegetation"
+		mmi.multimesh = mm
+		mmi.position = center
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 85.0 + 12.0 + VEG_CHUNK_M * 0.75
+		var entry := {
+			"mmi": mmi,
+			"owner": parent,
+			"high_count": int(chunk["high"]),
+			"full_count": xs.size(),
+		}
+		mm.visible_instance_count = 0 if vegetation_quality == 0 else (int(chunk["high"]) if vegetation_quality == 1 else -1)
+		mmi.visible = vegetation_quality > 0
+		parent.add_child(mmi)
+		vegetation_nodes.append(entry)
 
 func _add_arch_crowd_and_flags(arch: Node3D, dist_m: float, accent: Color, mat_pole: StandardMaterial3D, pillar_half_x: float = 3.1) -> void:
 	var pole_mesh := CylinderMesh.new()
